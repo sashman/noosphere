@@ -1,0 +1,13 @@
+[package]
+name = "noosphere-transport"
+description = "Transport trait and implementations for reaching a node."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+noosphere-core.workspace = true
+
+[lints]
+workspace = true

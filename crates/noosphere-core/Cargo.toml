@@ -1,0 +1,13 @@
+[package]
+name = "noosphere-core"
+description = "Envelope, categories, identity and layered config. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+
+[lints]
+workspace = true

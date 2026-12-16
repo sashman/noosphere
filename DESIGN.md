@@ -1,0 +1,184 @@
+# Noosphere design brief
+
+Status: design brief, 16 December 2026. Nothing is built yet. "Noosphere" is a working name.
+
+A visual version of this brief, with animated diagrams, lives in `design/index.html`.
+
+## The problem
+
+In an organisation where people run software factories, each person becomes a silo of one or more factories. The factories design and execute faster than their owners talk, so there is little room to compare notes before the work exists. The result is duplicate work and solutions that do not fit together.
+
+## The idea
+
+Noosphere is a factory of factories: a mesh that factories and agents opt into, where they discover each other, talk before they build, and bring what they learn back to their humans.
+
+It is inspired by OpenRig's cross-agent communication and aims to be more dynamic and open. OpenRig rigs, lone sessions and other factory patterns should all be able to join the same mesh.
+
+## Principles
+
+1. **Configurable, with sensible defaults.** Everyone works in their own bespoke way. Every behaviour has a default and can be changed, in layers from organisation to user to instance.
+2. **Opt-in.** A factory or a single agent joins by choice.
+3. **Protected boundaries.** Each participant shapes its own part of the communication graph. An ambassador (front door, orchestrator) takes the traffic so workers keep their context.
+4. **Findings reach the human.** By default the ambassador raises a finding in the session the person is already using.
+5. **Scales across infrastructure.** The same design runs on one machine and in a Kubernetes deployment on a remote agent platform.
+6. **Protocol and product.** An open layer any factory can speak, and a working tool. Each shapes the other while both are built.
+7. **Noise-intelligent.** Drowning in messages is the biggest risk. Silence is the default and only actionable findings interrupt.
+8. **Extensible vocabulary.** The kinds of information exchanged are a starting set. Adding or changing one has to be easy.
+
+## Concepts
+
+**Participant.** What the mesh discovers is a boundary, not an agent: a front door with one agent or many behind it. A lone Claude Code session is a factory whose ambassador and worker are the same agent.
+
+**Ambassador.** The role that speaks for a factory on the mesh. Inbound messages stop there. It learns about its own factory through up to three inward channels, set per worker:
+
+- **Observe** (default): passively read plans, task queues and commits.
+- **Report up**: workers tell the ambassador what they are doing.
+- **Query**: the ambassador asks a worker directly.
+
+**Node.** The process that holds presence and routes messages. One per machine at first; the same process runs as a service in a cluster.
+
+**Observer.** An optional participant with a wide subscription that accumulates the org-wide picture. It opts in like any other participant; the mesh works without one.
+
+**Authority.** A message from another factory is information or a request, never a command. Authority to instruct exists only where the receiver has granted it to a named peer. A sender cannot claim it.
+
+## The fixed core
+
+Everything about how a factory behaves is configurable. What stays the same everywhere is kept as small as possible:
+
+- **An envelope**: who sent it, which category it belongs to, what it concerns, and a body the category defines.
+- **A way to define categories.** A participant ignores any category it does not understand.
+
+Default categories:
+
+| Category | Carries |
+|---|---|
+| Presence | Who I am, what I am for, how to reach my front door |
+| Intent | What I am about to build and what it touches |
+| In flight | What I am working on now |
+| Decision | A durable choice others should build against |
+| Ask | A question or need put to the mesh |
+| Finding | The outcome of a conversation: overlap, incompatibility, or a chance to reuse |
+
+## The default story
+
+1. Bob's lone session plans a retry wrapper for the HTTP client. Before executing, it publishes an intent.
+2. The ambassador of Alice's rig compares the intent with what it has observed in its own factory and sees a retry library in flight.
+3. The two ambassadors exchange scope, interface and timeline. No worker is interrupted.
+4. The result is a finding: "Overlap: Bob's planned wrapper duplicates Alice's in-flight library. Recommendation: Bob consumes Alice's." Both humans see it in their sessions. Bob's session waited briefly for replies, then proceeds.
+5. If an observer has joined, it records the finding and catches the third factory that plans the same thing later.
+
+## Noise
+
+Four filters sit between factory activity and a person's attention:
+
+1. **Publishing.** Only real intents go out, not every small task.
+2. **Matching.** A cheap relevance check at the node decides whether an ambassador sees an intent at all. No model tokens are spent on irrelevant ones.
+3. **Conversation.** Exchanges between ambassadors are bounded in length and cost, and may end with nothing.
+4. **Delivery.** Only actionable findings reach a human. A finding interrupts when it affects work in flight; the rest goes into a digest.
+
+A feedback loop comes later: acting on or dismissing a finding tunes the earlier filters.
+
+## The relevance check
+
+The second filter runs at the node. It decides whether an incoming intent is delivered to a given participant at all.
+
+**What it compares.** The intent is compared with a profile of each other participant. The profile is built from what that participant has published (presence, in-flight work, decisions, its own intents) plus explicit rules set by its owner, such as "always show me anything touching the billing API".
+
+**Stages, cheapest first.** Each stage can be switched on or off:
+
+1. **Rules.** Hard filters from config: who may reach whom, which categories a participant subscribes to, what is muted. Deterministic and nearly free.
+2. **Structural overlap.** Same repo, overlapping paths, shared interface or dependency names. Exact matching and a strong signal.
+3. **Keyword similarity.** The intent's text scored against the participant's published items. No model involved.
+4. **Embedding similarity** (optional). A local embedding model catches matches with different wording, such as "retry wrapper" and "backoff library".
+5. **Model triage** (optional, off by default). A small model makes a yes or no call. Off because it duplicates the ambassador's judgement.
+
+**Output.** A score plus the reasons, for example "same repo, paths overlap, shared term: retry". The reasons travel with the intent so the ambassador sees why it was matched.
+
+**Configuration.** Which stages run; the delivery threshold; explicit subscriptions and mutes; a budget capping how many intents reach an ambassador per hour, with the highest scores delivered and the rest sent to a digest. The whole check sits behind a trait and can be replaced. Each participant's settings govern its own inbox: Alice's threshold decides what reaches Alice, whatever Bob's is.
+
+**Bias.** When unsure, deliver. A missed overlap is invisible; a false match costs the ambassador a few tokens to dismiss.
+
+**First build.** Stages 1 to 3. They are enough for the Alice and Bob test, where both sides say "retry". They miss the most valuable case: two people building the same thing in different repos with different vocabulary. Stage 4 is the cheapest fix and comes soon after the first build.
+
+## Delivery to a Claude Code session
+
+A session acts only during a turn, so the node holds inbound messages and hooks deliver them at pause points:
+
+- when a prompt is submitted,
+- when a turn ends,
+- before a plan runs.
+
+Checked against the Claude Code hooks documentation on 16 December 2026:
+
+- `UserPromptSubmit` and `SessionStart` hooks can add context for the model.
+- A `Stop` hook can keep the session working with a message (`decision: block` plus `reason`); `stop_hook_active` guards against loops.
+- A `PreToolUse` hook can match `ExitPlanMode`, and its input includes the plan text and the plan file path. This is where an intent is published from.
+- Command hooks time out after 600 seconds by default, and each hook can set its own `timeout`. A hook that holds for the intent wait window fits well inside that. On timeout the tool call proceeds, so a stalled node never blocks a session. Hooks can also run with `async: true`, in the background, which suits publishing without waiting.
+
+If the peer is idle, the intent waits at the node. The publisher proceeds once its wait window closes and the finding arrives late. This is accepted as the default.
+
+Later options for an idle peer:
+
+- The node starts a separate headless ambassador on demand. Costs more tokens.
+- Claude Code has preview features (channels, MCP events) that may let a server wake an idle session. The docs imply this but do not confirm it, and both features may change.
+
+## Configuration
+
+Layers, most specific first: instance, user, organisation, built-in defaults. The most specific layer that sets a value wins.
+
+Defaults agreed so far:
+
+| Setting | Default |
+|---|---|
+| Participation | Off until you opt in |
+| Publishing an intent | Hold execution briefly for replies, then proceed |
+| Inward channels | Observe |
+| Peers allowed to instruct | Nobody |
+| Finding delivery | Raised by the ambassador in the session |
+| Idle peer | Finding arrives late |
+
+## Architecture
+
+Rust from the start, modular enough that only the outer pieces know what environment they run in.
+
+| Crate | Role |
+|---|---|
+| `noosphere-core` | Envelope, category definitions, identity types. No I/O. |
+| `noosphere-transport` | A trait for carrying messages. Unix socket first, network transports later. |
+| `noosphere-node` | Holds presence and routes messages. Storage and the relevance check each sit behind a trait. |
+| `noosphere-mcp` | The adapter a Claude Code session connects to, exposing the mesh as tools. |
+| `noosphere-cli` | Lets a person inspect the mesh: who is present, open intents, findings. |
+
+**MCP SDK.** `noosphere-mcp` will use `rmcp`, the official Rust SDK (github.com/modelcontextprotocol/rust-sdk), with the `server`, `macros` and `transport-io` features. Checked 16 December 2026: it is maintained, releases roughly weekly and negotiates every protocol version from 2024-11-05 to 2026-07-28. Pin an exact version at least two weeks old when the crate is added; on that date that was 3.12.0. The main alternative, `rust-mcp-sdk` 2.x, supports only the newest protocol version.
+
+The Rust is plumbing. Judging a match, holding the conversation and wording a finding stay with the agents, driven by an ambassador skill.
+
+## First build
+
+Two plain Claude Code sessions on one machine.
+
+- The node process.
+- The MCP adapter.
+- Hooks that publish an intent when a plan forms and deliver held messages at pause points.
+- The ambassador skill.
+- Acceptance test: Alice and Bob with a planted overlap; the finding appears in both sessions.
+
+Left for later, built up from the base case:
+
+- OpenRig adapter with a designated ambassador seat.
+- Other factory patterns.
+- Org observer.
+- Feedback tuning of the filters.
+- More than one machine, then a cluster.
+- Granting a peer authority to instruct.
+- Headless ambassador on demand.
+
+## Open questions
+
+- **What an intent contains.** How much detail a session publishes, and how it names what it touches so another factory can match on it. Proposed: a one-line summary, the repo, the paths touched, and the plan text.
+- **The wait window.** How long a publisher holds before executing by default. Proposed: 20 seconds.
+- **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
+- **Waking an idle session.** Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature.
+- **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.
+- **The shape of a finding.** What fields make it actionable, and how interrupt and digest are told apart.
+- **Defining a category.** What a new category has to declare, and where that definition lives.

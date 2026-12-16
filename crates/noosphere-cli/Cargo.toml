@@ -1,0 +1,19 @@
+[package]
+name = "noosphere-cli"
+description = "Command line for running the node and inspecting the mesh; also called by hooks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+noosphere-core.workspace = true
+noosphere-transport.workspace = true
+noosphere-node.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "noosphere"
+path = "src/main.rs"

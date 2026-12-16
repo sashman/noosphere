@@ -1,0 +1,24 @@
+# Noosphere
+
+A mesh where software factories and coding agents find each other and talk before they build. Working name.
+
+- `DESIGN.md`: the design brief and source of truth.
+- `design/index.html`: the visual version of the brief.
+
+## Crates
+
+| Crate | Role |
+|---|---|
+| `noosphere-core` | Envelope, categories, identity, layered config. No I/O. |
+| `noosphere-transport` | Transport trait; Unix socket first. |
+| `noosphere-node` | Presence, routing, held messages. |
+| `noosphere-mcp` | MCP server exposing the mesh to a session. |
+| `noosphere-cli` | The `noosphere` command: run the node, inspect the mesh; used by hooks. |
+
+## Checks
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
