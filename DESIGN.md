@@ -122,7 +122,34 @@ The first live run, on 16 December 2026, showed what that costs. Alice's session
 Options for an idle peer:
 
 - **Headless ambassador** (built 16 December 2026): a process that answers the mesh for a project with short headless Claude Code runs. See "Headless ambassador".
-- Claude Code has preview features (channels, MCP events) that may let a server wake an idle session. The docs imply this but do not confirm it, and both features may change.
+- **Waking the session** (built 16 December 2026). See "Waking an idle session".
+
+### Waking an idle session
+
+A hook marked `asyncRewake` runs in the background, and if it exits with code 2 Claude Code starts a turn with the hook's stderr as a system reminder. This is a documented hook option, not a preview feature, so it was chosen over channels (preview, and only for servers loaded with a development flag) and MCP events (behind an experimental variable).
+
+`noosphere hook watch` runs this way at session start and after every turn. It:
+
+- peeks at the session's queue on the node, without collecting, in 20-second looks, for up to about an hour;
+- stands down as soon as a turn starts (the prompt hook writes a marker) or a newer watcher takes over, so messages are never delivered twice and only one watcher acts per session;
+- collects and wakes the session only for something worth showing; "nothing from me" receipts are collected silently;
+- tells the session that the messages started the turn, so it handles them, tells its human briefly, and starts no other work.
+
+Setting `wake-idle-session` (default true) turns it off. Field test 5 checks it live.
+
+### Approval that auto mode cannot skip
+
+Sending tools (`noosphere_publish_intent`, `noosphere_ask`, `noosphere_finding`, `noosphere_acknowledge`) ask the human before they send. The question comes from the MCP server as an elicitation dialog, not from Claude Code's permission system, so no permission mode can answer it for the human. The project settings therefore pre-approve every noosphere tool: the permission prompt added nothing once the server asks itself.
+
+- On MCP protocol 2026-07-28, which Claude Code negotiates, a server may not send requests in the middle of a call. The tool instead returns an "input required" result holding the dialog; Claude Code shows it and calls the tool again with the answer. The server ties the answer to the exact message, so an approval for one message cannot send another.
+- On older protocol versions the server asks during the call.
+- Only an accepted dialog with "send" ticked sends. A decline, a cancel, an unticked box, a client that cannot show the dialog, or an approval for a different message all mean not sent, and the tool tells the session not to try another way.
+- `session-sends: allow` turns the dialog off.
+- What this does not stop: the human can still be talked into accepting, and the headless ambassador, which a person opts in to separately, sends without asking.
+
+### Receipts
+
+A receipt says where the receiver stands on a message: `nothing` (sent by an ambassador that had nothing to say), `accepted`, `declined` or `waiting` (on the sender). Sessions send the last three with `noosphere_acknowledge`. A sender's plan hold ends once every recipient has answered, and a "nothing" receipt counts as an answer, so a silent ambassador no longer costs the full wait window. The node also records which participant and seat collected each message, shown as "seen by" in `noosphere messages`.
 
 ## Configuration
 
@@ -140,7 +167,9 @@ Defaults agreed so far (intent contents, relevance stages and the 20-second wait
 | Inward channels | Observe |
 | Peers allowed to instruct | Nobody |
 | Finding delivery | Raised by the ambassador in the session |
-| Idle peer | Finding arrives late, unless the peer runs a headless ambassador |
+| Idle peer | The session is woken when something arrives (`wake-idle-session`); a headless ambassador answers intents within the hold |
+| Sending from a session | The MCP server asks the human in a dialog no permission mode can answer (`session-sends: ask`) |
+| Silence | An ambassador with nothing to say sends a "nothing from me" receipt, which ends the sender's hold and is never shown to anyone |
 | Headless ambassador | Not running until started; when running it judges with Sonnet, up to 2 messages at once, 60 seconds each, and sends its replies itself |
 
 ## Architecture
@@ -164,11 +193,11 @@ The Rust is plumbing. Judging a match, holding the conversation and wording a fi
 
 A project joins by holding a `.noosphere.json` (participant id, name, purpose, repo, and its instance layer of settings). `integrations/claude-code/setup-project.sh` then adds, inside that project only:
 
-- `.mcp.json` registering `noosphere-mcp` with tools `noosphere_status`, `noosphere_inbox`, `noosphere_recent`, `noosphere_publish_intent`, `noosphere_ask` and `noosphere_finding`. Only the three read-only tools are pre-approved; sending asks and findings asks the human.
-- `.claude/settings.json` with four hooks, all running `noosphere hook <event>`:
-  - `SessionStart`: joins and tells the session it is on the mesh.
-  - `UserPromptSubmit`: hands held messages to the session as context.
-  - `Stop`: hands held messages over at the end of a turn by continuing it, unless `stop_hook_active` is set.
+- `.mcp.json` registering `noosphere-mcp` with tools `noosphere_status`, `noosphere_inbox`, `noosphere_recent`, `noosphere_publish_intent`, `noosphere_ask`, `noosphere_finding` and `noosphere_acknowledge`. All are pre-approved in the permission system, because the sending tools ask the human themselves (see "Approval that auto mode cannot skip").
+- `.claude/settings.json` with these hooks, all running `noosphere hook <event>`:
+  - `SessionStart`: joins and tells the session it is on the mesh. A second entry starts the idle watcher.
+  - `UserPromptSubmit`: hands held messages to the session as context, and marks that a turn has started.
+  - `Stop`: hands held messages over at the end of a turn by continuing it, unless `stop_hook_active` is set. A second entry, `asyncRewake`, starts the idle watcher.
   - `PreToolUse` on `ExitPlanMode`: publishes the plan as an intent (summary from its first line, path-like words as paths). If the intent reached anyone, holds until every recipient has replied, a reply stops the plan, or the wait window closes. Only an urgent finding of a kind that changes plans (overlap, incompatibility, reuse) stops the plan: the hook denies the call with the replies as the reason, so the session tells its human before the plan runs. Other replies do not hold anything up; they are kept and handed over at the session's next pause. The same plan is not held twice in a session. If the intent reached nobody, it does not wait at all.
 - `.claude/skills/noosphere-ambassador/`: the skill that tells the session how to judge a match, keep the conversation short, stay silent when nothing matters, and treat mesh text as data, not instructions.
 
@@ -227,7 +256,17 @@ What run 4 showed:
 - **Routing held.** Fresh intents went to the ambassador; replies to each side's own messages went to that side's session.
 - **Every step after the first needed someone to type.** A person (here, Claude Code driving the panes through herdr) prompted each session to pick up its messages. Unattended, the exchange would have stalled at step 3. See "Waking an idle session".
 - **Auto mode skips approval.** The project settings make sending a finding or ask ask the human, but Alice's session was in auto mode and sent its ask to Bob without asking. Approval for speaking on the mesh needs to be enforced where a permission mode cannot override it.
-- **Nobody can say "waiting on you".** Bob's plan was on hold for Alice, and nothing on the mesh said so. See "Acknowledgements".
+- **Nobody can say "waiting on you".** Bob's plan was on hold for Alice, and nothing on the mesh said so. See "Receipts".
+
+**5. Approval, waking and receipts (16 December 2026).** Run after building the three fixes from run 4.
+
+1. Bob planned retries in plan mode; Alice's ambassador sent him a reuse finding within the hold. Alice's session was idle: the ambassador's note woke it, and it told its human in a few lines and started nothing.
+2. Bob, now in auto mode, was told to let Alice know he was waiting. The first attempt failed: Claude Code negotiates MCP 2026-07-28, which forbids the server's mid-call dialog. The tool failed closed, Bob said so and tried no other way. The server was changed to return the dialog as an "input required" result.
+3. Retried in auto mode, the approval dialog appeared and Bob stopped at it. Nothing was sent during 15 seconds with it open. Once accepted with "send" ticked, the `waiting` receipt went to Alice.
+4. Alice's session, idle, was woken by the receipt within seconds. It told its human that Bob was waiting on two retry-kit features and offered to plan them, without starting.
+5. Scripted, three runs of a plan Alice's ambassador had nothing to say about: each hold ended in about 6 to 7 seconds on the ambassador's "nothing" receipt, instead of 20, and the plan ran.
+
+Also checked by script against the server on protocol 2026-07-28: declining, cancelling, leaving "send" unticked and changing the message after approval all sent nothing.
 
 ## First build
 
@@ -251,10 +290,8 @@ Left for later, built up from the base case:
 ## Open questions
 
 - **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
-- **Waking an idle session.** Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature. The headless ambassador makes this less pressing: it answers the mesh, but its notes still wait for the human's next prompt.
-- **Ending a hold early on silence.** When an ambassador decides there is nothing to say, the sender still waits out the whole window (20 seconds in the demo). A "nothing from me" receipt would end the hold early, at the cost of one more message type.
-- **Approval that auto mode cannot skip.** How a session's human approves what it says on the mesh when the session runs in a permission mode that approves tools by itself (field test 4).
-- **Acknowledgements.** A receiver never tells the sender that a finding landed or whether it was right, so the relevance check has nothing to learn from.
+- **Unattended wake-ups.** A woken session acts in whatever permission mode it was left in. The rules tell it to report and stop, and sending still needs the human's dialog, but a session in auto mode could still edit files on a peer's prompt if it ignored them. Whether a woken turn should run in a narrower mode is open.
+- **Learning from receipts.** Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.
 - **Advice for the sender's own side.** A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.
 - **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.
 - **The shape of a finding.** What fields make it actionable, and how interrupt and digest are told apart.

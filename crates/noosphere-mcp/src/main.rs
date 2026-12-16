@@ -11,8 +11,14 @@ use noosphere_core::{
     SessionSends, Urgency,
 };
 use noosphere_transport::{Request, Response};
+use rmcp::handler::server::tool::{InputResponses as ToolInputResponses, RequestState};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::service::ElicitationError;
+use rmcp::model::{
+    CallToolResponse, CallToolResult, ContentBlock, ElicitRequest, ElicitRequestParams,
+    ElicitationSchema, ErrorData, InputRequest, InputRequests, InputRequiredResult,
+    ProtocolVersion,
+};
+use rmcp::service::{ElicitationError, RequestContext};
 use rmcp::{
     Peer, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router,
 };
@@ -119,6 +125,158 @@ struct RecentParams {
     limit: Option<usize>,
 }
 
+impl Mesh {
+    /// Decides whether a message may be sent. `Ok(None)`: go ahead.
+    /// `Ok(Some(r))`: return `r`, which asks the human first; the client
+    /// calls the tool again with their answer. `Err`: not sent, and why.
+    ///
+    /// On protocol 2026-07-28 and later the question goes back to the client
+    /// as an input-required result; on older ones the server asks during the
+    /// call. Either way the dialog belongs to this server, not to Claude
+    /// Code's permission system, so no permission mode answers it.
+    async fn gate(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        state: Option<String>,
+        answers: Option<rmcp::model::InputResponses>,
+        what: &str,
+    ) -> Result<Option<CallToolResponse>, String> {
+        let (_, _, sends) = self.conn().await?;
+        if sends == SessionSends::Allow {
+            return Ok(None);
+        }
+        let modern = ctx
+            .protocol_version()
+            .is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
+        if !modern {
+            return approve(&ctx.peer, sends, what).await.map(|()| None);
+        }
+        let key = approval_key(what);
+        match state.as_deref() {
+            None => {
+                let schema =
+                    ElicitationSchema::from_type::<Approval>().map_err(|e| e.to_string())?;
+                let mut requests = InputRequests::new();
+                requests.insert(
+                    "approval".into(),
+                    InputRequest::Elicitation(ElicitRequest::new(
+                        ElicitRequestParams::FormElicitationParams {
+                            meta: None,
+                            message: approval_message(what),
+                            requested_schema: schema,
+                        },
+                    )),
+                );
+                Ok(Some(
+                    InputRequiredResult::new(Some(requests), Some(key)).into(),
+                ))
+            }
+            Some(s) if s == key => {
+                let answer = answers.and_then(|a| a.get("approval").cloned());
+                let accepted = answer.as_ref().is_some_and(|a| {
+                    a["action"] == "accept" && a["content"]["send"] == serde_json::Value::Bool(true)
+                });
+                if accepted {
+                    Ok(None)
+                } else {
+                    Err(DECLINED.into())
+                }
+            }
+            Some(_) => Err("Not sent: the approval given does not match this message.".into()),
+        }
+    }
+
+    async fn send_intent(&self, p: PublishIntent) -> Out {
+        let (mut conn, project, _) = self.conn().await?;
+        let intent = Intent {
+            summary: p.summary,
+            repo: project.repo.clone(),
+            paths: p.paths,
+            plan: p.plan,
+        };
+        let (id, n) = conn
+            .publish(Recipient::Mesh, &intent, vec![], None)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!(
+            "Published intent `{id}`; it reached {n} participant(s)."
+        ))
+    }
+
+    async fn send_ask(&self, p: AskParams) -> Out {
+        let (mut conn, _, _) = self.conn().await?;
+        let to = match p.to {
+            Some(t) => Recipient::Participant(ParticipantId::new(t).map_err(|e| e.to_string())?),
+            None => Recipient::Mesh,
+        };
+        let body = Ask {
+            question: p.question,
+            context: p.context,
+        };
+        let (id, n) = conn
+            .publish(to, &body, vec![], opt_id(&p.in_reply_to)?)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("Sent ask `{id}` to {n} participant(s)."))
+    }
+
+    async fn send_finding(&self, p: FindingParams) -> Out {
+        let (mut conn, _, _) = self.conn().await?;
+        let to = ParticipantId::new(p.to).map_err(|e| e.to_string())?;
+        let kind = match p.kind.as_str() {
+            "overlap" => FindingKind::Overlap,
+            "incompatibility" => FindingKind::Incompatibility,
+            "reuse" => FindingKind::Reuse,
+            other => FindingKind::Other(other.to_owned()),
+        };
+        let urgency = match p.urgency.as_deref() {
+            Some("interrupt") => Urgency::Interrupt,
+            _ => Urgency::Digest,
+        };
+        let body = Finding {
+            kind,
+            summary: p.summary,
+            recommendation: p.recommendation,
+            about: ids(&p.about)?,
+            urgency,
+        };
+        let (id, _) = conn
+            .publish(
+                Recipient::Participant(to.clone()),
+                &body,
+                vec![],
+                opt_id(&p.in_reply_to)?,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("Sent finding `{id}` to `{to}`."))
+    }
+
+    async fn send_acknowledge(&self, p: AcknowledgeParams) -> Out {
+        let (mut conn, _, _) = self.conn().await?;
+        let status = match p.status.as_str() {
+            "accepted" => ReceiptStatus::Accepted,
+            "declined" => ReceiptStatus::Declined,
+            _ => ReceiptStatus::Waiting,
+        };
+        let to = ParticipantId::new(p.to).map_err(|e| e.to_string())?;
+        let body = Receipt {
+            status,
+            note: p.note,
+        };
+        let (id, _) = conn
+            .publish(
+                Recipient::Participant(to.clone()),
+                &body,
+                vec![],
+                Some(MessageId::new(p.in_reply_to).map_err(|e| e.to_string())?),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("Sent receipt `{id}` to `{to}`."))
+    }
+}
+
 fn ids(v: &[String]) -> Result<Vec<MessageId>, String> {
     v.iter()
         .map(|s| MessageId::new(s.as_str()).map_err(|e| e.to_string()))
@@ -151,15 +309,18 @@ impl Mesh {
 /// not from Claude Code's permission system, so no permission mode can
 /// approve it on the human's behalf. Anything but an explicit accept means
 /// no; so does a client that cannot show the dialog.
+fn approval_message(what: &str) -> String {
+    format!(
+        "Noosphere: send this to the mesh on your behalf?\n\n{what}\n\nTick send and accept to send it; decline to keep it back."
+    )
+}
+
 async fn approve(peer: &Peer<RoleServer>, sends: SessionSends, what: &str) -> Result<(), String> {
     if sends == SessionSends::Allow {
         return Ok(());
     }
-    let message = format!(
-        "Noosphere: send this to the mesh on your behalf?\n\n{what}\n\nAccept to send it, decline to keep it back."
-    );
     match peer
-        .elicit_with_timeout::<Approval>(message, Some(APPROVAL_TIMEOUT))
+        .elicit_with_timeout::<Approval>(approval_message(what), Some(APPROVAL_TIMEOUT))
         .await
     {
         Ok(Some(Approval { send: true })) => Ok(()),
@@ -180,6 +341,39 @@ async fn approve(peer: &Peer<RoleServer>, sends: SessionSends, what: &str) -> Re
         )),
     }
 }
+
+/// Turns a tool outcome into a tool result: text on success, an error
+/// result the model sees on failure.
+fn done(out: Out) -> CallToolResponse {
+    match out {
+        Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]).into(),
+        Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]).into(),
+    }
+}
+
+/// Runs `send` if the approval gate let the message through. `send` is a
+/// future, so nothing is sent unless it is awaited here.
+async fn finish(
+    gate: Result<Option<CallToolResponse>, String>,
+    send: impl Future<Output = Out>,
+) -> Result<CallToolResponse, ErrorData> {
+    Ok(match gate {
+        Ok(Some(ask_first)) => ask_first,
+        Ok(None) => done(send.await),
+        Err(e) => done(Err(e)),
+    })
+}
+
+/// Ties an approval to the exact message it was given for.
+fn approval_key(what: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    what.hash(&mut h);
+    format!("noosphere-approve-{:016x}", h.finish())
+}
+
+const DECLINED: &str =
+    "Not sent: the human declined. Do not send it another way; ask them what they want instead.";
 
 fn cut(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -239,36 +433,24 @@ impl Mesh {
     )]
     async fn noosphere_publish_intent(
         &self,
-        peer: Peer<RoleServer>,
+        ctx: RequestContext<RoleServer>,
+        RequestState(state): RequestState,
+        ToolInputResponses(answers): ToolInputResponses,
         Parameters(p): Parameters<PublishIntent>,
-    ) -> Out {
-        let (mut conn, project, sends) = self.conn().await?;
-        approve(
-            &peer,
-            sends,
-            &format!(
-                "An intent, to everyone it concerns:\n{}{}",
-                p.summary,
-                p.plan
-                    .as_deref()
-                    .map(|pl| format!("\n\nPlan:\n{}", cut(pl, 1_500)))
-                    .unwrap_or_default()
-            ),
+    ) -> Result<CallToolResponse, ErrorData> {
+        let what = format!(
+            "An intent, to everyone it concerns:\n{}{}",
+            p.summary,
+            p.plan
+                .as_deref()
+                .map(|pl| format!("\n\nPlan:\n{}", cut(pl, 1_500)))
+                .unwrap_or_default()
+        );
+        finish(
+            self.gate(&ctx, state, answers, &what).await,
+            self.send_intent(p),
         )
-        .await?;
-        let intent = Intent {
-            summary: p.summary,
-            repo: project.repo.clone(),
-            paths: p.paths,
-            plan: p.plan,
-        };
-        let (id, n) = conn
-            .publish(Recipient::Mesh, &intent, vec![], None)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(format!(
-            "Published intent `{id}`; it reached {n} participant(s)."
-        ))
+        .await
     }
 
     #[tool(
@@ -276,37 +458,25 @@ impl Mesh {
     )]
     async fn noosphere_ask(
         &self,
-        peer: Peer<RoleServer>,
+        ctx: RequestContext<RoleServer>,
+        RequestState(state): RequestState,
+        ToolInputResponses(answers): ToolInputResponses,
         Parameters(p): Parameters<AskParams>,
-    ) -> Out {
-        let (mut conn, _, sends) = self.conn().await?;
-        approve(
-            &peer,
-            sends,
-            &format!(
-                "A question to {}:\n{}{}",
-                p.to.as_deref().unwrap_or("the whole mesh"),
-                p.question,
-                p.context
-                    .as_deref()
-                    .map(|c| format!("\n\nContext: {c}"))
-                    .unwrap_or_default()
-            ),
+    ) -> Result<CallToolResponse, ErrorData> {
+        let what = format!(
+            "A question to {}:\n{}{}",
+            p.to.as_deref().unwrap_or("the whole mesh"),
+            p.question,
+            p.context
+                .as_deref()
+                .map(|c| format!("\n\nContext: {c}"))
+                .unwrap_or_default()
+        );
+        finish(
+            self.gate(&ctx, state, answers, &what).await,
+            self.send_ask(p),
         )
-        .await?;
-        let to = match p.to {
-            Some(t) => Recipient::Participant(ParticipantId::new(t).map_err(|e| e.to_string())?),
-            None => Recipient::Mesh,
-        };
-        let body = Ask {
-            question: p.question,
-            context: p.context,
-        };
-        let (id, n) = conn
-            .publish(to, &body, vec![], opt_id(&p.in_reply_to)?)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(format!("Sent ask `{id}` to {n} participant(s)."))
+        .await
     }
 
     #[tool(
@@ -314,53 +484,26 @@ impl Mesh {
     )]
     async fn noosphere_finding(
         &self,
-        peer: Peer<RoleServer>,
+        ctx: RequestContext<RoleServer>,
+        RequestState(state): RequestState,
+        ToolInputResponses(answers): ToolInputResponses,
         Parameters(p): Parameters<FindingParams>,
-    ) -> Out {
-        let (mut conn, _, sends) = self.conn().await?;
-        approve(
-            &peer,
-            sends,
-            &format!(
-                "A {} finding to {}:\n{}{}",
-                p.kind,
-                p.to,
-                p.summary,
-                p.recommendation
-                    .as_deref()
-                    .map(|r| format!("\n\nRecommendation: {r}"))
-                    .unwrap_or_default()
-            ),
+    ) -> Result<CallToolResponse, ErrorData> {
+        let what = format!(
+            "A {} finding to {}:\n{}{}",
+            p.kind,
+            p.to,
+            p.summary,
+            p.recommendation
+                .as_deref()
+                .map(|r| format!("\n\nRecommendation: {r}"))
+                .unwrap_or_default()
+        );
+        finish(
+            self.gate(&ctx, state, answers, &what).await,
+            self.send_finding(p),
         )
-        .await?;
-        let to = ParticipantId::new(p.to).map_err(|e| e.to_string())?;
-        let kind = match p.kind.as_str() {
-            "overlap" => FindingKind::Overlap,
-            "incompatibility" => FindingKind::Incompatibility,
-            "reuse" => FindingKind::Reuse,
-            other => FindingKind::Other(other.to_owned()),
-        };
-        let urgency = match p.urgency.as_deref() {
-            Some("interrupt") => Urgency::Interrupt,
-            _ => Urgency::Digest,
-        };
-        let body = Finding {
-            kind,
-            summary: p.summary,
-            recommendation: p.recommendation,
-            about: ids(&p.about)?,
-            urgency,
-        };
-        let (id, _) = conn
-            .publish(
-                Recipient::Participant(to.clone()),
-                &body,
-                vec![],
-                opt_id(&p.in_reply_to)?,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(format!("Sent finding `{id}` to `{to}`."))
+        .await
     }
 
     #[tool(
@@ -368,49 +511,31 @@ impl Mesh {
     )]
     async fn noosphere_acknowledge(
         &self,
-        peer: Peer<RoleServer>,
+        ctx: RequestContext<RoleServer>,
+        RequestState(state): RequestState,
+        ToolInputResponses(answers): ToolInputResponses,
         Parameters(p): Parameters<AcknowledgeParams>,
-    ) -> Out {
-        let (mut conn, _, sends) = self.conn().await?;
-        let status = match p.status.as_str() {
-            "accepted" => ReceiptStatus::Accepted,
-            "declined" => ReceiptStatus::Declined,
-            "waiting" => ReceiptStatus::Waiting,
-            other => {
-                return Err(format!(
-                    "status must be accepted, declined or waiting, not {other:?}"
-                ));
-            }
-        };
-        approve(
-            &peer,
-            sends,
-            &format!(
-                "A receipt to {}: {}{}",
-                p.to,
-                p.status,
-                p.note
-                    .as_deref()
-                    .map(|n| format!(" ({n})"))
-                    .unwrap_or_default()
-            ),
+    ) -> Result<CallToolResponse, ErrorData> {
+        if !matches!(p.status.as_str(), "accepted" | "declined" | "waiting") {
+            return Ok(done(Err(format!(
+                "status must be accepted, declined or waiting, not {:?}",
+                p.status
+            ))));
+        }
+        let what = format!(
+            "A receipt to {}: {}{}",
+            p.to,
+            p.status,
+            p.note
+                .as_deref()
+                .map(|n| format!(" ({n})"))
+                .unwrap_or_default()
+        );
+        finish(
+            self.gate(&ctx, state, answers, &what).await,
+            self.send_acknowledge(p),
         )
-        .await?;
-        let to = ParticipantId::new(p.to).map_err(|e| e.to_string())?;
-        let body = Receipt {
-            status,
-            note: p.note,
-        };
-        let (id, _) = conn
-            .publish(
-                Recipient::Participant(to.clone()),
-                &body,
-                vec![],
-                Some(MessageId::new(p.in_reply_to).map_err(|e| e.to_string())?),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(format!("Sent receipt `{id}` to `{to}`."))
+        .await
     }
 
     #[tool(description = "Lists recent messages on the mesh, newest first.")]
