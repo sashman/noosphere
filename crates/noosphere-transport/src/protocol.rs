@@ -1,0 +1,198 @@
+//! The requests a client sends to a node and the responses it gets back.
+//!
+//! Every request names the participant it acts for, so connections hold no
+//! state: a hook can connect, ask one thing and disconnect.
+
+use noosphere_core::config::{Layers, Resolved};
+use noosphere_core::{CategoryId, Envelope, MessageId, ParticipantId, Presence, Recipient};
+use serde::{Deserialize, Serialize};
+
+/// Bumped on any change a node or client of the previous version would
+/// misread. Version 0 makes no promises; it changes freely until the first
+/// build has been used for real.
+pub const PROTOCOL_VERSION: u32 = 0;
+
+/// An envelope before the node gives it an id and a time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Draft {
+    pub from: ParticipantId,
+    pub to: Recipient,
+    pub category: CategoryId,
+    #[serde(default)]
+    pub concerns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<MessageId>,
+    pub body: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum Request {
+    /// Checks the node is there and which protocol version it speaks.
+    Ping,
+    /// Puts a participant on the mesh, or updates its presence and settings.
+    /// `layers` holds the participant's own layers (user, instance); the
+    /// node adds its organisation layer before resolving.
+    Join {
+        participant: ParticipantId,
+        presence: Presence,
+        #[serde(default)]
+        layers: Layers,
+    },
+    /// Takes a participant off the mesh. Messages already held for it are
+    /// dropped.
+    Leave { participant: ParticipantId },
+    /// Sends an envelope. The sender must have joined.
+    Publish { draft: Draft },
+    /// Collects messages held for a participant and marks them delivered.
+    /// With `wait_ms`, waits up to that long for at least one to arrive.
+    /// With `reply_to`, collects only replies to that message and leaves
+    /// the rest held.
+    Inbox {
+        participant: ParticipantId,
+        #[serde(default)]
+        wait_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<MessageId>,
+    },
+    /// Lists the participants on the mesh.
+    Participants,
+    /// Lists recent envelopes for inspection, newest first.
+    Messages {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<CategoryId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+}
+
+/// An envelope delivered to a participant, with why it was delivered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Delivered {
+    pub envelope: Envelope,
+    /// The relevance score, when the relevance check ran on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
+    /// Plain reasons for the match, such as "same repo".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
+}
+
+/// What the node knows about one participant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParticipantInfo {
+    pub id: ParticipantId,
+    pub presence: Presence,
+    pub joined_at_ms: u64,
+    /// Messages waiting for it to collect.
+    pub held: usize,
+}
+
+/// Why a request failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorCode {
+    /// The request could not be read or is not valid.
+    BadRequest,
+    /// The participant named has not joined.
+    NotJoined,
+    /// The participant has joined but has not opted in.
+    NotParticipating,
+    /// The client speaks a protocol version the node does not.
+    UnsupportedVersion,
+    /// Something went wrong in the node.
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "kebab-case")]
+pub enum Response {
+    Pong {
+        version: u32,
+    },
+    Joined {
+        resolved: Resolved,
+    },
+    Left,
+    Published {
+        id: MessageId,
+        /// How many participants it was delivered to.
+        delivered_to: usize,
+    },
+    Inbox {
+        items: Vec<Delivered>,
+    },
+    Participants {
+        items: Vec<ParticipantInfo>,
+    },
+    Messages {
+        items: Vec<Envelope>,
+    },
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
+}
+
+impl Response {
+    pub fn error(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self::Error {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// A request on the wire, with the protocol version it was written for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RequestFrame {
+    pub v: u32,
+    #[serde(flatten)]
+    pub request: Request,
+}
+
+/// A response on the wire.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResponseFrame {
+    pub v: u32,
+    #[serde(flatten)]
+    pub response: Response,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_flat_json() {
+        let f = RequestFrame {
+            v: PROTOCOL_VERSION,
+            request: Request::Inbox {
+                participant: ParticipantId::new("alice").unwrap(),
+                wait_ms: 20_000,
+                reply_to: None,
+            },
+        };
+        let s = serde_json::to_string(&f).unwrap();
+        assert_eq!(
+            s,
+            r#"{"v":0,"op":"inbox","participant":"alice","wait_ms":20000}"#
+        );
+        assert_eq!(serde_json::from_str::<RequestFrame>(&s).unwrap(), f);
+
+        let r: ResponseFrame = serde_json::from_str(
+            r#"{"v":0,"result":"error","code":"not-joined","message":"join first"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            r.response,
+            Response::error(ErrorCode::NotJoined, "join first")
+        );
+    }
+
+    #[test]
+    fn unit_requests_parse() {
+        let f: RequestFrame = serde_json::from_str(r#"{"v":0,"op":"participants"}"#).unwrap();
+        assert_eq!(f.request, Request::Participants);
+    }
+}

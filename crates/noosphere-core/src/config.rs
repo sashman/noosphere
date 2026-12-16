@@ -79,7 +79,7 @@ pub struct PartialConfig {
 }
 
 /// Fully resolved settings, with nothing left unset.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Config {
     /// Whether this participant is on the mesh at all. Off until opted in.
@@ -134,17 +134,18 @@ pub enum ConfigError {
 pub const MAX_WAIT_WINDOW_SECS: u32 = 300;
 
 /// The settings that have been supplied, by layer.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Layers {
     supplied: BTreeMap<Layer, PartialConfig>,
 }
 
 /// A resolved config and where each value came from.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Resolved {
     pub config: Config,
     /// Setting name (as in the config file) to the layer that set it.
-    pub origins: BTreeMap<&'static str, Layer>,
+    pub origins: BTreeMap<String, Layer>,
 }
 
 impl Layers {
@@ -159,6 +160,11 @@ impl Layers {
             self.supplied.insert(layer, partial);
         }
         self
+    }
+
+    /// The settings supplied for one layer, if any.
+    pub fn get(&self, layer: Layer) -> Option<&PartialConfig> {
+        self.supplied.get(&layer)
     }
 
     pub fn with(mut self, layer: Layer, partial: PartialConfig) -> Self {
@@ -206,7 +212,7 @@ impl Layers {
                     }
                     None => Layer::Default,
                 };
-                origins.insert($name, layer);
+                origins.insert($name.to_owned(), layer);
             }};
         }
         macro_rules! pick_opt {
@@ -224,7 +230,7 @@ impl Layers {
                     }
                     None => Layer::Default,
                 };
-                origins.insert($name, layer);
+                origins.insert($name.to_owned(), layer);
             }};
         }
 
