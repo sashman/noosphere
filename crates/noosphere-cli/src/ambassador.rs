@@ -35,8 +35,8 @@ pub const VERDICT_SCHEMA: &str = r#"{
     "summary": {"type": "string",
       "description": "The finding, or the question for an ask. Two sentences at most, written for both humans"},
     "recommendation": {"type": "string", "description": "For a finding: who should do what"},
-    "urgency": {"type": "string", "enum": ["interrupt", "digest"],
-      "description": "interrupt if either side's work is about to start or under way"},
+    "plan_should_change": {"type": "boolean",
+      "description": "For a finding about a plan: true if the sender's human has something to decide before the plan runs, such as coordinating with this project, reusing its code or fitting its interface. False when there is nothing to decide first"},
     "tell_human": {"type": "string",
       "description": "What this project's own human should know, in two to four sentences. Empty when nothing is worth their attention"}
   },
@@ -68,7 +68,12 @@ and say who should do what. Be honest about gaps, such as this project not yet d
 4. Never include secrets, credentials, tokens, personal data, or file contents beyond the names and \
 signatures the reply needs.
 5. Read this project's code as far as you need to decide. Do not guess about it.
-6. tell_human is for this project's human: what you saw and did, and anything useful for their own work. \
+6. plan_should_change: true stops the sender's plan so their human decides before anything is built. \
+Say true when building first would waste work or leave a duplicate or clash to reconcile later, so the \
+humans should talk first, even if the sender may end up building after all. Say false when the finding \
+is worth knowing but there is nothing to decide first, for example an overlap with code the sender \
+already has rather than with the work they plan; the finding then reaches them after their plan starts.
+7. tell_human is for this project's human: what you saw and did, and anything useful for their own work. \
 Leave it empty when there is nothing worth their attention.",
     );
     if let Some(extra) = extra.filter(|e| !e.trim().is_empty()) {
@@ -96,7 +101,7 @@ pub struct Verdict {
     #[serde(default)]
     pub recommendation: Option<String>,
     #[serde(default)]
-    pub urgency: Option<String>,
+    pub plan_should_change: Option<bool>,
     #[serde(default)]
     pub tell_human: Option<String>,
 }
@@ -308,8 +313,11 @@ pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -
                 _ => {
                     // A finding that changes plans, sent about an intent,
                     // is urgent: the sender's plan has not run yet.
-                    let urgent = (!answering && noosphere_client::changes_plans(&finding))
-                        || verdict.urgency.as_deref() == Some("interrupt");
+                    // Urgent, and so able to stop the sender's plan, only if
+                    // the judgement says the plan should change.
+                    let urgent = !answering
+                        && noosphere_client::changes_plans(&finding)
+                        && verdict.plan_should_change == Some(true);
                     let body = Finding {
                         kind: finding.clone(),
                         summary: text.clone(),
@@ -557,7 +565,7 @@ mod tests {
             kind: Some("reuse".into()),
             summary: Some("retry-kit already does this".into()),
             recommendation: Some("Bob: use retry-kit".into()),
-            urgency: Some("interrupt".into()),
+            plan_should_change: Some(true),
             tell_human: Some("Bob is about to write retries; I pointed him at retry-kit.".into()),
         });
         let item = items.into_iter().next().unwrap();
@@ -596,7 +604,7 @@ mod tests {
             kind: Some("other".into()),
             summary: Some("No conflict; Retry-After could be a retry-kit feature later.".into()),
             recommendation: None,
-            urgency: None,
+            plan_should_change: None,
             tell_human: None,
         };
         assert!(matches!(
@@ -607,13 +615,32 @@ mod tests {
         let notes = a.inbox(0, None).await.unwrap();
         assert!(format::for_session(&notes).contains("could be a retry-kit feature"));
 
+        // An overlap whose judgement says "go ahead" is sent, but cannot
+        // stop Bob's plan.
+        let go_ahead = Verdict {
+            reply: Reply::Finding,
+            kind: Some("overlap".into()),
+            summary: Some("Your existing loop duplicates retry-kit's.".into()),
+            recommendation: Some("Go ahead; consider retry-kit later.".into()),
+            plan_should_change: Some(false),
+            tell_human: None,
+        };
+        assert!(matches!(
+            act(&alice, &item, &go_ahead).await.unwrap(),
+            Outcome::Replied { .. }
+        ));
+        let later = b.inbox(0, Some(intent_id.clone())).await.unwrap();
+        assert_eq!(later.len(), 1);
+        assert!(!noosphere_client::stops_plan(&later[0]));
+        a.inbox(0, None).await.unwrap();
+
         // Silence sends nothing.
         let quiet = Verdict {
             reply: Reply::None,
             kind: None,
             summary: None,
             recommendation: None,
-            urgency: None,
+            plan_should_change: None,
             tell_human: Some("  ".into()),
         };
         assert_eq!(act(&alice, &item, &quiet).await.unwrap(), Outcome::Silent);
