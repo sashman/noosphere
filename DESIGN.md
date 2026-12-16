@@ -204,6 +204,31 @@ The ambassador process, not the model, sends the reply. It goes only to the mess
 
 **Risks.** A peer's message could try to talk the judging run into putting file contents in a reply. Several things limit this: the run can only read files, its rules forbid it, replies are capped at 1,000 characters per field and go only to the sender, and every reply is copied to the human in a note. That limits the damage; it does not rule it out.
 
+## Field tests
+
+Live runs of the Alice and Bob demo (`~/Work/noosphere-demo`), two real Claude Code sessions in herdr.
+
+**1. No ambassador (16 December 2026).** Bob's intent reached Alice only when her human next typed. Her finding was accurate but arrived after Bob had built and committed the change. This led to the headless ambassador.
+
+**2. Ambassador, first rules.** The ambassador answered within the hold, but stopped Bob's plan with a "no conflict, idea for later" finding: noise that cost a human decision. This led to stopping a plan only for urgent overlap, incompatibility or reuse findings, and to the ambassador keeping ideas for its own human.
+
+**3. Ambassador, stricter rules.** The rule "reply only if the sender should reuse something instead" overcorrected. The ambassador said nothing about Bob hand-writing the same backoff loop as retry-kit, because retry-kit could not cover all of Bob's needs, and Bob's plan ran. The rules now count a partial overlap as an overlap. Measured over five runs each: the overlapping plan was stopped 5 of 5; a non-conflicting follow-up ran 4 of 5, and was stopped once by an overlap finding whose own recommendation was "go ahead".
+
+**4. Full negotiation (16 December 2026, about 8 minutes).**
+
+1. Alice's ambassador stopped Bob's plan in 8.3 seconds with an overlap finding.
+2. Bob's session checked retry-kit and found what it lacked: status filtering, Retry-After, and jitter that can exceed the cap. His human chose to wait for Alice.
+3. Bob asked Alice for a `retry_if=` predicate and a delay hook. As a reply to Alice's own finding, the ask went to her session, not her ambassador.
+4. Alice's session put the request to her human instead of committing to it. Told to build it, she added both hooks, the jitter fix and nine tests, then told Bob.
+5. Bob checked her code and agreed the interface fits. The remaining choices (how orders-api depends on retry-kit, committing) were left to the humans.
+
+What run 4 showed:
+
+- **Routing held.** Fresh intents went to the ambassador; replies to each side's own messages went to that side's session.
+- **Every step after the first needed someone to type.** A person (here, Claude Code driving the panes through herdr) prompted each session to pick up its messages. Unattended, the exchange would have stalled at step 3. See "Waking an idle session".
+- **Auto mode skips approval.** The project settings make sending a finding or ask ask the human, but Alice's session was in auto mode and sent its ask to Bob without asking. Approval for speaking on the mesh needs to be enforced where a permission mode cannot override it.
+- **Nobody can say "waiting on you".** Bob's plan was on hold for Alice, and nothing on the mesh said so. See "Acknowledgements".
+
 ## First build
 
 Two plain Claude Code sessions on one machine.
@@ -228,6 +253,7 @@ Left for later, built up from the base case:
 - **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
 - **Waking an idle session.** Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature. The headless ambassador makes this less pressing: it answers the mesh, but its notes still wait for the human's next prompt.
 - **Ending a hold early on silence.** When an ambassador decides there is nothing to say, the sender still waits out the whole window (20 seconds in the demo). A "nothing from me" receipt would end the hold early, at the cost of one more message type.
+- **Approval that auto mode cannot skip.** How a session's human approves what it says on the mesh when the session runs in a permission mode that approves tools by itself (field test 4).
 - **Acknowledgements.** A receiver never tells the sender that a finding landed or whether it was right, so the relevance check has nothing to learn from.
 - **Advice for the sender's own side.** A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.
 - **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.
