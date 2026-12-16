@@ -154,7 +154,7 @@ impl Mesh {
     )]
     async fn noosphere_inbox(&self) -> Out {
         let (mut conn, _) = self.conn().await?;
-        let items = conn.inbox(0, None).await.map_err(|e| e.to_string())?;
+        let items = format::worth_showing(&conn.inbox(0, None).await.map_err(|e| e.to_string())?);
         Ok(if items.is_empty() {
             "Nothing held.".into()
         } else {
@@ -262,16 +262,24 @@ impl Mesh {
             Response::Messages { items } if items.is_empty() => Ok("No messages.".into()),
             Response::Messages { items } => Ok(items
                 .iter()
-                .map(|e| {
+                .map(|l| {
+                    let e = &l.envelope;
+                    let seen = format::seen(l);
                     format!(
-                        "- `{}` {} from `{}`: {}",
+                        "- `{}` {} from `{}`{}{}: {}",
                         e.id,
                         e.category,
                         e.from,
-                        e.body["summary"]
-                            .as_str()
-                            .or(e.body["question"].as_str())
-                            .unwrap_or("(no summary)")
+                        match &e.to {
+                            Recipient::Mesh => String::new(),
+                            Recipient::Participant(p) => format!(" to `{p}`"),
+                        },
+                        if seen.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({seen})")
+                        },
+                        format::gist(e)
                     )
                 })
                 .collect::<Vec<_>>()

@@ -144,6 +144,35 @@ impl Body for Finding {
     const CATEGORY: &'static str = defaults::FINDING;
 }
 
+/// What a receipt says about the message it answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReceiptStatus {
+    /// Looked at it; nothing to say. Lets a sender stop waiting early.
+    Nothing,
+    /// The finding or answer is taken up.
+    Accepted,
+    /// Considered and not taken up.
+    Declined,
+    /// The sender is waiting on the receiver before going on.
+    Waiting,
+    /// Anything else; the note says what.
+    #[serde(untagged)]
+    Other(String),
+}
+
+/// A short answer to a message that needs no reply of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub status: ReceiptStatus,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+impl Body for Receipt {
+    const CATEGORY: &'static str = defaults::RECEIPT;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +183,14 @@ mod tests {
         assert!(i.paths.is_empty() && i.repo.is_none() && i.plan.is_none());
         let f: Finding = serde_json::from_str(r#"{"kind": "reuse", "summary": "x"}"#).unwrap();
         assert_eq!(f.urgency, Urgency::Digest);
+    }
+
+    #[test]
+    fn receipts_read_known_and_new_statuses() {
+        let r: Receipt = serde_json::from_str(r#"{"status": "nothing"}"#).unwrap();
+        assert_eq!(r.status, ReceiptStatus::Nothing);
+        let r: Receipt = serde_json::from_str(r#"{"status": "on-hold", "note": "x"}"#).unwrap();
+        assert_eq!(r.status, ReceiptStatus::Other("on-hold".into()));
     }
 
     #[test]

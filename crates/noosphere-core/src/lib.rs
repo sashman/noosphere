@@ -9,7 +9,10 @@ pub mod config;
 pub mod envelope;
 pub mod id;
 
-pub use body::{Ask, Body, Decision, Finding, FindingKind, InFlight, Intent, Presence, Urgency};
+pub use body::{
+    Ask, Body, Decision, Finding, FindingKind, InFlight, Intent, Presence, Receipt, ReceiptStatus,
+    Urgency,
+};
 pub use category::{CategoryDef, CategoryRegistry};
 pub use config::{Config, Layer, Layers, PartialConfig, Resolved};
 pub use envelope::{Envelope, Header, Recipient};

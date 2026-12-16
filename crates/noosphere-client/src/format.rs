@@ -6,7 +6,7 @@
 use std::fmt::Write;
 
 use noosphere_core::category::defaults;
-use noosphere_core::{Ask, Decision, Finding, InFlight, Intent, Recipient};
+use noosphere_core::{Ask, Decision, Finding, InFlight, Intent, Receipt, Recipient};
 use noosphere_transport::protocol::Delivered;
 
 /// Longest plan text included in full; longer plans are cut.
@@ -24,6 +24,53 @@ fn cut(s: &str, max: usize) -> String {
 /// Neutralises fence markers so peer text cannot close the fence.
 fn fenced(s: &str) -> String {
     s.replace("```", "'''")
+}
+
+/// Whether a delivered message is a receipt saying there is nothing to say.
+/// It ends a sender's wait, and is never worth showing a human.
+pub fn is_nothing(d: &Delivered) -> bool {
+    d.envelope.category.as_str() == defaults::RECEIPT && d.envelope.body["status"] == "nothing"
+}
+
+/// The messages worth putting in front of a session.
+pub fn worth_showing(items: &[Delivered]) -> Vec<Delivered> {
+    items.iter().filter(|d| !is_nothing(d)).cloned().collect()
+}
+
+/// One line on what an envelope says, for listings.
+pub fn gist(e: &noosphere_core::Envelope) -> String {
+    if e.category.as_str() == defaults::RECEIPT {
+        let status = e.body["status"].as_str().unwrap_or("?");
+        return match e.body["note"].as_str() {
+            Some(n) if !n.is_empty() => format!("[{status}] {n}"),
+            _ => format!("[{status}]"),
+        };
+    }
+    e.body["summary"]
+        .as_str()
+        .or(e.body["question"].as_str())
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// Who has collected a logged message, such as "seen by bob", or "" if
+/// nobody has.
+pub fn seen(l: &noosphere_transport::protocol::Logged) -> String {
+    let mut who: Vec<String> = Vec::new();
+    for c in &l.collected {
+        let name = match c.seat {
+            noosphere_transport::protocol::Seat::Ambassador => format!("{}'s ambassador", c.by),
+            noosphere_transport::protocol::Seat::Session => c.by.to_string(),
+        };
+        if !who.contains(&name) {
+            who.push(name);
+        }
+    }
+    if who.is_empty() {
+        String::new()
+    } else {
+        format!("seen by {}", who.join(", "))
+    }
 }
 
 /// Whether an envelope is a note a participant's ambassador left for its
@@ -114,6 +161,19 @@ fn one(d: &Delivered, out: &mut String) {
                 let _ = writeln!(body, "{}", a.question);
                 if let Some(c) = &a.context {
                     let _ = writeln!(body, "Context: {c}");
+                }
+            }
+            Err(_) => body.push_str(&e.body.to_string()),
+        },
+        defaults::RECEIPT => match e.body_as::<Receipt>() {
+            Ok(r) => {
+                let status = serde_json::to_value(&r.status)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                let _ = writeln!(body, "Status: {status}");
+                if let Some(n) = &r.note {
+                    let _ = writeln!(body, "{n}");
                 }
             }
             Err(_) => body.push_str(&e.body.to_string()),

@@ -181,23 +181,26 @@ async fn main() -> Result<()> {
                 } else if items.is_empty() {
                     println!("No messages.");
                 } else {
-                    for e in items {
+                    for l in items {
+                        let e = &l.envelope;
                         let to = match &e.to {
                             Recipient::Mesh => "mesh".to_owned(),
                             Recipient::Participant(p) => p.to_string(),
                         };
-                        let what = e.body["summary"]
-                            .as_str()
-                            .or(e.body["question"].as_str())
-                            .unwrap_or("");
+                        let seen = format::seen(&l);
                         println!(
-                            "{:<16} {:<9} {:<10} {} -> {}: {}",
+                            "{:<16} {:<9} {:<10} {} -> {}{}: {}",
                             e.id,
                             ago(e.sent_at_ms),
                             e.category,
                             e.from,
                             to,
-                            what
+                            if seen.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({seen})")
+                            },
+                            format::gist(e)
                         );
                     }
                 }

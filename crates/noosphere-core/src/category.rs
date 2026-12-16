@@ -18,6 +18,7 @@ pub mod defaults {
     pub const DECISION: &str = "decision";
     pub const ASK: &str = "ask";
     pub const FINDING: &str = "finding";
+    pub const RECEIPT: &str = "receipt";
 }
 
 /// What a category declares about itself.
@@ -70,7 +71,7 @@ impl CategoryRegistry {
         }
     }
 
-    /// A registry holding the six default categories.
+    /// A registry holding the seven default categories.
     pub fn with_defaults() -> Self {
         use defaults::*;
         let mut r = Self::empty();
@@ -100,6 +101,12 @@ impl CategoryRegistry {
                 false,
             ),
             CategoryDef::builtin(ASK, "A question or need put to the mesh.", true, true),
+            CategoryDef::builtin(
+                RECEIPT,
+                "A short answer that needs no reply: nothing to say, accepted, declined, or waiting.",
+                false,
+                false,
+            ),
             CategoryDef::builtin(
                 FINDING,
                 "The outcome of a conversation: an overlap, an incompatibility, or a chance to reuse.",
@@ -158,10 +165,11 @@ mod tests {
             "decision",
             "ask",
             "finding",
+            "receipt",
         ] {
             assert!(ids.contains(&id), "missing {id}");
         }
-        assert_eq!(ids.len(), 6);
+        assert_eq!(ids.len(), 7);
         assert!(r.get(&cat("intent")).unwrap().relevance_checked);
         assert!(!r.get(&cat("finding")).unwrap().relevance_checked);
         let front: Vec<_> = r

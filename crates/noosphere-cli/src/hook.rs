@@ -106,7 +106,7 @@ async fn session_start(project: &ProjectConfig) -> Result<()> {
     if ambassador_present(project).await {
         text.push_str(" A headless ambassador is answering the mesh for this project: intents and asks from others go to it, and you get its notes. Do not answer those peers again yourself.");
     }
-    let items = conn.inbox(0, None).await?;
+    let items = format::worth_showing(&conn.inbox(0, None).await?);
     if !items.is_empty() {
         text.push_str("\n\n");
         text.push_str(&format::for_session(&items));
@@ -154,6 +154,7 @@ async fn deliver(project: &ProjectConfig, input: &Value, event: &str) -> Result<
         Err(e) => return Err(e.into()),
     };
     items.extend(fresh);
+    let items = format::worth_showing(&items);
     if !items.is_empty() {
         emit_items(event, &items);
     }
@@ -336,6 +337,8 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path) -> Result
             break;
         }
     }
+    // Receipts saying "nothing from me" end the wait; nobody needs to see them.
+    let replies = format::worth_showing(&replies);
     if replies.is_empty() {
         return Ok(());
     }

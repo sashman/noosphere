@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use noosphere_client::{AmbassadorConfig, Connection, ProjectConfig, format};
-use noosphere_core::{Ask, Finding, FindingKind, MessageId, Recipient, Urgency};
+use noosphere_core::{
+    Ask, Finding, FindingKind, MessageId, Receipt, ReceiptStatus, Recipient, Urgency,
+};
 use noosphere_transport::protocol::{Delivered, ErrorCode, Seat};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
@@ -278,12 +280,27 @@ pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -
         (Reply::None, _) | (_, None) => None,
         (r, Some(s)) => Some((r, s.clone())),
     };
+    let mut conn = Connection::open(project).await?;
+    conn.join(project).await?;
+    if reply.is_none() || !project.ambassador.send_replies {
+        // Tell the sender there is nothing coming, so a held plan can go on
+        // without waiting out its window.
+        let receipt = Receipt {
+            status: ReceiptStatus::Nothing,
+            note: None,
+        };
+        conn.publish(
+            Recipient::Participant(e.from.clone()),
+            &receipt,
+            vec![],
+            Some(e.id.clone()),
+        )
+        .await?;
+    }
     if reply.is_none() && tell.is_none() {
         return Ok(Outcome::Silent);
     }
 
-    let mut conn = Connection::open(project).await?;
-    conn.join(project).await?;
     let mut lines = vec![format!("About {}", describe(item))];
     let mut sent = None;
     if let Some((kind, text)) = &reply {
@@ -611,7 +628,11 @@ mod tests {
             act(&alice, &item, &fine).await.unwrap(),
             Outcome::Noted { .. }
         ));
-        assert!(b.inbox(0, None).await.unwrap().is_empty());
+        // Bob gets only a "nothing" receipt, which ends his hold and which
+        // his session never shows.
+        let to_bob = b.inbox(0, None).await.unwrap();
+        assert_eq!(to_bob.len(), 1);
+        assert!(format::worth_showing(&to_bob).is_empty());
         let notes = a.inbox(0, None).await.unwrap();
         assert!(format::for_session(&notes).contains("could be a retry-kit feature"));
 
@@ -644,6 +665,10 @@ mod tests {
             tell_human: Some("  ".into()),
         };
         assert_eq!(act(&alice, &item, &quiet).await.unwrap(), Outcome::Silent);
+        let receipts = b.inbox(0, Some(intent_id.clone())).await.unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].envelope.category.as_str(), "receipt");
+        assert!(format::worth_showing(&receipts).is_empty());
     }
 
     #[tokio::test]

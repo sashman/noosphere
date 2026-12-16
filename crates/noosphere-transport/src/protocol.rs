@@ -104,6 +104,24 @@ pub struct Delivered {
     pub reasons: Vec<String>,
 }
 
+/// An envelope as the node logged it, with who has collected it so far.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Logged {
+    #[serde(flatten)]
+    pub envelope: Envelope,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collected: Vec<Collected>,
+}
+
+/// One participant collecting a message: a read receipt the node keeps
+/// without anyone sending one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Collected {
+    pub by: ParticipantId,
+    pub seat: Seat,
+    pub at_ms: u64,
+}
+
 /// What the node knows about one participant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParticipantInfo {
@@ -155,7 +173,7 @@ pub enum Response {
         items: Vec<ParticipantInfo>,
     },
     Messages {
-        items: Vec<Envelope>,
+        items: Vec<Logged>,
     },
     Error {
         code: ErrorCode,

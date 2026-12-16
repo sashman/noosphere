@@ -14,9 +14,11 @@ use noosphere_core::category::defaults;
 use noosphere_core::config::{Layer, Layers, MAX_WAIT_WINDOW_SECS, PartialConfig};
 use noosphere_core::{
     Ask, CategoryRegistry, Config, Decision, Envelope, Finding, InFlight, Intent, MessageId,
-    ParticipantId, Presence, Recipient,
+    ParticipantId, Presence, Receipt, Recipient,
 };
-use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, ParticipantInfo, Seat};
+use noosphere_transport::protocol::{
+    Collected, Delivered, Draft, ErrorCode, Logged, ParticipantInfo, Seat,
+};
 use noosphere_transport::{Acceptor, Request, Response, ServerConn, TransportError};
 use tokio::sync::{Mutex, Notify};
 
@@ -98,7 +100,13 @@ fn take(q: &mut VecDeque<Delivered>, reply_to: Option<&MessageId>) -> Vec<Delive
 struct State {
     members: BTreeMap<ParticipantId, Member>,
     store: Box<dyn Store>,
+    /// Who has collected each message. Ids sort by time, so the oldest
+    /// entries are dropped first.
+    collected: BTreeMap<MessageId, Vec<Collected>>,
 }
+
+/// Most messages whose collection the node remembers.
+const MAX_COLLECTED: usize = 10_000;
 
 /// How a node is put together.
 pub struct NodeBuilder {
@@ -152,6 +160,7 @@ impl NodeBuilder {
             state: Mutex::new(State {
                 members: BTreeMap::new(),
                 store: self.store,
+                collected: BTreeMap::new(),
             }),
             arrived: Notify::new(),
             seq: AtomicU64::new(0),
@@ -184,6 +193,7 @@ fn check_body(draft: &Draft) -> Result<(), String> {
         defaults::ASK => parse::<Ask>(&draft.body),
         defaults::FINDING => parse::<Finding>(&draft.body),
         defaults::PRESENCE => parse::<Presence>(&draft.body),
+        defaults::RECEIPT => parse::<Receipt>(&draft.body),
         _ => Ok(()),
     }
 }
@@ -248,7 +258,13 @@ impl Node {
                 Response::Messages {
                     items: st
                         .store
-                        .recent(category.as_ref(), limit.unwrap_or(50).min(1_000)),
+                        .recent(category.as_ref(), limit.unwrap_or(50).min(1_000))
+                        .into_iter()
+                        .map(|envelope| Logged {
+                            collected: st.collected.get(&envelope.id).cloned().unwrap_or_default(),
+                            envelope,
+                        })
+                        .collect(),
                 }
             }
         }
@@ -467,6 +483,22 @@ impl Node {
                 items.sort_by_key(|d| d.envelope.sent_at_ms);
                 let done = !items.is_empty() || tokio::time::Instant::now() >= deadline;
                 if done {
+                    for d in &items {
+                        st.collected
+                            .entry(d.envelope.id.clone())
+                            .or_default()
+                            .push(Collected {
+                                by: participant.clone(),
+                                seat,
+                                at_ms: now,
+                            });
+                    }
+                    while st.collected.len() > MAX_COLLECTED {
+                        st.collected.pop_first();
+                    }
+                    let Some(m) = st.members.get_mut(&participant) else {
+                        return not_joined(&participant);
+                    };
                     if seat == Seat::Ambassador {
                         m.ambassador_until_ms = now + AMBASSADOR_GRACE_MS;
                     }

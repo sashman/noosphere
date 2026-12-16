@@ -438,6 +438,22 @@ async fn ambassador_takes_the_front_door() {
     assert_eq!(front.len(), 1);
     assert_eq!(front[0].envelope.id, ask_id);
 
+    // The node remembers who collected what: a read receipt nobody sent.
+    let Response::Messages { items } = bob
+        .request(Request::Messages {
+            category: None,
+            limit: None,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let logged = items.iter().find(|l| l.envelope.id == ask_id).unwrap();
+    assert_eq!(logged.collected.len(), 1);
+    assert_eq!(logged.collected[0].by, pid("alice"));
+    assert_eq!(logged.collected[0].seat, Seat::Ambassador);
+
     // The ambassador answers Bob, and leaves a note for its own human.
     let note = Finding {
         kind: FindingKind::Other("ambassador-note".into()),
