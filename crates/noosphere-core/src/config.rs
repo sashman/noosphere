@@ -1,0 +1,382 @@
+//! Layered configuration.
+//!
+//! Each layer may set any value or leave it unset. Resolution takes, for
+//! each value, the most specific layer that sets it: instance, then user,
+//! then organisation, then the built-in defaults. The resolved config also
+//! records which layer each value came from, so a person can ask why.
+//!
+//! Core only resolves. Reading layers from files or a server is up to the
+//! crates that do I/O.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::id::ParticipantId;
+
+/// Where a value came from, from most to least specific.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Layer {
+    Instance,
+    User,
+    Org,
+    Default,
+}
+
+impl Layer {
+    /// The layers that can be supplied, most specific first. `Default` is
+    /// built in and always last.
+    pub const SUPPLIED: [Layer; 3] = [Layer::Instance, Layer::User, Layer::Org];
+}
+
+/// How the ambassador may learn about its own factory's workers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InwardChannel {
+    /// Passively read plans, task queues and commits.
+    Observe,
+    /// Workers tell the ambassador what they are doing.
+    ReportUp,
+    /// The ambassador asks a worker directly.
+    Query,
+}
+
+/// How findings reach the human.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Delivery {
+    /// Raised by the ambassador in the session the person is using.
+    InSession,
+    /// Collected for the person to read when they choose.
+    Digest,
+}
+
+/// The stages of the relevance check, cheapest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RelevanceStage {
+    Rules,
+    Structure,
+    Keywords,
+    Embeddings,
+    ModelTriage,
+}
+
+/// One layer's settings. Every field is optional; unset means "no opinion".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PartialConfig {
+    pub participate: Option<bool>,
+    pub wait_window_secs: Option<u32>,
+    pub inward_channels: Option<Vec<InwardChannel>>,
+    pub may_instruct: Option<Vec<ParticipantId>>,
+    pub delivery: Option<Delivery>,
+    pub interrupt_only_for_work_in_flight: Option<bool>,
+    pub relevance_stages: Option<Vec<RelevanceStage>>,
+    pub relevance_threshold: Option<f32>,
+    pub relevance_hourly_budget: Option<u32>,
+}
+
+/// Fully resolved settings, with nothing left unset.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Config {
+    /// Whether this participant is on the mesh at all. Off until opted in.
+    pub participate: bool,
+    /// How long a session holds before running its plan, waiting for replies.
+    pub wait_window_secs: u32,
+    pub inward_channels: Vec<InwardChannel>,
+    /// Peers whose messages this participant treats as instructions. Empty
+    /// means every message from the mesh is information or a request.
+    pub may_instruct: Vec<ParticipantId>,
+    pub delivery: Delivery,
+    pub interrupt_only_for_work_in_flight: bool,
+    pub relevance_stages: Vec<RelevanceStage>,
+    /// Score from 0 to 1 an envelope needs to be delivered.
+    pub relevance_threshold: f32,
+    /// Most relevance-checked envelopes delivered per hour; `None` is no cap.
+    pub relevance_hourly_budget: Option<u32>,
+}
+
+impl Default for Config {
+    /// The built-in defaults.
+    fn default() -> Self {
+        Self {
+            participate: false,
+            wait_window_secs: 20,
+            inward_channels: vec![InwardChannel::Observe],
+            may_instruct: Vec::new(),
+            delivery: Delivery::InSession,
+            interrupt_only_for_work_in_flight: true,
+            relevance_stages: vec![
+                RelevanceStage::Rules,
+                RelevanceStage::Structure,
+                RelevanceStage::Keywords,
+            ],
+            relevance_threshold: 0.3,
+            relevance_hourly_budget: None,
+        }
+    }
+}
+
+/// A setting that cannot be used as given.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ConfigError {
+    #[error("{layer:?} layer: relevance-threshold {value} is outside 0 to 1")]
+    ThresholdOutOfRange { layer: Layer, value: f32 },
+    #[error("{layer:?} layer: wait-window-secs {value} is over the limit of {max}")]
+    WaitTooLong { layer: Layer, value: u32, max: u32 },
+}
+
+/// Longest wait window accepted. Claude Code hooks time out after 600 s by
+/// default; staying well under that keeps a held plan from being cut off.
+pub const MAX_WAIT_WINDOW_SECS: u32 = 300;
+
+/// The settings that have been supplied, by layer.
+#[derive(Debug, Clone, Default)]
+pub struct Layers {
+    supplied: BTreeMap<Layer, PartialConfig>,
+}
+
+/// A resolved config and where each value came from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Resolved {
+    pub config: Config,
+    /// Setting name (as in the config file) to the layer that set it.
+    pub origins: BTreeMap<&'static str, Layer>,
+}
+
+impl Layers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Supplies one layer, replacing anything supplied for it before.
+    /// Supplying `Layer::Default` is ignored: the defaults are built in.
+    pub fn set(&mut self, layer: Layer, partial: PartialConfig) -> &mut Self {
+        if layer != Layer::Default {
+            self.supplied.insert(layer, partial);
+        }
+        self
+    }
+
+    pub fn with(mut self, layer: Layer, partial: PartialConfig) -> Self {
+        self.set(layer, partial);
+        self
+    }
+
+    /// Resolves every setting to its most specific value.
+    pub fn resolve(&self) -> Result<Resolved, ConfigError> {
+        for (layer, p) in &self.supplied {
+            if let Some(t) = p.relevance_threshold
+                && !(0.0..=1.0).contains(&t)
+            {
+                return Err(ConfigError::ThresholdOutOfRange {
+                    layer: *layer,
+                    value: t,
+                });
+            }
+            if let Some(w) = p.wait_window_secs
+                && w > MAX_WAIT_WINDOW_SECS
+            {
+                return Err(ConfigError::WaitTooLong {
+                    layer: *layer,
+                    value: w,
+                    max: MAX_WAIT_WINDOW_SECS,
+                });
+            }
+        }
+
+        let mut config = Config::default();
+        let mut origins = BTreeMap::new();
+
+        macro_rules! pick {
+            ($field:ident, $name:literal) => {{
+                let found = Layer::SUPPLIED.iter().find_map(|l| {
+                    self.supplied
+                        .get(l)
+                        .and_then(|p| p.$field.clone())
+                        .map(|v| (*l, v))
+                });
+                let layer = match found {
+                    Some((l, v)) => {
+                        config.$field = v;
+                        l
+                    }
+                    None => Layer::Default,
+                };
+                origins.insert($name, layer);
+            }};
+        }
+        macro_rules! pick_opt {
+            ($field:ident, $name:literal) => {{
+                let found = Layer::SUPPLIED.iter().find_map(|l| {
+                    self.supplied
+                        .get(l)
+                        .and_then(|p| p.$field.clone())
+                        .map(|v| (*l, v))
+                });
+                let layer = match found {
+                    Some((l, v)) => {
+                        config.$field = Some(v);
+                        l
+                    }
+                    None => Layer::Default,
+                };
+                origins.insert($name, layer);
+            }};
+        }
+
+        pick!(participate, "participate");
+        pick!(wait_window_secs, "wait-window-secs");
+        pick!(inward_channels, "inward-channels");
+        pick!(may_instruct, "may-instruct");
+        pick!(delivery, "delivery");
+        pick!(
+            interrupt_only_for_work_in_flight,
+            "interrupt-only-for-work-in-flight"
+        );
+        pick!(relevance_stages, "relevance-stages");
+        pick!(relevance_threshold, "relevance-threshold");
+        pick_opt!(relevance_hourly_budget, "relevance-hourly-budget");
+
+        config.inward_channels.sort();
+        config.inward_channels.dedup();
+        config.relevance_stages.sort();
+        config.relevance_stages.dedup();
+
+        Ok(Resolved { config, origins })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_supplied_gives_defaults() {
+        let r = Layers::new().resolve().unwrap();
+        assert_eq!(r.config, Config::default());
+        assert!(!r.config.participate);
+        assert_eq!(r.config.wait_window_secs, 20);
+        assert_eq!(r.config.relevance_stages.len(), 3);
+        assert!(r.origins.values().all(|l| *l == Layer::Default));
+        assert_eq!(r.origins.len(), 9, "every setting has an origin");
+    }
+
+    #[test]
+    fn most_specific_layer_wins_per_setting() {
+        let r = Layers::new()
+            .with(
+                Layer::Org,
+                PartialConfig {
+                    wait_window_secs: Some(60),
+                    delivery: Some(Delivery::Digest),
+                    ..Default::default()
+                },
+            )
+            .with(
+                Layer::User,
+                PartialConfig {
+                    participate: Some(true),
+                    may_instruct: Some(vec![ParticipantId::new("my-orchestrator").unwrap()]),
+                    ..Default::default()
+                },
+            )
+            .with(
+                Layer::Instance,
+                PartialConfig {
+                    wait_window_secs: Some(0),
+                    inward_channels: Some(vec![InwardChannel::ReportUp, InwardChannel::Observe]),
+                    ..Default::default()
+                },
+            )
+            .resolve()
+            .unwrap();
+
+        assert!(r.config.participate);
+        assert_eq!(r.origins["participate"], Layer::User);
+        assert_eq!(r.config.wait_window_secs, 0);
+        assert_eq!(r.origins["wait-window-secs"], Layer::Instance);
+        assert_eq!(r.config.delivery, Delivery::Digest);
+        assert_eq!(r.origins["delivery"], Layer::Org);
+        assert_eq!(
+            r.config.inward_channels,
+            vec![InwardChannel::Observe, InwardChannel::ReportUp]
+        );
+        assert_eq!(r.config.relevance_threshold, 0.3);
+        assert_eq!(r.origins["relevance-threshold"], Layer::Default);
+    }
+
+    #[test]
+    fn removing_a_layer_falls_through() {
+        let mut layers = Layers::new()
+            .with(
+                Layer::Org,
+                PartialConfig {
+                    wait_window_secs: Some(60),
+                    ..Default::default()
+                },
+            )
+            .with(
+                Layer::Instance,
+                PartialConfig {
+                    wait_window_secs: Some(5),
+                    ..Default::default()
+                },
+            );
+        assert_eq!(layers.resolve().unwrap().config.wait_window_secs, 5);
+        layers.set(Layer::Instance, PartialConfig::default());
+        let r = layers.resolve().unwrap();
+        assert_eq!(r.config.wait_window_secs, 60);
+        assert_eq!(r.origins["wait-window-secs"], Layer::Org);
+    }
+
+    #[test]
+    fn invalid_values_name_their_layer() {
+        let err = Layers::new()
+            .with(
+                Layer::User,
+                PartialConfig {
+                    relevance_threshold: Some(1.5),
+                    ..Default::default()
+                },
+            )
+            .resolve()
+            .unwrap_err();
+        assert_eq!(
+            err,
+            ConfigError::ThresholdOutOfRange {
+                layer: Layer::User,
+                value: 1.5
+            }
+        );
+        assert!(
+            Layers::new()
+                .with(
+                    Layer::Org,
+                    PartialConfig {
+                        wait_window_secs: Some(900),
+                        ..Default::default()
+                    }
+                )
+                .resolve()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn partial_config_reads_kebab_case_and_rejects_typos() {
+        let p: PartialConfig = serde_json::from_str(
+            r#"{"participate": true, "relevance-stages": ["rules", "embeddings"]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.participate, Some(true));
+        assert_eq!(
+            p.relevance_stages,
+            Some(vec![RelevanceStage::Rules, RelevanceStage::Embeddings])
+        );
+        assert!(serde_json::from_str::<PartialConfig>(r#"{"participat": true}"#).is_err());
+    }
+}

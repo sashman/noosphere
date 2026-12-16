@@ -1,0 +1,173 @@
+//! Typed bodies for the default categories.
+//!
+//! These are conveniences for code that understands a category. On the wire
+//! a body is plain JSON, so the shapes can grow: unknown fields are ignored
+//! when reading, and new optional fields can be added without breaking
+//! older participants.
+
+use serde::{Deserialize, Serialize};
+
+use crate::category::defaults;
+use crate::id::MessageId;
+
+/// A body that belongs to one category.
+pub trait Body: Serialize {
+    const CATEGORY: &'static str;
+}
+
+/// Who a participant is and what it is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presence {
+    /// Human-readable name, such as "Bob's API session".
+    pub name: String,
+    /// What this participant works on, in a sentence.
+    #[serde(default)]
+    pub purpose: Option<String>,
+    /// Repositories it works in.
+    #[serde(default)]
+    pub repos: Vec<String>,
+    /// The person who owns it, if they choose to say.
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
+impl Body for Presence {
+    const CATEGORY: &'static str = defaults::PRESENCE;
+}
+
+/// What a participant is about to build and what that touches.
+///
+/// Decided 16 December 2026: a one-line summary, the repo, the paths touched,
+/// and the plan text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Intent {
+    pub summary: String,
+    #[serde(default)]
+    pub repo: Option<String>,
+    /// Paths or path prefixes the work will touch, relative to the repo.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// The plan as the agent wrote it.
+    #[serde(default)]
+    pub plan: Option<String>,
+}
+
+impl Body for Intent {
+    const CATEGORY: &'static str = defaults::INTENT;
+}
+
+/// What a participant is working on now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InFlight {
+    pub summary: String,
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// The intent this work came from, if it was published.
+    #[serde(default)]
+    pub intent: Option<MessageId>,
+}
+
+impl Body for InFlight {
+    const CATEGORY: &'static str = defaults::IN_FLIGHT;
+}
+
+/// A durable choice others should build against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    pub summary: String,
+    #[serde(default)]
+    pub rationale: Option<String>,
+    /// Where it is written down: a file, an ADR, a URL.
+    #[serde(default)]
+    pub reference: Option<String>,
+}
+
+impl Body for Decision {
+    const CATEGORY: &'static str = defaults::DECISION;
+}
+
+/// A question or need put to the mesh.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    pub question: String,
+    #[serde(default)]
+    pub context: Option<String>,
+}
+
+impl Body for Ask {
+    const CATEGORY: &'static str = defaults::ASK;
+}
+
+/// What a finding is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingKind {
+    /// Two pieces of work duplicate each other.
+    Overlap,
+    /// Two pieces of work will not fit together.
+    Incompatibility,
+    /// Existing work could be used instead of building something new.
+    Reuse,
+    /// Anything else; the summary says what.
+    #[serde(untagged)]
+    Other(String),
+}
+
+/// Whether a finding should interrupt its human or wait for a digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Urgency {
+    /// Affects work in flight; raise it now.
+    Interrupt,
+    /// Useful but not urgent.
+    #[default]
+    Digest,
+}
+
+/// The outcome of a conversation between participants.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    pub kind: FindingKind,
+    pub summary: String,
+    #[serde(default)]
+    pub recommendation: Option<String>,
+    /// The envelopes the finding is about, such as the intent that started it.
+    #[serde(default)]
+    pub about: Vec<MessageId>,
+    #[serde(default)]
+    pub urgency: Urgency,
+}
+
+impl Body for Finding {
+    const CATEGORY: &'static str = defaults::FINDING;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimal_bodies_parse_with_defaults() {
+        let i: Intent = serde_json::from_str(r#"{"summary": "x"}"#).unwrap();
+        assert!(i.paths.is_empty() && i.repo.is_none() && i.plan.is_none());
+        let f: Finding = serde_json::from_str(r#"{"kind": "reuse", "summary": "x"}"#).unwrap();
+        assert_eq!(f.urgency, Urgency::Digest);
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let i: Intent = serde_json::from_str(r#"{"summary": "x", "estimate_hours": 3}"#).unwrap();
+        assert_eq!(i.summary, "x");
+    }
+
+    #[test]
+    fn finding_kind_accepts_new_kinds() {
+        let f: Finding =
+            serde_json::from_str(r#"{"kind": "security-concern", "summary": "x"}"#).unwrap();
+        assert_eq!(f.kind, FindingKind::Other("security-concern".into()));
+        let v = serde_json::to_value(&f).unwrap();
+        assert_eq!(v["kind"], "security-concern");
+    }
+}

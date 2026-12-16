@@ -12,6 +12,9 @@ publish = false
 noosphere-core = { path = "crates/noosphere-core" }
 noosphere-transport = { path = "crates/noosphere-transport" }
 noosphere-node = { path = "crates/noosphere-node" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

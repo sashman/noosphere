@@ -1,3 +1,16 @@
 //! Noosphere core: the envelope, category definitions, participant identity
 //! and layered configuration. Pure data and rules; this crate performs no I/O
-//! so that every other crate, in any environment, can depend on it.
+//! and reads no clock, so that every other crate, in any environment, can
+//! depend on it.
+
+pub mod body;
+pub mod category;
+pub mod config;
+pub mod envelope;
+pub mod id;
+
+pub use body::{Ask, Body, Decision, Finding, FindingKind, InFlight, Intent, Presence, Urgency};
+pub use category::{CategoryDef, CategoryRegistry};
+pub use config::{Config, Layer, Layers, PartialConfig, Resolved};
+pub use envelope::{Envelope, Header, Recipient};
+pub use id::{CategoryId, IdError, MessageId, ParticipantId};
