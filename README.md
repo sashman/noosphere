@@ -13,6 +13,7 @@ A mesh where software factories and coding agents find each other and talk befor
 | `noosphere-transport` | Transport trait; Unix socket first. |
 | `noosphere-node` | Presence, routing, held messages. |
 | `noosphere-mcp` | MCP server exposing the mesh to a session. |
+| `noosphere-client` | Shared client side: project config, connecting, formatting. |
 | `noosphere-cli` | The `noosphere` command: run the node, inspect the mesh; used by hooks. |
 
 ## Checks
@@ -22,3 +23,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+## Try it
+
+See `~/Work/noosphere-demo/README.md` for the two-session Alice and Bob demo. To wire up another project, write its `.noosphere.json` and run `integrations/claude-code/setup-project.sh <project>`.

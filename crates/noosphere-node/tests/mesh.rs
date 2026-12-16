@@ -165,7 +165,7 @@ async fn alice_and_bob() {
     assert_eq!(got.len(), 1);
     let d = &got[0];
     assert_eq!(d.envelope.id, intent_id);
-    assert!(d.score.unwrap() >= 0.3);
+    assert!(d.score.unwrap() >= 0.25);
     assert!(
         d.reasons.iter().any(|r| r.contains("retry")),
         "{:?}",

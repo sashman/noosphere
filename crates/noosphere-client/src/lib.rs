@@ -1,0 +1,174 @@
+//! The client side shared by the `noosphere` CLI, its hooks and the MCP
+//! server: finding a participant's config, talking to the node, and turning
+//! delivered messages into text for an agent session.
+
+pub mod format;
+pub mod project;
+
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use noosphere_core::config::{Layer, Layers};
+use noosphere_core::{Body, CategoryId, MessageId, ParticipantId, Presence, Recipient, Resolved};
+use noosphere_transport::protocol::{Delivered, Draft, ErrorCode};
+use noosphere_transport::unix::{UnixDialer, default_socket_path};
+use noosphere_transport::{Client, Request, Response, TransportError};
+use tokio::net::UnixStream;
+
+pub use project::ProjectConfig;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error("cannot reach the Noosphere node at {path}: {source}. Start it with `noosphere node`.")]
+    Unreachable {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error(transparent)]
+    Transport(#[from] TransportError),
+    #[error("node refused the request ({code:?}): {message}")]
+    Refused { code: ErrorCode, message: String },
+    #[error("node sent an unexpected response: {0:?}")]
+    Unexpected(Box<Response>),
+}
+
+impl ClientError {
+    pub fn code(&self) -> Option<ErrorCode> {
+        match self {
+            Self::Refused { code, .. } => Some(*code),
+            _ => None,
+        }
+    }
+}
+
+/// A connection to the node, acting as one participant.
+pub struct Connection {
+    client: Client<UnixStream>,
+    pub me: ParticipantId,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// The socket to use: the project's setting, else the default.
+pub fn socket_for(project: Option<&ProjectConfig>) -> PathBuf {
+    project
+        .and_then(|p| p.socket.clone())
+        .unwrap_or_else(default_socket_path)
+}
+
+/// Connects without acting as anyone, for inspection.
+pub async fn connect_anon(socket: PathBuf) -> Result<Client<UnixStream>, ClientError> {
+    let dialer = UnixDialer::new(&socket);
+    Client::connect(&dialer).await.map_err(|e| match e {
+        TransportError::Io(source) => ClientError::Unreachable {
+            path: socket,
+            source,
+        },
+        other => other.into(),
+    })
+}
+
+/// Sends a request and turns error responses into errors.
+pub async fn call(client: &mut Client<UnixStream>, req: Request) -> Result<Response, ClientError> {
+    match client.request(req).await? {
+        Response::Error { code, message } => Err(ClientError::Refused { code, message }),
+        other => Ok(other),
+    }
+}
+
+impl Connection {
+    pub async fn open(project: &ProjectConfig) -> Result<Self, ClientError> {
+        Ok(Self {
+            client: connect_anon(socket_for(Some(project))).await?,
+            me: project.participant.clone(),
+        })
+    }
+
+    async fn call(&mut self, req: Request) -> Result<Response, ClientError> {
+        call(&mut self.client, req).await
+    }
+
+    /// Joins, or refreshes presence and settings if already joined.
+    pub async fn join(&mut self, project: &ProjectConfig) -> Result<Resolved, ClientError> {
+        let mut layers = Layers::new();
+        if let Some(user) = project::user_layer() {
+            layers.set(Layer::User, user);
+        }
+        layers.set(Layer::Instance, project.settings.clone());
+        match self
+            .call(Request::Join {
+                participant: self.me.clone(),
+                presence: Presence {
+                    name: project.display_name(),
+                    purpose: project.purpose.clone(),
+                    repos: project.repo.iter().cloned().collect(),
+                    owner: project.owner.clone(),
+                },
+                layers,
+            })
+            .await?
+        {
+            Response::Joined { resolved } => Ok(resolved),
+            other => Err(ClientError::Unexpected(Box::new(other))),
+        }
+    }
+
+    pub async fn publish_raw(
+        &mut self,
+        to: Recipient,
+        category: CategoryId,
+        concerns: Vec<String>,
+        in_reply_to: Option<MessageId>,
+        body: serde_json::Value,
+    ) -> Result<(MessageId, usize), ClientError> {
+        let draft = Draft {
+            from: self.me.clone(),
+            to,
+            category,
+            concerns,
+            in_reply_to,
+            body,
+        };
+        match self.call(Request::Publish { draft }).await? {
+            Response::Published { id, delivered_to } => Ok((id, delivered_to)),
+            other => Err(ClientError::Unexpected(Box::new(other))),
+        }
+    }
+
+    pub async fn publish<B: Body>(
+        &mut self,
+        to: Recipient,
+        body: &B,
+        concerns: Vec<String>,
+        in_reply_to: Option<MessageId>,
+    ) -> Result<(MessageId, usize), ClientError> {
+        let category = CategoryId::new(B::CATEGORY).expect("body categories are valid");
+        let body = serde_json::to_value(body).expect("bodies serialize");
+        self.publish_raw(to, category, concerns, in_reply_to, body)
+            .await
+    }
+
+    pub async fn inbox(
+        &mut self,
+        wait_ms: u64,
+        reply_to: Option<MessageId>,
+    ) -> Result<Vec<Delivered>, ClientError> {
+        match self
+            .call(Request::Inbox {
+                participant: self.me.clone(),
+                wait_ms,
+                reply_to,
+            })
+            .await?
+        {
+            Response::Inbox { items } => Ok(items),
+            other => Err(ClientError::Unexpected(Box::new(other))),
+        }
+    }
+}

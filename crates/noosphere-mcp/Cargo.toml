@@ -9,6 +9,15 @@ publish.workspace = true
 [dependencies]
 noosphere-core.workspace = true
 noosphere-transport.workspace = true
+noosphere-client.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+rmcp.workspace = true
 
 [lints]
 workspace = true

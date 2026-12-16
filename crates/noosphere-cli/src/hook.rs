@@ -1,0 +1,302 @@
+//! Claude Code hook handlers.
+//!
+//! Each handler reads the hook's JSON input from stdin and prints the hook's
+//! JSON output, if any, to stdout. A hook must never break a session: when
+//! the project has no Noosphere config, the participant has not opted in, or
+//! the node is not running, the handler prints nothing and exits 0.
+
+use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use noosphere_client::{Connection, ProjectConfig, format};
+use noosphere_core::{Intent, Recipient};
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum Event {
+    /// Joins the mesh and tells the session it is on it.
+    SessionStart,
+    /// Hands held messages to the session as context for the prompt.
+    UserPromptSubmit,
+    /// Hands held messages to the session at the end of a turn.
+    Stop,
+    /// On ExitPlanMode: publishes the plan as an intent and holds for replies.
+    PrePlan,
+}
+
+fn read_input() -> Result<Value> {
+    let mut s = String::new();
+    std::io::stdin().read_to_string(&mut s)?;
+    if s.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(&s).context("hook input is not JSON")
+}
+
+fn project_dir(input: &Value) -> PathBuf {
+    std::env::var_os("CLAUDE_PROJECT_DIR")
+        .map(PathBuf::from)
+        .or_else(|| input["cwd"].as_str().map(PathBuf::from))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn emit(v: Value) {
+    println!("{v}");
+}
+
+fn context(event: &str, text: String) -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}})
+}
+
+pub async fn run(event: Event) -> Result<()> {
+    let input = read_input()?;
+    let dir = project_dir(&input);
+    let project = match ProjectConfig::find(&dir) {
+        Ok((_, p)) => p,
+        Err(noosphere_client::project::ProjectError::NotFound(_)) => return Ok(()),
+        Err(e) => {
+            eprintln!("noosphere: {e}");
+            return Ok(());
+        }
+    };
+    let result = match event {
+        Event::SessionStart => session_start(&project).await,
+        Event::UserPromptSubmit => deliver(&project, "UserPromptSubmit").await,
+        Event::Stop => {
+            if input["stop_hook_active"].as_bool() == Some(true) {
+                return Ok(());
+            }
+            deliver(&project, "Stop").await
+        }
+        Event::PrePlan => pre_plan(&project, &input, &dir).await,
+    };
+    if let Err(e) = result {
+        eprintln!("noosphere: {e:#}");
+    }
+    Ok(())
+}
+
+async fn session_start(project: &ProjectConfig) -> Result<()> {
+    let mut conn = match Connection::open(project).await {
+        Ok(c) => c,
+        Err(e) => {
+            emit(context(
+                "SessionStart",
+                format!(
+                    "Noosphere: this project is configured as `{}`, but the node is not reachable, so the mesh is off for now. ({e})",
+                    project.participant
+                ),
+            ));
+            return Ok(());
+        }
+    };
+    let resolved = conn.join(project).await?;
+    if !resolved.config.participate {
+        return Ok(());
+    }
+    let mut text = format!(
+        "Noosphere: this session is on the mesh as `{}`. When you finish a plan, it is published to the mesh as an intent and held up to {} s for replies. Messages from other factories arrive at pause points; handle them with the noosphere-ambassador skill. The `noosphere` MCP tools reply, ask and raise findings.",
+        project.participant, resolved.config.wait_window_secs
+    );
+    let items = conn.inbox(0, None).await?;
+    if !items.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(&format::for_session(&items));
+    }
+    emit(context("SessionStart", text));
+    Ok(())
+}
+
+async fn deliver(project: &ProjectConfig, event: &str) -> Result<()> {
+    let Ok(mut conn) = Connection::open(project).await else {
+        return Ok(());
+    };
+    let items = match conn.inbox(0, None).await {
+        Ok(items) => items,
+        // Not joined yet (the node restarted, say): join quietly and look again.
+        Err(e) if e.code() == Some(noosphere_transport::protocol::ErrorCode::NotJoined) => {
+            if !conn.join(project).await?.config.participate {
+                return Ok(());
+            }
+            conn.inbox(0, None).await?
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if items.is_empty() {
+        return Ok(());
+    }
+    let text = format::for_session(&items);
+    if event == "Stop" {
+        emit(json!({"decision": "block", "reason": text}));
+    } else {
+        emit(context(event, text));
+    }
+    Ok(())
+}
+
+/// The first non-empty line of the plan, without heading marks.
+fn summary_of(plan: &str) -> String {
+    let line = plan
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("Untitled plan");
+    line.chars().take(200).collect()
+}
+
+/// Path-like words in the plan: they contain a '/' or end in a file
+/// extension. Kept if they exist in the project or contain a '/'.
+fn paths_in(plan: &str, root: &Path) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for raw in plan.split(|c: char| c.is_whitespace() || "`'\"()[]<>,;".contains(c)) {
+        let t = raw
+            .trim_end_matches([':', '.', '!', '?'])
+            .trim_start_matches("./");
+        if t.len() < 3 || t.len() > 200 || t.contains("://") || t.starts_with('-') {
+            continue;
+        }
+        let has_ext = t.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.is_empty()
+                && (1..=5).contains(&ext.len())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        let has_slash = t.contains('/') && t.chars().any(|c| c.is_ascii_alphabetic());
+        if !(has_ext || has_slash) {
+            continue;
+        }
+        if has_slash || root.join(t).exists() {
+            out.insert(t.to_owned());
+        }
+        if out.len() >= 20 {
+            break;
+        }
+    }
+    out.into_iter().collect()
+}
+
+fn state_file(session: &str) -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let safe: String = session
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    base.join("noosphere")
+        .join("sessions")
+        .join(format!("{safe}.json"))
+}
+
+fn plan_hash(plan: &str) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    plan.trim().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// Whether this exact plan was already published and held in this session.
+fn already_held(session: &str, hash: &str) -> bool {
+    std::fs::read_to_string(state_file(session))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .is_some_and(|v| v.iter().any(|h| h == hash))
+}
+
+fn remember_held(session: &str, hash: &str) {
+    let path = state_file(session);
+    let mut v: Vec<String> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    v.push(hash.to_owned());
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, serde_json::to_string(&v).unwrap_or_default());
+}
+
+async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path) -> Result<()> {
+    let plan = input["plan"]
+        .as_str()
+        .or_else(|| input["tool_input"]["plan"].as_str())
+        .map(str::to_owned)
+        .or_else(|| {
+            input["planFilePath"]
+                .as_str()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+        });
+    let Some(plan) = plan.filter(|p| !p.trim().is_empty()) else {
+        return Ok(());
+    };
+    let session = input["session_id"].as_str().unwrap_or("unknown");
+    let hash = plan_hash(&plan);
+    if already_held(session, &hash) {
+        return Ok(());
+    }
+
+    let Ok(mut conn) = Connection::open(project).await else {
+        return Ok(());
+    };
+    let resolved = conn.join(project).await?;
+    if !resolved.config.participate {
+        return Ok(());
+    }
+    let intent = Intent {
+        summary: summary_of(&plan),
+        repo: project.repo.clone(),
+        paths: paths_in(&plan, root),
+        plan: Some(plan.clone()),
+    };
+    let (id, delivered_to) = conn.publish(Recipient::Mesh, &intent, vec![], None).await?;
+    remember_held(session, &hash);
+    eprintln!("noosphere: published intent {id}, delivered to {delivered_to}");
+    if delivered_to == 0 || resolved.config.wait_window_secs == 0 {
+        return Ok(());
+    }
+
+    let wait_ms = u64::from(resolved.config.wait_window_secs) * 1_000;
+    let replies = conn.inbox(wait_ms, Some(id.clone())).await?;
+    if replies.is_empty() {
+        return Ok(());
+    }
+    let reason = format!(
+        "{}\nThese replies to your intent `{id}` arrived before the plan ran, so the plan has not run yet. Tell the user what the mesh said and what you recommend. If the plan still stands, call ExitPlanMode again with the same plan; it will not be held a second time.",
+        format::for_session(&replies)
+    );
+    emit(json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_and_paths_from_a_plan() {
+        let dir = tempfile_dir();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        let plan = "# Add a retry wrapper to the HTTP client\n\n\
+            1. Create `src/http/retry.rs` (new).\n\
+            2. Update Cargo.toml and README.\n\
+            3. See https://example.com/docs, version 1.2 and e.g. this.\n";
+        assert_eq!(summary_of(plan), "Add a retry wrapper to the HTTP client");
+        assert_eq!(paths_in(plan, &dir), ["Cargo.toml", "src/http/retry.rs"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("noosphere-hook-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+}

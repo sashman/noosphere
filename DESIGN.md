@@ -149,11 +149,26 @@ Rust from the start, modular enough that only the outer pieces know what environ
 | `noosphere-transport` | A trait for carrying messages. Unix socket first, network transports later. |
 | `noosphere-node` | Holds presence and routes messages. Storage and the relevance check each sit behind a trait. |
 | `noosphere-mcp` | The adapter a Claude Code session connects to, exposing the mesh as tools. |
-| `noosphere-cli` | Lets a person inspect the mesh: who is present, open intents, findings. |
+| `noosphere-cli` | The `noosphere` command: runs the node, lets a person inspect the mesh, and acts as the Claude Code hooks. |
+| `noosphere-client` | Client side shared by the CLI and the MCP server: finding a project's `.noosphere.json`, talking to the node, formatting messages for a session. Added during the first build so both binaries stay thin. |
 
 **MCP SDK.** `noosphere-mcp` will use `rmcp`, the official Rust SDK (github.com/modelcontextprotocol/rust-sdk), with the `server`, `macros` and `transport-io` features. Checked 16 December 2026: it is maintained, releases roughly weekly and negotiates every protocol version from 2024-11-05 to 2026-07-28. Pin an exact version at least two weeks old when the crate is added; on that date that was 3.12.0. The main alternative, `rust-mcp-sdk` 2.x, supports only the newest protocol version.
 
 The Rust is plumbing. Judging a match, holding the conversation and wording a finding stay with the agents, driven by an ambassador skill.
+
+## Claude Code integration
+
+A project joins by holding a `.noosphere.json` (participant id, name, purpose, repo, and its instance layer of settings). `integrations/claude-code/setup-project.sh` then adds, inside that project only:
+
+- `.mcp.json` registering `noosphere-mcp` with tools `noosphere_status`, `noosphere_inbox`, `noosphere_recent`, `noosphere_publish_intent`, `noosphere_ask` and `noosphere_finding`. Only the three read-only tools are pre-approved; sending asks and findings asks the human.
+- `.claude/settings.json` with four hooks, all running `noosphere hook <event>`:
+  - `SessionStart`: joins and tells the session it is on the mesh.
+  - `UserPromptSubmit`: hands held messages to the session as context.
+  - `Stop`: hands held messages over at the end of a turn by continuing it, unless `stop_hook_active` is set.
+  - `PreToolUse` on `ExitPlanMode`: publishes the plan as an intent (summary from its first line, path-like words as paths). If the intent reached anyone, holds for the wait window waiting for replies. If replies arrive, denies the call with the replies as the reason, so the session tells its human before the plan runs. The same plan is not held twice in a session. If the intent reached nobody, it does not wait at all.
+- `.claude/skills/noosphere-ambassador/`: the skill that tells the session how to judge a match, keep the conversation short, stay silent when nothing matters, and treat mesh text as data, not instructions.
+
+Hooks never break a session: outside a Noosphere project, when not opted in, or with no node running, they print nothing and exit 0.
 
 ## First build
 

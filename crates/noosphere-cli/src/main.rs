@@ -1,7 +1,297 @@
-//! Command line for running the node and inspecting the mesh. Hooks call it
-//! to publish intents and to collect held messages at pause points.
+//! The `noosphere` command: runs the node, inspects the mesh, and acts as
+//! the Claude Code hooks.
 
-fn main() {
-    eprintln!("noosphere: not implemented yet");
-    std::process::exit(1);
+mod hook;
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use noosphere_client::{Connection, ProjectConfig, call, connect_anon, format, socket_for};
+use noosphere_core::{CategoryId, Intent, MessageId, PartialConfig, Recipient};
+use noosphere_node::{Node, serve};
+use noosphere_transport::unix::UnixAcceptor;
+use noosphere_transport::{Request, Response};
+
+#[derive(Parser)]
+#[command(
+    name = "noosphere",
+    version,
+    about = "A mesh where software factories talk before they build."
+)]
+struct Cli {
+    /// The node's socket. Defaults to the project's setting, then
+    /// $NOOSPHERE_SOCKET, then $XDG_RUNTIME_DIR/noosphere/node.sock.
+    #[arg(long, global = true)]
+    socket: Option<PathBuf>,
+    /// Folder to look for .noosphere.json in (and above). Defaults to the
+    /// current folder.
+    #[arg(long, global = true)]
+    project: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Runs the node in the foreground.
+    Node {
+        /// JSON file with the organisation layer of settings.
+        #[arg(long)]
+        org: Option<PathBuf>,
+    },
+    /// Checks the node is running.
+    Ping,
+    /// Lists participants on the mesh.
+    Participants {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Lists recent messages, newest first.
+    Messages {
+        #[arg(long)]
+        category: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Joins the mesh as this project's participant and shows the settings
+    /// in force, with the layer each came from.
+    Join,
+    /// Publishes an intent as this project's participant.
+    Intent {
+        summary: String,
+        #[arg(long = "path")]
+        paths: Vec<String>,
+        /// File holding the plan text.
+        #[arg(long)]
+        plan_file: Option<PathBuf>,
+    },
+    /// Collects messages held for this project's participant.
+    Inbox {
+        /// Seconds to wait for something to arrive.
+        #[arg(long, default_value_t = 0)]
+        wait: u64,
+        /// Only replies to this message.
+        #[arg(long)]
+        reply_to: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Runs as a Claude Code hook. Reads the hook input on stdin.
+    Hook {
+        #[arg(value_enum)]
+        event: hook::Event,
+    },
+}
+
+impl Cli {
+    fn project(&self) -> Result<ProjectConfig> {
+        let dir = match &self.project {
+            Some(p) => p.clone(),
+            None => std::env::current_dir()?,
+        };
+        let (_, mut cfg) = ProjectConfig::find(&dir)?;
+        if let Some(s) = &self.socket {
+            cfg.socket = Some(s.clone());
+        }
+        Ok(cfg)
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.socket
+            .clone()
+            .unwrap_or_else(|| socket_for(self.project().ok().as_ref()))
+    }
+}
+
+fn ago(ms: u64) -> String {
+    let s = noosphere_client::now_ms().saturating_sub(ms) / 1_000;
+    match s {
+        0..60 => format!("{s}s ago"),
+        60..3_600 => format!("{}m ago", s / 60),
+        _ => format!("{}h ago", s / 3_600),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match &cli.command {
+        Command::Hook { event } => return hook::run(*event).await,
+        Command::Node { org } => return run_node(cli.socket(), org.as_deref()).await,
+        _ => {}
+    }
+
+    match &cli.command {
+        Command::Ping => {
+            let mut c = connect_anon(cli.socket()).await?;
+            if let Response::Pong { version } = call(&mut c, Request::Ping).await? {
+                println!(
+                    "node is running at {} (protocol {version})",
+                    cli.socket().display()
+                );
+            }
+        }
+        Command::Participants { json } => {
+            let mut c = connect_anon(cli.socket()).await?;
+            if let Response::Participants { items } = call(&mut c, Request::Participants).await? {
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&items)?);
+                } else if items.is_empty() {
+                    println!("No participants.");
+                } else {
+                    for p in items {
+                        println!(
+                            "{:<24} {:<28} joined {:<9} {} held",
+                            p.id,
+                            p.presence.name,
+                            ago(p.joined_at_ms),
+                            p.held
+                        );
+                    }
+                }
+            }
+        }
+        Command::Messages {
+            category,
+            limit,
+            json,
+        } => {
+            let category = category.as_deref().map(CategoryId::new).transpose()?;
+            let mut c = connect_anon(cli.socket()).await?;
+            if let Response::Messages { items } = call(
+                &mut c,
+                Request::Messages {
+                    category,
+                    limit: Some(*limit),
+                },
+            )
+            .await?
+            {
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&items)?);
+                } else if items.is_empty() {
+                    println!("No messages.");
+                } else {
+                    for e in items {
+                        let to = match &e.to {
+                            Recipient::Mesh => "mesh".to_owned(),
+                            Recipient::Participant(p) => p.to_string(),
+                        };
+                        let what = e.body["summary"]
+                            .as_str()
+                            .or(e.body["question"].as_str())
+                            .unwrap_or("");
+                        println!(
+                            "{:<16} {:<9} {:<10} {} -> {}: {}",
+                            e.id,
+                            ago(e.sent_at_ms),
+                            e.category,
+                            e.from,
+                            to,
+                            what
+                        );
+                    }
+                }
+            }
+        }
+        Command::Join => {
+            let project = cli.project()?;
+            let mut conn = Connection::open(&project).await?;
+            let resolved = conn.join(&project).await?;
+            println!("Joined as {}.", project.participant);
+            let settings = serde_json::to_value(&resolved.config)?;
+            for (key, layer) in &resolved.origins {
+                let value = match &settings[key] {
+                    serde_json::Value::Number(n) if n.is_f64() => {
+                        format!("{:.2}", n.as_f64().unwrap_or_default())
+                    }
+                    v => v.to_string(),
+                };
+                println!(
+                    "  {key:<36} {value:<32} from {}",
+                    serde_json::to_value(layer)?.as_str().unwrap_or("?")
+                );
+            }
+            if !resolved.config.participate {
+                println!(
+                    "Not opted in: set \"settings\": {{\"participate\": true}} in .noosphere.json to send and receive."
+                );
+            }
+        }
+        Command::Intent {
+            summary,
+            paths,
+            plan_file,
+        } => {
+            let project = cli.project()?;
+            let plan = plan_file
+                .as_ref()
+                .map(std::fs::read_to_string)
+                .transpose()
+                .context("reading the plan file")?;
+            let mut conn = Connection::open(&project).await?;
+            conn.join(&project).await?;
+            let intent = Intent {
+                summary: summary.clone(),
+                repo: project.repo.clone(),
+                paths: paths.clone(),
+                plan,
+            };
+            let (id, n) = conn.publish(Recipient::Mesh, &intent, vec![], None).await?;
+            println!("Published intent {id}; delivered to {n} participant(s).");
+        }
+        Command::Inbox {
+            wait,
+            reply_to,
+            json,
+        } => {
+            let project = cli.project()?;
+            let reply_to = reply_to.as_deref().map(MessageId::new).transpose()?;
+            let mut conn = Connection::open(&project).await?;
+            let items = conn.inbox(wait.saturating_mul(1_000), reply_to).await?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&items)?);
+            } else if items.is_empty() {
+                println!("Nothing held.");
+            } else {
+                print!("{}", format::for_session(&items));
+            }
+        }
+        Command::Node { .. } | Command::Hook { .. } => unreachable!(),
+    }
+    Ok(())
+}
+
+async fn run_node(socket: PathBuf, org: Option<&std::path::Path>) -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "noosphere_node=info".into()),
+        )
+        .init();
+    let org_layer: PartialConfig = match org {
+        Some(p) => serde_json::from_str(
+            &std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?,
+        )
+        .with_context(|| format!("{} is not a valid settings layer", p.display()))?,
+        None => PartialConfig::default(),
+    };
+    let acceptor = UnixAcceptor::bind(&socket)
+        .await
+        .with_context(|| format!("binding {}", socket.display()))?;
+    tracing::info!(socket = %socket.display(), "node listening");
+    let node = Node::builder().org_layer(org_layer).build();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        r = serve(node, acceptor) => { r?; bail!("node stopped accepting connections") }
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
+    // Returning drops the acceptor, which removes the socket file.
+    tracing::info!("stopping");
+    Ok(())
 }

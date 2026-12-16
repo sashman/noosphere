@@ -1,0 +1,136 @@
+//! A participant's own config: `.noosphere.json` in a project, found by
+//! searching up from the working directory, plus an optional user layer at
+//! `$XDG_CONFIG_HOME/noosphere/user.json` (or `~/.config/...`).
+
+use std::path::{Path, PathBuf};
+
+use noosphere_core::{PartialConfig, ParticipantId};
+use serde::{Deserialize, Serialize};
+
+pub const FILE_NAME: &str = ".noosphere.json";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ProjectConfig {
+    /// Who this session is on the mesh.
+    pub participant: ParticipantId,
+    /// Human-readable name; defaults to the participant id.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub purpose: Option<String>,
+    /// The repository this project is, as others would name it.
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub owner: Option<String>,
+    /// The instance layer of settings.
+    #[serde(default)]
+    pub settings: PartialConfig,
+    /// The node's socket, if not the default.
+    #[serde(default)]
+    pub socket: Option<PathBuf>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectError {
+    #[error("no {FILE_NAME} found in {0} or any folder above it")]
+    NotFound(PathBuf),
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{path} is not a valid Noosphere project config: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
+impl ProjectConfig {
+    pub fn display_name(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| self.participant.to_string())
+    }
+
+    pub fn load(path: &Path) -> Result<Self, ProjectError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ProjectError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+        serde_json::from_str(&text).map_err(|source| ProjectError::Parse {
+            path: path.to_owned(),
+            source,
+        })
+    }
+
+    /// Searches `start` and its ancestors for the project file.
+    pub fn find(start: &Path) -> Result<(PathBuf, Self), ProjectError> {
+        for dir in start.ancestors() {
+            let candidate = dir.join(FILE_NAME);
+            if candidate.is_file() {
+                let cfg = Self::load(&candidate)?;
+                return Ok((candidate, cfg));
+            }
+        }
+        Err(ProjectError::NotFound(start.to_owned()))
+    }
+}
+
+fn config_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".config")))
+}
+
+/// The user layer, if the file exists and parses. A broken file is reported
+/// on stderr and ignored, so it cannot stop a session.
+pub fn user_layer() -> Option<PartialConfig> {
+    let path = config_home()?.join("noosphere").join("user.json");
+    let text = std::fs::read_to_string(&path).ok()?;
+    match serde_json::from_str(&text) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            eprintln!("noosphere: ignoring {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_config_in_a_parent_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(FILE_NAME),
+            r#"{"participant": "alice", "repo": "github.com/alice/retry",
+                "settings": {"participate": true}}"#,
+        )
+        .unwrap();
+        let deep = dir.path().join("src").join("deep");
+        std::fs::create_dir_all(&deep).unwrap();
+        let (path, cfg) = ProjectConfig::find(&deep).unwrap();
+        assert_eq!(path, dir.path().join(FILE_NAME));
+        assert_eq!(cfg.participant.as_str(), "alice");
+        assert_eq!(cfg.settings.participate, Some(true));
+        assert_eq!(cfg.display_name(), "alice");
+    }
+
+    #[test]
+    fn typos_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(FILE_NAME);
+        std::fs::write(&p, r#"{"participant": "a", "setings": {}}"#).unwrap();
+        assert!(matches!(
+            ProjectConfig::load(&p),
+            Err(ProjectError::Parse { .. })
+        ));
+    }
+}

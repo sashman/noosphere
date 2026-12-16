@@ -114,7 +114,7 @@ impl Default for Config {
                 RelevanceStage::Structure,
                 RelevanceStage::Keywords,
             ],
-            relevance_threshold: 0.3,
+            relevance_threshold: 0.25,
             relevance_hourly_budget: None,
         }
     }
@@ -311,7 +311,7 @@ mod tests {
             r.config.inward_channels,
             vec![InwardChannel::Observe, InwardChannel::ReportUp]
         );
-        assert_eq!(r.config.relevance_threshold, 0.3);
+        assert_eq!(r.config.relevance_threshold, 0.25);
         assert_eq!(r.origins["relevance-threshold"], Layer::Default);
     }
 

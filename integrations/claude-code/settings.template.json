@@ -1,0 +1,24 @@
+{
+  "enabledMcpjsonServers": ["noosphere"],
+  "permissions": {
+    "allow": [
+      "mcp__noosphere__noosphere_status",
+      "mcp__noosphere__noosphere_inbox",
+      "mcp__noosphere__noosphere_recent"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook session-start", "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook user-prompt-submit", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook stop", "timeout": 10 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "ExitPlanMode", "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook pre-plan", "timeout": 330 }] }
+    ]
+  }
+}
