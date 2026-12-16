@@ -271,6 +271,21 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+/// Resolves when the process is asked to stop: Ctrl-C, SIGTERM, or SIGHUP
+/// (sent when its terminal or pane closes).
+fn stopped() -> Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate())?;
+    let mut hup = signal(SignalKind::hangup())?;
+    Ok(async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+            _ = hup.recv() => {}
+        }
+    })
+}
+
 async fn run_ambassador(cli: &Cli) -> Result<()> {
     let dir = match &cli.project {
         Some(p) => p.clone(),
@@ -300,11 +315,9 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
         cfg: project.ambassador.clone(),
         root,
     });
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         r = ambassador::run(project, judge) => r,
-        _ = tokio::signal::ctrl_c() => Ok(()),
-        _ = term.recv() => Ok(()),
+        _ = stopped()? => Ok(()),
     }
 }
 
@@ -328,11 +341,9 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>) -> Result<()> 
         .with_context(|| format!("binding {}", socket.display()))?;
     tracing::info!(socket = %socket.display(), "node listening");
     let node = Node::builder().org_layer(org_layer).build();
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         r = serve(node, acceptor) => { r?; bail!("node stopped accepting connections") }
-        _ = tokio::signal::ctrl_c() => {}
-        _ = term.recv() => {}
+        _ = stopped()? => {}
     }
     // Returning drops the acceptor, which removes the socket file.
     tracing::info!("stopping");
