@@ -63,6 +63,17 @@ pub enum RelevanceStage {
     ModelTriage,
 }
 
+/// Whether a person approves what an interactive session sends to the mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SessionSends {
+    /// The human approves each message in a dialog the Noosphere MCP
+    /// server raises itself, so no permission mode can approve it for them.
+    Ask,
+    /// The session sends without asking.
+    Allow,
+}
+
 /// One layer's settings. Every field is optional; unset means "no opinion".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -76,6 +87,8 @@ pub struct PartialConfig {
     pub relevance_stages: Option<Vec<RelevanceStage>>,
     pub relevance_threshold: Option<f32>,
     pub relevance_hourly_budget: Option<u32>,
+    pub session_sends: Option<SessionSends>,
+    pub wake_idle_session: Option<bool>,
 }
 
 /// Fully resolved settings, with nothing left unset.
@@ -97,6 +110,11 @@ pub struct Config {
     pub relevance_threshold: f32,
     /// Most relevance-checked envelopes delivered per hour; `None` is no cap.
     pub relevance_hourly_budget: Option<u32>,
+    /// Whether the human approves each message an interactive session sends.
+    pub session_sends: SessionSends,
+    /// Whether messages that arrive while a session is idle start a turn
+    /// in it, instead of waiting for its human's next prompt.
+    pub wake_idle_session: bool,
 }
 
 impl Default for Config {
@@ -116,6 +134,8 @@ impl Default for Config {
             ],
             relevance_threshold: 0.25,
             relevance_hourly_budget: None,
+            session_sends: SessionSends::Ask,
+            wake_idle_session: true,
         }
     }
 }
@@ -236,6 +256,8 @@ impl Layers {
 
         pick!(participate, "participate");
         pick!(wait_window_secs, "wait-window-secs");
+        pick!(session_sends, "session-sends");
+        pick!(wake_idle_session, "wake-idle-session");
         pick!(inward_channels, "inward-channels");
         pick!(may_instruct, "may-instruct");
         pick!(delivery, "delivery");
@@ -268,7 +290,8 @@ mod tests {
         assert_eq!(r.config.wait_window_secs, 20);
         assert_eq!(r.config.relevance_stages.len(), 3);
         assert!(r.origins.values().all(|l| *l == Layer::Default));
-        assert_eq!(r.origins.len(), 9, "every setting has an origin");
+        assert_eq!(r.config.session_sends, SessionSends::Ask);
+        assert_eq!(r.origins.len(), 11, "every setting has an origin");
     }
 
     #[test]

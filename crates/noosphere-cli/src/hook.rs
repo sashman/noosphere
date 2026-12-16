@@ -26,6 +26,9 @@ pub enum Event {
     Stop,
     /// On ExitPlanMode: publishes the plan as an intent and holds for replies.
     PrePlan,
+    /// After a turn, in the background (`asyncRewake`): waits while the
+    /// session is idle and wakes it when a message from the mesh arrives.
+    Watch,
 }
 
 fn read_input() -> Result<Value> {
@@ -66,7 +69,13 @@ pub async fn run(event: Event) -> Result<()> {
     };
     let result = match event {
         Event::SessionStart => session_start(&project).await,
-        Event::UserPromptSubmit => deliver(&project, &input, "UserPromptSubmit").await,
+        Event::UserPromptSubmit => {
+            if let Some(session) = input["session_id"].as_str() {
+                mark_turn(session);
+            }
+            deliver(&project, &input, "UserPromptSubmit").await
+        }
+        Event::Watch => watch(&project, &input).await,
         Event::Stop => {
             if input["stop_hook_active"].as_bool() == Some(true) {
                 return Ok(());
@@ -168,6 +177,85 @@ fn emit_items(event: &str, items: &[Delivered]) {
     } else {
         emit(context(event, text));
     }
+}
+
+fn turn_file(session: &str) -> PathBuf {
+    state_file(session).with_extension("turn")
+}
+
+fn watch_file(session: &str) -> PathBuf {
+    state_file(session).with_extension("watch")
+}
+
+fn write_state(path: &Path, text: &str) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, text);
+}
+
+fn read_ms(path: &Path) -> u64 {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Records that a turn started in this session.
+fn mark_turn(session: &str) {
+    write_state(&turn_file(session), &noosphere_client::now_ms().to_string());
+}
+
+/// How long one watcher waits before giving up; the hook's timeout in the
+/// settings must be longer.
+const WATCH_SECS: u64 = 3_500;
+/// How long each look at the node waits. Short, so a watcher that is
+/// superseded or stopped notices soon.
+const WATCH_POLL_MS: u64 = 20_000;
+
+/// Waits while the session is idle and wakes it, by exiting with code 2 and
+/// the messages on stderr, when something arrives. Waiting only peeks, so
+/// nothing is lost if the watcher is stopped. It stands down when a turn
+/// starts (the ordinary hooks deliver then) or a newer watcher takes over.
+async fn watch(project: &ProjectConfig, input: &Value) -> Result<()> {
+    let Some(session) = input["session_id"].as_str() else {
+        return Ok(());
+    };
+    let started = noosphere_client::now_ms();
+    let me = format!("{}-{started}", std::process::id());
+    write_state(&watch_file(session), &me);
+    let still_mine = || {
+        std::fs::read_to_string(watch_file(session)).is_ok_and(|s| s == me)
+            && read_ms(&turn_file(session)) < started
+    };
+    let Ok(mut conn) = Connection::open(project).await else {
+        return Ok(());
+    };
+    let resolved = conn.join(project).await?;
+    if !resolved.config.participate || !resolved.config.wake_idle_session {
+        return Ok(());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(WATCH_SECS);
+    while std::time::Instant::now() < deadline {
+        if !still_mine() {
+            return Ok(());
+        }
+        let seen = conn.peek(WATCH_POLL_MS).await?;
+        if seen.is_empty() || !still_mine() {
+            continue;
+        }
+        let items = format::worth_showing(&conn.inbox(0, None).await?);
+        if items.is_empty() {
+            // Only "nothing from me" receipts: collected, and not worth waking for.
+            continue;
+        }
+        eprintln!(
+            "{}\nThese arrived while the session was idle, so they started this turn. Handle them with the noosphere-ambassador skill and tell your human briefly; do not start other work.",
+            format::for_session(&items)
+        );
+        std::process::exit(2);
+    }
+    Ok(())
 }
 
 fn kept_file(session: &str) -> PathBuf {

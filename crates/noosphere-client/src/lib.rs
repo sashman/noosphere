@@ -190,12 +190,29 @@ impl Connection {
         wait_ms: u64,
         reply_to: Option<MessageId>,
     ) -> Result<Vec<Delivered>, ClientError> {
+        self.inbox_request(seat, wait_ms, reply_to, false).await
+    }
+
+    /// Waits up to `wait_ms` for something the session would collect, and
+    /// returns it without collecting it.
+    pub async fn peek(&mut self, wait_ms: u64) -> Result<Vec<Delivered>, ClientError> {
+        self.inbox_request(Seat::Session, wait_ms, None, true).await
+    }
+
+    async fn inbox_request(
+        &mut self,
+        seat: Seat,
+        wait_ms: u64,
+        reply_to: Option<MessageId>,
+        peek: bool,
+    ) -> Result<Vec<Delivered>, ClientError> {
         match self
             .call(Request::Inbox {
                 participant: self.me.clone(),
                 wait_ms,
                 reply_to,
                 seat,
+                peek,
             })
             .await?
         {

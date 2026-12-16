@@ -47,7 +47,9 @@ pub enum Request {
     /// Collects messages held for a participant and marks them delivered.
     /// With `wait_ms`, waits up to that long for at least one to arrive.
     /// With `reply_to`, collects only replies to that message and leaves
-    /// the rest held. `seat` says who is collecting: see [`Seat`].
+    /// the rest held. `seat` says who is collecting: see [`Seat`]. With
+    /// `peek`, returns what would be collected but leaves it held, so a
+    /// watcher that is stopped while waiting loses nothing.
     Inbox {
         participant: ParticipantId,
         #[serde(default)]
@@ -56,6 +58,8 @@ pub enum Request {
         reply_to: Option<MessageId>,
         #[serde(default, skip_serializing_if = "Seat::is_session")]
         seat: Seat,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        peek: bool,
     },
     /// Lists the participants on the mesh.
     Participants,
@@ -219,6 +223,7 @@ mod tests {
                 wait_ms: 20_000,
                 reply_to: None,
                 seat: Seat::Session,
+                peek: false,
             },
         };
         let s = serde_json::to_string(&f).unwrap();

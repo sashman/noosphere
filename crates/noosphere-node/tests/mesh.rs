@@ -87,6 +87,7 @@ async fn inbox_at(
             wait_ms,
             reply_to: reply_to.cloned(),
             seat,
+            peek: false,
         })
         .await
         .unwrap()
@@ -525,4 +526,47 @@ async fn ambassador_takes_the_front_door() {
         panic!()
     };
     assert!(!info(items).ambassador);
+}
+
+/// Peeking waits for messages like collecting does, but leaves them held.
+#[tokio::test]
+async fn peek_leaves_messages_held() {
+    let dialer = start().await;
+    let mut alice = join(&dialer, "alice", true).await;
+    let mut bob = join(&dialer, "bob", true).await;
+    let peek = |wait_ms| Request::Inbox {
+        participant: pid("alice"),
+        wait_ms,
+        reply_to: None,
+        seat: Seat::Session,
+        peek: true,
+    };
+    let Response::Inbox { items } = alice.request(peek(0)).await.unwrap() else {
+        panic!()
+    };
+    assert!(items.is_empty());
+
+    let finding = Finding {
+        kind: FindingKind::Reuse,
+        summary: "Use retry-kit".into(),
+        recommendation: None,
+        about: vec![],
+        urgency: Urgency::Digest,
+    };
+    let send = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        publish(
+            &mut bob,
+            draft("bob", Recipient::Participant(pid("alice")), &finding, None),
+        )
+        .await
+    };
+    let (peeked, _) = tokio::join!(alice.request(peek(2_000)), send);
+    let Response::Inbox { items } = peeked.unwrap() else {
+        panic!()
+    };
+    assert_eq!(items.len(), 1);
+    // Still there to collect.
+    assert_eq!(inbox(&mut alice, "alice", 0, None).await.len(), 1);
+    assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
 }

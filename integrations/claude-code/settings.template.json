@@ -1,24 +1,67 @@
 {
-  "enabledMcpjsonServers": ["noosphere"],
+  "enabledMcpjsonServers": [
+    "noosphere"
+  ],
   "permissions": {
     "allow": [
-      "mcp__noosphere__noosphere_status",
-      "mcp__noosphere__noosphere_inbox",
-      "mcp__noosphere__noosphere_recent"
+      "mcp__noosphere"
     ]
   },
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook session-start", "timeout": 10 }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOOSPHERE_BIN hook session-start",
+            "timeout": 10
+          }
+        ]
+      }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook user-prompt-submit", "timeout": 10 }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOOSPHERE_BIN hook user-prompt-submit",
+            "timeout": 10
+          }
+        ]
+      }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook stop", "timeout": 10 }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOOSPHERE_BIN hook stop",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOOSPHERE_BIN hook watch",
+            "asyncRewake": true,
+            "timeout": 3600
+          }
+        ]
+      }
     ],
     "PreToolUse": [
-      { "matcher": "ExitPlanMode", "hooks": [{ "type": "command", "command": "NOOSPHERE_BIN hook pre-plan", "timeout": 330 }] }
+      {
+        "matcher": "ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOOSPHERE_BIN hook pre-plan",
+            "timeout": 330
+          }
+        ]
+      }
     ]
   }
 }

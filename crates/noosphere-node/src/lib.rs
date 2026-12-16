@@ -235,7 +235,8 @@ impl Node {
                 wait_ms,
                 reply_to,
                 seat,
-            } => self.inbox(participant, wait_ms, reply_to, seat).await,
+                peek,
+            } => self.inbox(participant, wait_ms, reply_to, seat, peek).await,
             Request::Participants => {
                 let now = self.clock.now_ms();
                 let st = self.state.lock().await;
@@ -447,6 +448,7 @@ impl Node {
         wait_ms: u64,
         reply_to: Option<MessageId>,
         seat: Seat,
+        peek: bool,
     ) -> Response {
         let wait_ms = wait_ms.min(u64::from(MAX_WAIT_WINDOW_SECS) * 1_000);
         let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
@@ -470,11 +472,33 @@ impl Node {
                 let Some(m) = st.members.get_mut(&participant) else {
                     return not_joined(&participant);
                 };
+                let front_too = seat == Seat::Ambassador || !m.ambassador_present(now);
+                if peek {
+                    let wanted = |d: &&Delivered| {
+                        reply_to
+                            .as_ref()
+                            .is_none_or(|id| d.envelope.in_reply_to.as_ref() == Some(id))
+                    };
+                    let mut items: Vec<Delivered> = Vec::new();
+                    if seat == Seat::Session {
+                        items.extend(m.home.iter().filter(wanted).cloned());
+                    }
+                    if front_too {
+                        items.extend(m.front.iter().filter(wanted).cloned());
+                    }
+                    if !items.is_empty() || tokio::time::Instant::now() >= deadline {
+                        items.sort_by_key(|d| d.envelope.sent_at_ms);
+                        return Response::Inbox { items };
+                    }
+                    drop(st);
+                    let _ = tokio::time::timeout_at(deadline, notified).await;
+                    continue;
+                }
                 let mut items = match seat {
                     Seat::Ambassador => take(&mut m.front, reply_to.as_ref()),
                     Seat::Session => {
                         let mut items = take(&mut m.home, reply_to.as_ref());
-                        if !m.ambassador_present(now) {
+                        if front_too {
                             items.extend(take(&mut m.front, reply_to.as_ref()));
                         }
                         items

@@ -7,11 +7,15 @@ use std::path::PathBuf;
 use clap::Parser;
 use noosphere_client::{Connection, ProjectConfig, call, connect_anon, format};
 use noosphere_core::{
-    Ask, Finding, FindingKind, Intent, MessageId, ParticipantId, Recipient, Urgency,
+    Ask, Finding, FindingKind, Intent, MessageId, ParticipantId, Receipt, ReceiptStatus, Recipient,
+    SessionSends, Urgency,
 };
 use noosphere_transport::{Request, Response};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
+use rmcp::service::ElicitationError;
+use rmcp::{
+    Peer, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router,
+};
 use serde::Deserialize;
 
 #[derive(Parser)]
@@ -81,6 +85,31 @@ struct FindingParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AcknowledgeParams {
+    /// Participant whose message this answers.
+    to: String,
+    /// The message this answers.
+    in_reply_to: String,
+    /// "accepted", "declined" or "waiting" (you are waiting on them before going on).
+    status: String,
+    /// One sentence, if the status needs it.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// What the human answers in the approval dialog: the message is sent only
+/// if they accept with `send` ticked.
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
+struct Approval {
+    /// Send this message to the mesh.
+    send: bool,
+}
+rmcp::elicit_safe!(Approval);
+
+/// Longest the approval dialog waits for the human.
+const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct RecentParams {
     /// Only this category, such as "intent" or "finding".
     #[serde(default)]
@@ -103,7 +132,7 @@ fn opt_id(v: &Option<String>) -> Result<Option<MessageId>, String> {
 }
 
 impl Mesh {
-    async fn conn(&self) -> Result<(Connection, &ProjectConfig), String> {
+    async fn conn(&self) -> Result<(Connection, &ProjectConfig, SessionSends), String> {
         let project = self.project.as_ref().map_err(Clone::clone)?;
         let mut conn = Connection::open(project).await.map_err(|e| e.to_string())?;
         let resolved = conn.join(project).await.map_err(|e| e.to_string())?;
@@ -113,7 +142,50 @@ impl Mesh {
                 project.participant
             ));
         }
-        Ok((conn, project))
+        Ok((conn, project, resolved.config.session_sends))
+    }
+}
+
+/// Asks the human to approve one message before it is sent, unless the
+/// settings allow sending without asking. The dialog comes from this server,
+/// not from Claude Code's permission system, so no permission mode can
+/// approve it on the human's behalf. Anything but an explicit accept means
+/// no; so does a client that cannot show the dialog.
+async fn approve(peer: &Peer<RoleServer>, sends: SessionSends, what: &str) -> Result<(), String> {
+    if sends == SessionSends::Allow {
+        return Ok(());
+    }
+    let message = format!(
+        "Noosphere: send this to the mesh on your behalf?\n\n{what}\n\nAccept to send it, decline to keep it back."
+    );
+    match peer
+        .elicit_with_timeout::<Approval>(message, Some(APPROVAL_TIMEOUT))
+        .await
+    {
+        Ok(Some(Approval { send: true })) => Ok(()),
+        Ok(_) => Err(
+            "Not sent: the human did not tick send. Do not send it another way; ask them what they want instead."
+                .into(),
+        ),
+        Err(ElicitationError::UserDeclined) | Err(ElicitationError::UserCancelled) => Err(
+            "Not sent: the human declined. Do not send it another way; ask them what they want instead."
+                .into(),
+        ),
+        Err(ElicitationError::CapabilityNotSupported) => Err(
+            "Not sent: session-sends is \"ask\", and this client cannot show the approval dialog. Tell the human; they can set \"session-sends\": \"allow\" in .noosphere.json."
+                .into(),
+        ),
+        Err(e) => Err(format!(
+            "Not sent: the approval dialog failed ({e}). Tell the human."
+        )),
+    }
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_owned()
+    } else {
+        s.chars().take(max).collect::<String>() + "…"
     }
 }
 
@@ -153,7 +225,7 @@ impl Mesh {
         description = "Collects messages from the mesh held for this session. Hooks usually deliver them at pause points; call this to check now."
     )]
     async fn noosphere_inbox(&self) -> Out {
-        let (mut conn, _) = self.conn().await?;
+        let (mut conn, _, _) = self.conn().await?;
         let items = format::worth_showing(&conn.inbox(0, None).await.map_err(|e| e.to_string())?);
         Ok(if items.is_empty() {
             "Nothing held.".into()
@@ -165,8 +237,25 @@ impl Mesh {
     #[tool(
         description = "Publishes an intent: what this session is about to build and what it touches. Plans approved through plan mode are published automatically; use this for work that did not go through plan mode."
     )]
-    async fn noosphere_publish_intent(&self, Parameters(p): Parameters<PublishIntent>) -> Out {
-        let (mut conn, project) = self.conn().await?;
+    async fn noosphere_publish_intent(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<PublishIntent>,
+    ) -> Out {
+        let (mut conn, project, sends) = self.conn().await?;
+        approve(
+            &peer,
+            sends,
+            &format!(
+                "An intent, to everyone it concerns:\n{}{}",
+                p.summary,
+                p.plan
+                    .as_deref()
+                    .map(|pl| format!("\n\nPlan:\n{}", cut(pl, 1_500)))
+                    .unwrap_or_default()
+            ),
+        )
+        .await?;
         let intent = Intent {
             summary: p.summary,
             repo: project.repo.clone(),
@@ -185,8 +274,26 @@ impl Mesh {
     #[tool(
         description = "Asks another participant, or the whole mesh, a question. Use it to get the scope, interface or timeline you need before deciding on a finding."
     )]
-    async fn noosphere_ask(&self, Parameters(p): Parameters<AskParams>) -> Out {
-        let (mut conn, _) = self.conn().await?;
+    async fn noosphere_ask(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<AskParams>,
+    ) -> Out {
+        let (mut conn, _, sends) = self.conn().await?;
+        approve(
+            &peer,
+            sends,
+            &format!(
+                "A question to {}:\n{}{}",
+                p.to.as_deref().unwrap_or("the whole mesh"),
+                p.question,
+                p.context
+                    .as_deref()
+                    .map(|c| format!("\n\nContext: {c}"))
+                    .unwrap_or_default()
+            ),
+        )
+        .await?;
         let to = match p.to {
             Some(t) => Recipient::Participant(ParticipantId::new(t).map_err(|e| e.to_string())?),
             None => Recipient::Mesh,
@@ -205,8 +312,27 @@ impl Mesh {
     #[tool(
         description = "Sends a finding to another participant: an overlap, incompatibility or chance to reuse that its human should know about. Also tell your own human."
     )]
-    async fn noosphere_finding(&self, Parameters(p): Parameters<FindingParams>) -> Out {
-        let (mut conn, _) = self.conn().await?;
+    async fn noosphere_finding(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<FindingParams>,
+    ) -> Out {
+        let (mut conn, _, sends) = self.conn().await?;
+        approve(
+            &peer,
+            sends,
+            &format!(
+                "A {} finding to {}:\n{}{}",
+                p.kind,
+                p.to,
+                p.summary,
+                p.recommendation
+                    .as_deref()
+                    .map(|r| format!("\n\nRecommendation: {r}"))
+                    .unwrap_or_default()
+            ),
+        )
+        .await?;
         let to = ParticipantId::new(p.to).map_err(|e| e.to_string())?;
         let kind = match p.kind.as_str() {
             "overlap" => FindingKind::Overlap,
@@ -235,6 +361,56 @@ impl Mesh {
             .await
             .map_err(|e| e.to_string())?;
         Ok(format!("Sent finding `{id}` to `{to}`."))
+    }
+
+    #[tool(
+        description = "Answers a message briefly without a full reply: accepted or declined (for a finding or answer you received), or waiting (you are waiting on them before going on). Use it after your human decides, so the sender knows where things stand."
+    )]
+    async fn noosphere_acknowledge(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<AcknowledgeParams>,
+    ) -> Out {
+        let (mut conn, _, sends) = self.conn().await?;
+        let status = match p.status.as_str() {
+            "accepted" => ReceiptStatus::Accepted,
+            "declined" => ReceiptStatus::Declined,
+            "waiting" => ReceiptStatus::Waiting,
+            other => {
+                return Err(format!(
+                    "status must be accepted, declined or waiting, not {other:?}"
+                ));
+            }
+        };
+        approve(
+            &peer,
+            sends,
+            &format!(
+                "A receipt to {}: {}{}",
+                p.to,
+                p.status,
+                p.note
+                    .as_deref()
+                    .map(|n| format!(" ({n})"))
+                    .unwrap_or_default()
+            ),
+        )
+        .await?;
+        let to = ParticipantId::new(p.to).map_err(|e| e.to_string())?;
+        let body = Receipt {
+            status,
+            note: p.note,
+        };
+        let (id, _) = conn
+            .publish(
+                Recipient::Participant(to.clone()),
+                &body,
+                vec![],
+                Some(MessageId::new(p.in_reply_to).map_err(|e| e.to_string())?),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("Sent receipt `{id}` to `{to}`."))
     }
 
     #[tool(description = "Lists recent messages on the mesh, newest first.")]
