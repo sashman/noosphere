@@ -1,0 +1,366 @@
+//! End to end through the transport: the Alice and Bob scenario, with the
+//! node and its clients in one process.
+
+use std::time::{Duration, Instant};
+
+use noosphere_core::config::{Layer, Layers, PartialConfig};
+use noosphere_core::{
+    Body, CategoryId, Finding, FindingKind, InFlight, Intent, MessageId, ParticipantId, Presence,
+    Recipient, Urgency,
+};
+use noosphere_node::{Node, serve};
+use noosphere_transport::memory::{self, MemoryDialer};
+use noosphere_transport::protocol::{Delivered, Draft, ErrorCode};
+use noosphere_transport::{Client, Request, Response};
+use tokio::io::DuplexStream;
+
+type C = Client<DuplexStream>;
+
+fn pid(s: &str) -> ParticipantId {
+    ParticipantId::new(s).unwrap()
+}
+
+fn draft<B: Body>(from: &str, to: Recipient, body: &B, reply_to: Option<&MessageId>) -> Draft {
+    Draft {
+        from: pid(from),
+        to,
+        category: CategoryId::new(B::CATEGORY).unwrap(),
+        concerns: vec![],
+        in_reply_to: reply_to.cloned(),
+        body: serde_json::to_value(body).unwrap(),
+    }
+}
+
+async fn start() -> MemoryDialer {
+    let (dialer, acceptor) = memory::pair();
+    tokio::spawn(serve(Node::builder().build(), acceptor));
+    dialer
+}
+
+async fn join(dialer: &MemoryDialer, who: &str, participate: bool) -> C {
+    let mut c = Client::connect(dialer).await.unwrap();
+    let layers = Layers::new().with(
+        Layer::Instance,
+        PartialConfig {
+            participate: Some(participate),
+            ..Default::default()
+        },
+    );
+    let r = c
+        .request(Request::Join {
+            participant: pid(who),
+            presence: Presence {
+                name: format!("{who}'s session"),
+                purpose: None,
+                repos: vec![],
+                owner: None,
+            },
+            layers,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(r, Response::Joined { .. }), "{r:?}");
+    c
+}
+
+async fn publish(c: &mut C, d: Draft) -> (MessageId, usize) {
+    match c.request(Request::Publish { draft: d }).await.unwrap() {
+        Response::Published { id, delivered_to } => (id, delivered_to),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn inbox(c: &mut C, who: &str, wait_ms: u64, reply_to: Option<&MessageId>) -> Vec<Delivered> {
+    match c
+        .request(Request::Inbox {
+            participant: pid(who),
+            wait_ms,
+            reply_to: reply_to.cloned(),
+        })
+        .await
+        .unwrap()
+    {
+        Response::Inbox { items } => items,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn alice_and_bob() {
+    let dialer = start().await;
+    let mut alice = join(&dialer, "alice", true).await;
+    let mut bob = join(&dialer, "bob", true).await;
+    let mut carol = join(&dialer, "carol", true).await;
+    let mut dave = join(&dialer, "dave", false).await;
+
+    // Alice's work is already in flight. Nobody else has published, so
+    // nobody has a profile it could match.
+    let (_, n) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &InFlight {
+                summary: "Retry library with exponential backoff".into(),
+                repo: Some("github.com/alice/retry".into()),
+                paths: vec!["src".into()],
+                intent: None,
+            },
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 0);
+
+    // Carol is doing something unrelated.
+    publish(
+        &mut carol,
+        draft(
+            "carol",
+            Recipient::Mesh,
+            &InFlight {
+                summary: "Dark mode for the settings page".into(),
+                repo: Some("github.com/carol/web".into()),
+                paths: vec![],
+                intent: None,
+            },
+            None,
+        ),
+    )
+    .await;
+    assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
+
+    // Bob plans a retry wrapper. It reaches Alice, not Carol, and not Dave,
+    // who has joined without opting in.
+    let (intent_id, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &Intent {
+                summary: "Add a retry wrapper to the HTTP client".into(),
+                repo: Some("github.com/bob/api".into()),
+                paths: vec!["src/http".into()],
+                plan: Some("Wrap send() with retries and exponential backoff.".into()),
+            },
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 1);
+    assert!(inbox(&mut carol, "carol", 0, None).await.is_empty());
+    assert!(inbox(&mut dave, "dave", 0, None).await.is_empty());
+
+    // Bob's session holds for replies while Alice's ambassador responds.
+    let bob_dialer = dialer.clone();
+    let intent_for_wait = intent_id.clone();
+    let waiting = tokio::spawn(async move {
+        let mut bob2 = Client::connect(&bob_dialer).await.unwrap();
+        let started = Instant::now();
+        let items = inbox(&mut bob2, "bob", 5_000, Some(&intent_for_wait)).await;
+        (items, started.elapsed())
+    });
+
+    let got = inbox(&mut alice, "alice", 0, None).await;
+    assert_eq!(got.len(), 1);
+    let d = &got[0];
+    assert_eq!(d.envelope.id, intent_id);
+    assert!(d.score.unwrap() >= 0.3);
+    assert!(
+        d.reasons.iter().any(|r| r.contains("retry")),
+        "{:?}",
+        d.reasons
+    );
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Participant(pid("bob")),
+            &Finding {
+                kind: FindingKind::Overlap,
+                summary: "Bob's planned wrapper duplicates Alice's in-flight library.".into(),
+                recommendation: Some("Bob consumes Alice's.".into()),
+                about: vec![intent_id.clone()],
+                urgency: Urgency::Interrupt,
+            },
+            Some(&intent_id),
+        ),
+    )
+    .await;
+
+    let (items, waited) = waiting.await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(
+        waited < Duration::from_secs(2),
+        "returned on arrival, not at the deadline"
+    );
+    let f: Finding = items[0].envelope.body_as().unwrap();
+    assert_eq!(f.kind, FindingKind::Overlap);
+
+    // Inspection shows what happened.
+    match bob.request(Request::Participants).await.unwrap() {
+        Response::Participants { items } => assert_eq!(items.len(), 4),
+        other => panic!("{other:?}"),
+    }
+    match bob
+        .request(Request::Messages {
+            category: Some(CategoryId::new("finding").unwrap()),
+            limit: None,
+        })
+        .await
+        .unwrap()
+    {
+        Response::Messages { items } => assert_eq!(items.len(), 1),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn reply_filter_leaves_other_messages_held() {
+    let dialer = start().await;
+    let mut a = join(&dialer, "a", true).await;
+    let mut b = join(&dialer, "b", true).await;
+    let ask = noosphere_core::Ask {
+        question: "Who owns billing?".into(),
+        context: None,
+    };
+    let (m1, _) = publish(
+        &mut a,
+        draft("a", Recipient::Participant(pid("b")), &ask, None),
+    )
+    .await;
+    let (m2, _) = publish(
+        &mut a,
+        draft("a", Recipient::Participant(pid("b")), &ask, None),
+    )
+    .await;
+    let reply = noosphere_core::Ask {
+        question: "Me".into(),
+        context: None,
+    };
+    publish(
+        &mut b,
+        draft("b", Recipient::Participant(pid("a")), &reply, Some(&m2)),
+    )
+    .await;
+    publish(
+        &mut b,
+        draft("b", Recipient::Participant(pid("a")), &reply, Some(&m1)),
+    )
+    .await;
+
+    let only_m1 = inbox(&mut a, "a", 0, Some(&m1)).await;
+    assert_eq!(only_m1.len(), 1);
+    assert_eq!(only_m1[0].envelope.in_reply_to.as_ref(), Some(&m1));
+    let rest = inbox(&mut a, "a", 0, None).await;
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].envelope.in_reply_to.as_ref(), Some(&m2));
+}
+
+#[tokio::test]
+async fn waiting_with_nothing_arriving_times_out() {
+    let dialer = start().await;
+    let mut a = join(&dialer, "a", true).await;
+    let started = Instant::now();
+    assert!(inbox(&mut a, "a", 200, None).await.is_empty());
+    assert!(started.elapsed() >= Duration::from_millis(190));
+}
+
+#[tokio::test]
+async fn refusals_explain_themselves() {
+    let dialer = start().await;
+    let mut a = join(&dialer, "a", true).await;
+    let mut off = join(&dialer, "off", false).await;
+    let body = Intent {
+        summary: "x".into(),
+        repo: None,
+        paths: vec![],
+        plan: None,
+    };
+
+    let err = |r: Response| match r {
+        Response::Error { code, .. } => code,
+        other => panic!("{other:?}"),
+    };
+
+    let r = off
+        .request(Request::Publish {
+            draft: draft("off", Recipient::Mesh, &body, None),
+        })
+        .await
+        .unwrap();
+    assert_eq!(err(r), ErrorCode::NotParticipating);
+
+    let r = a
+        .request(Request::Publish {
+            draft: draft("ghost", Recipient::Mesh, &body, None),
+        })
+        .await
+        .unwrap();
+    assert_eq!(err(r), ErrorCode::NotJoined);
+
+    let mut bad = draft("a", Recipient::Mesh, &body, None);
+    bad.body = serde_json::json!({"no": "summary"});
+    let r = a.request(Request::Publish { draft: bad }).await.unwrap();
+    assert_eq!(err(r), ErrorCode::BadRequest);
+
+    let r = a
+        .request(Request::Publish {
+            draft: draft("a", Recipient::Participant(pid("off")), &body, None),
+        })
+        .await
+        .unwrap();
+    assert_eq!(err(r), ErrorCode::NotParticipating);
+
+    // Unknown categories are accepted and carried.
+    let mut custom = draft("a", Recipient::Mesh, &body, None);
+    custom.category = CategoryId::new("acme/review").unwrap();
+    custom.body = serde_json::json!({"anything": true});
+    let r = a.request(Request::Publish { draft: custom }).await.unwrap();
+    assert!(matches!(r, Response::Published { .. }), "{r:?}");
+}
+
+#[tokio::test]
+async fn hourly_budget_caps_checked_deliveries() {
+    let (dialer, acceptor) = memory::pair();
+    tokio::spawn(serve(
+        Node::builder()
+            .org_layer(PartialConfig {
+                relevance_hourly_budget: Some(2),
+                ..Default::default()
+            })
+            .build(),
+        acceptor,
+    ));
+    let mut a = join(&dialer, "a", true).await;
+    let mut b = join(&dialer, "b", true).await;
+    let work = |s: &str| Intent {
+        summary: s.into(),
+        repo: Some("github.com/x/y".into()),
+        paths: vec!["src/retry".into()],
+        plan: None,
+    };
+    publish(
+        &mut a,
+        draft("a", Recipient::Mesh, &work("Retry library"), None),
+    )
+    .await;
+    let mut delivered = 0;
+    for i in 0..4 {
+        let (_, n) = publish(
+            &mut b,
+            draft(
+                "b",
+                Recipient::Mesh,
+                &work(&format!("Retry tweak {i}")),
+                None,
+            ),
+        )
+        .await;
+        delivered += n;
+    }
+    assert_eq!(delivered, 2);
+    assert_eq!(inbox(&mut a, "a", 0, None).await.len(), 2);
+}
