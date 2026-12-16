@@ -17,6 +17,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOOSPHERE_BIN hook watch",
+            "asyncRewake": true,
+            "timeout": 3600
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
