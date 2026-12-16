@@ -30,6 +30,12 @@ If it is an overlap, incompatibility or reuse:
 1. Send one finding with `noosphere_finding`: `to` is the sender, `in_reply_to` and `about` are the intent's id, `urgency` is `interrupt` if either side's work is in flight, otherwise `digest`. Write the summary and recommendation for both humans: concrete, two sentences at most, saying who should do what.
 2. Tell your human in two to four sentences: what you found, with whom, and what you recommended.
 
+## When a note from your headless ambassador arrives
+
+A note headed "from your headless ambassador" means `noosphere ambassador` is running for this project and has already handled a message from the mesh: it judged it, and may have replied to the peer for you. Do not reply to that peer again about the same message.
+
+Tell your human in two or three sentences what came in and what the ambassador did. If it drafted a reply instead of sending it, show the draft and ask whether to send it; send it with `noosphere_finding` or `noosphere_ask` only if they agree.
+
 ## When a finding addressed to this session arrives
 
 Tell your human first and plainly: who sent it, what it says, and its recommendation, with your own view in one sentence. Do not change your work because of it unless your human agrees.

@@ -47,13 +47,15 @@ pub enum Request {
     /// Collects messages held for a participant and marks them delivered.
     /// With `wait_ms`, waits up to that long for at least one to arrive.
     /// With `reply_to`, collects only replies to that message and leaves
-    /// the rest held.
+    /// the rest held. `seat` says who is collecting: see [`Seat`].
     Inbox {
         participant: ParticipantId,
         #[serde(default)]
         wait_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<MessageId>,
+        #[serde(default, skip_serializing_if = "Seat::is_session")]
+        seat: Seat,
     },
     /// Lists the participants on the mesh.
     Participants,
@@ -64,6 +66,30 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
+}
+
+/// Who is collecting a participant's messages.
+///
+/// A participant has two queues. The front door holds what asks for an
+/// answer: intents and asks from others (categories marked `front_door`).
+/// Home holds everything else: findings, replies to the participant's own
+/// messages, and notes its ambassador leaves for its human.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Seat {
+    /// The session the human uses. Collects from home, and from the front
+    /// door too while no ambassador is collecting.
+    #[default]
+    Session,
+    /// A headless ambassador. Collects from the front door only. While it
+    /// keeps collecting, the session no longer sees front-door messages.
+    Ambassador,
+}
+
+impl Seat {
+    pub fn is_session(&self) -> bool {
+        *self == Seat::Session
+    }
 }
 
 /// An envelope delivered to a participant, with why it was delivered.
@@ -84,8 +110,11 @@ pub struct ParticipantInfo {
     pub id: ParticipantId,
     pub presence: Presence,
     pub joined_at_ms: u64,
-    /// Messages waiting for it to collect.
+    /// Messages waiting for it to collect, at both seats.
     pub held: usize,
+    /// Whether a headless ambassador is collecting for it.
+    #[serde(default)]
+    pub ambassador: bool,
 }
 
 /// Why a request failed.
@@ -171,6 +200,7 @@ mod tests {
                 participant: ParticipantId::new("alice").unwrap(),
                 wait_ms: 20_000,
                 reply_to: None,
+                seat: Seat::Session,
             },
         };
         let s = serde_json::to_string(&f).unwrap();
@@ -194,5 +224,15 @@ mod tests {
     fn unit_requests_parse() {
         let f: RequestFrame = serde_json::from_str(r#"{"v":0,"op":"participants"}"#).unwrap();
         assert_eq!(f.request, Request::Participants);
+        let f: RequestFrame =
+            serde_json::from_str(r#"{"v":0,"op":"inbox","participant":"a","seat":"ambassador"}"#)
+                .unwrap();
+        assert!(matches!(
+            f.request,
+            Request::Inbox {
+                seat: Seat::Ambassador,
+                ..
+            }
+        ));
     }
 }

@@ -16,7 +16,7 @@ use noosphere_core::{
     Ask, CategoryRegistry, Config, Decision, Envelope, Finding, InFlight, Intent, MessageId,
     ParticipantId, Presence, Recipient,
 };
-use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, ParticipantInfo};
+use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, ParticipantInfo, Seat};
 use noosphere_transport::{Acceptor, Request, Response, ServerConn, TransportError};
 use tokio::sync::{Mutex, Notify};
 
@@ -28,6 +28,9 @@ pub const MAX_HELD: usize = 1_000;
 /// How many of a participant's own recent envelopes make up its profile.
 const PROFILE_DEPTH: usize = 50;
 const HOUR_MS: u64 = 3_600_000;
+/// How long an ambassador counts as present after it last stopped
+/// collecting: long enough to cover one slow answer between collections.
+pub const AMBASSADOR_GRACE_MS: u64 = 120_000;
 
 /// Supplies the time. Replaceable so tests and other environments can
 /// control it.
@@ -50,9 +53,46 @@ struct Member {
     presence: Presence,
     config: Config,
     joined_at_ms: u64,
-    held: VecDeque<Delivered>,
+    /// What asks for an answer: collected by the ambassador if one is
+    /// present, else by the session.
+    front: VecDeque<Delivered>,
+    /// What is for the human: collected by the session.
+    home: VecDeque<Delivered>,
+    /// Until when a headless ambassador counts as present.
+    ambassador_until_ms: u64,
     /// Times of relevance-checked deliveries in the last hour, for the budget.
     recent_checked: VecDeque<u64>,
+}
+
+impl Member {
+    fn ambassador_present(&self, now_ms: u64) -> bool {
+        now_ms < self.ambassador_until_ms
+    }
+
+    fn held(&self) -> usize {
+        self.front.len() + self.home.len()
+    }
+}
+
+fn push_capped(q: &mut VecDeque<Delivered>, d: Delivered) {
+    if q.len() >= MAX_HELD {
+        q.pop_front();
+    }
+    q.push_back(d);
+}
+
+/// Takes the items `reply_to` selects (all of them when it is `None`).
+fn take(q: &mut VecDeque<Delivered>, reply_to: Option<&MessageId>) -> Vec<Delivered> {
+    match reply_to {
+        None => q.drain(..).collect(),
+        Some(id) => {
+            let (hit, keep): (VecDeque<_>, VecDeque<_>) = q
+                .drain(..)
+                .partition(|d| d.envelope.in_reply_to.as_ref() == Some(id));
+            *q = keep;
+            hit.into()
+        }
+    }
 }
 
 struct State {
@@ -184,8 +224,10 @@ impl Node {
                 participant,
                 wait_ms,
                 reply_to,
-            } => self.inbox(participant, wait_ms, reply_to).await,
+                seat,
+            } => self.inbox(participant, wait_ms, reply_to, seat).await,
             Request::Participants => {
+                let now = self.clock.now_ms();
                 let st = self.state.lock().await;
                 Response::Participants {
                     items: st
@@ -195,7 +237,8 @@ impl Node {
                             id: id.clone(),
                             presence: m.presence.clone(),
                             joined_at_ms: m.joined_at_ms,
-                            held: m.held.len(),
+                            held: m.held(),
+                            ambassador: m.ambassador_present(now),
                         })
                         .collect(),
                 }
@@ -237,7 +280,9 @@ impl Node {
                         presence,
                         config,
                         joined_at_ms: now,
-                        held: VecDeque::new(),
+                        front: VecDeque::new(),
+                        home: VecDeque::new(),
+                        ambassador_until_ms: 0,
                         recent_checked: VecDeque::new(),
                     },
                 );
@@ -280,10 +325,16 @@ impl Node {
             sent_at_ms: now,
             body: draft.body,
         };
-        let checked = self
-            .registry
-            .get(&envelope.category)
-            .is_none_or(|d| d.relevance_checked);
+        let def = self.registry.get(&envelope.category);
+        let checked = def.is_none_or(|d| d.relevance_checked);
+        let front_door = def.is_some_and(|d| d.front_door);
+        // Who sent the message this one answers: a reply to your own
+        // message is for your session, never your front door.
+        let replied_to_sender = envelope
+            .in_reply_to
+            .as_ref()
+            .and_then(|id| st.store.get(id))
+            .map(|e| e.from);
 
         // Work out deliveries before taking mutable borrows.
         let mut deliveries: Vec<(ParticipantId, Delivered)> = Vec::new();
@@ -358,10 +409,9 @@ impl Node {
                 }
                 m.recent_checked.push_back(now);
             }
-            if m.held.len() >= MAX_HELD {
-                m.held.pop_front();
-            }
-            m.held.push_back(d);
+            let to_front =
+                front_door && id != envelope.from && replied_to_sender.as_ref() != Some(&id);
+            push_capped(if to_front { &mut m.front } else { &mut m.home }, d);
             delivered_to += 1;
         }
 
@@ -380,30 +430,46 @@ impl Node {
         participant: ParticipantId,
         wait_ms: u64,
         reply_to: Option<MessageId>,
+        seat: Seat,
     ) -> Response {
-        let wait = Duration::from_millis(wait_ms.min(u64::from(MAX_WAIT_WINDOW_SECS) * 1_000));
-        let deadline = tokio::time::Instant::now() + wait;
+        let wait_ms = wait_ms.min(u64::from(MAX_WAIT_WINDOW_SECS) * 1_000);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+        if seat == Seat::Ambassador {
+            // Present for the whole wait, and for a grace period after it.
+            let until = self.clock.now_ms() + wait_ms + AMBASSADOR_GRACE_MS;
+            let mut st = self.state.lock().await;
+            if let Some(m) = st.members.get_mut(&participant)
+                && m.ambassador_until_ms < until
+            {
+                m.ambassador_until_ms = until;
+            }
+        }
         loop {
             // Register interest before checking, so nothing arriving in
             // between is missed.
             let notified = self.arrived.notified();
             {
+                let now = self.clock.now_ms();
                 let mut st = self.state.lock().await;
                 let Some(m) = st.members.get_mut(&participant) else {
                     return not_joined(&participant);
                 };
-                let items: Vec<Delivered> = match &reply_to {
-                    None => m.held.drain(..).collect(),
-                    Some(id) => {
-                        let (hit, keep): (VecDeque<_>, VecDeque<_>) = m
-                            .held
-                            .drain(..)
-                            .partition(|d| d.envelope.in_reply_to.as_ref() == Some(id));
-                        m.held = keep;
-                        hit.into()
+                let mut items = match seat {
+                    Seat::Ambassador => take(&mut m.front, reply_to.as_ref()),
+                    Seat::Session => {
+                        let mut items = take(&mut m.home, reply_to.as_ref());
+                        if !m.ambassador_present(now) {
+                            items.extend(take(&mut m.front, reply_to.as_ref()));
+                        }
+                        items
                     }
                 };
-                if !items.is_empty() || tokio::time::Instant::now() >= deadline {
+                items.sort_by_key(|d| d.envelope.sent_at_ms);
+                let done = !items.is_empty() || tokio::time::Instant::now() >= deadline;
+                if done {
+                    if seat == Seat::Ambassador {
+                        m.ambassador_until_ms = now + AMBASSADOR_GRACE_MS;
+                    }
                     return Response::Inbox { items };
                 }
             }

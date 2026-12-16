@@ -1,6 +1,7 @@
 //! The `noosphere` command: runs the node, inspects the mesh, and acts as
 //! the Claude Code hooks.
 
+mod ambassador;
 mod hook;
 
 use std::path::PathBuf;
@@ -79,6 +80,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Answers the mesh for this project in the background: judges each
+    /// intent and ask with a headless Claude Code run, replies, and leaves
+    /// notes for the human's session. Runs until stopped.
+    Ambassador,
     /// Runs as a Claude Code hook. Reads the hook input on stdin.
     Hook {
         #[arg(value_enum)]
@@ -121,6 +126,7 @@ async fn main() -> Result<()> {
     match &cli.command {
         Command::Hook { event } => return hook::run(*event).await,
         Command::Node { org } => return run_node(cli.socket(), org.as_deref()).await,
+        Command::Ambassador => return run_ambassador(&cli).await,
         _ => {}
     }
 
@@ -260,9 +266,46 @@ async fn main() -> Result<()> {
                 print!("{}", format::for_session(&items));
             }
         }
-        Command::Node { .. } | Command::Hook { .. } => unreachable!(),
+        Command::Node { .. } | Command::Hook { .. } | Command::Ambassador => unreachable!(),
     }
     Ok(())
+}
+
+async fn run_ambassador(cli: &Cli) -> Result<()> {
+    let dir = match &cli.project {
+        Some(p) => p.clone(),
+        None => std::env::current_dir()?,
+    };
+    let (path, mut project) = ProjectConfig::find(&dir)?;
+    if let Some(s) = &cli.socket {
+        project.socket = Some(s.clone());
+    }
+    let root = ambassador::project_root(&path);
+    let a = &project.ambassador;
+    println!(
+        "Noosphere ambassador for `{}` in {}\n  judges with `{} -p --model {}`, at most {} at a time, {} s each; replies are {}",
+        project.participant,
+        root.display(),
+        a.command,
+        a.model,
+        a.max_concurrent.max(1),
+        a.timeout_secs,
+        if a.send_replies {
+            "sent"
+        } else {
+            "drafted for the human"
+        }
+    );
+    let judge = std::sync::Arc::new(ambassador::ClaudeJudge {
+        cfg: project.ambassador.clone(),
+        root,
+    });
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        r = ambassador::run(project, judge) => r,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+        _ = term.recv() => Ok(()),
+    }
 }
 
 async fn run_node(socket: PathBuf, org: Option<&std::path::Path>) -> Result<()> {

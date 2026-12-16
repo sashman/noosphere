@@ -117,9 +117,11 @@ Checked against the Claude Code hooks documentation on 16 December 2026:
 
 If the peer is idle, the intent waits at the node. The publisher proceeds once its wait window closes and the finding arrives late. This is accepted as the default.
 
-Later options for an idle peer:
+The first live run, on 16 December 2026, showed what that costs. Alice's session saw Bob's intent only when its human next typed, so the finding arrived after Bob had built and committed his change. A reply has to come without waiting for a person, which is what the headless ambassador below is for.
 
-- The node starts a separate headless ambassador on demand. Costs more tokens.
+Options for an idle peer:
+
+- **Headless ambassador** (built 16 December 2026): a process that answers the mesh for a project with short headless Claude Code runs. See "Headless ambassador".
 - Claude Code has preview features (channels, MCP events) that may let a server wake an idle session. The docs imply this but do not confirm it, and both features may change.
 
 ## Configuration
@@ -137,7 +139,8 @@ Defaults agreed so far (intent contents, relevance stages and the 20-second wait
 | Inward channels | Observe |
 | Peers allowed to instruct | Nobody |
 | Finding delivery | Raised by the ambassador in the session |
-| Idle peer | Finding arrives late |
+| Idle peer | Finding arrives late, unless the peer runs a headless ambassador |
+| Headless ambassador | Not running until started; when running it judges with Sonnet, up to 2 messages at once, 60 seconds each, and sends its replies itself |
 
 ## Architecture
 
@@ -170,6 +173,34 @@ A project joins by holding a `.noosphere.json` (participant id, name, purpose, r
 
 Hooks never break a session: outside a Noosphere project, when not opted in, or with no node running, they print nothing and exit 0.
 
+## Headless ambassador
+
+`noosphere ambassador`, started in a project, answers the mesh for it while its human works in an ordinary session. It splits the participant into the two roles the principles describe: the ambassador takes the traffic, and the session is where findings reach the human.
+
+**Two queues per participant.** The node holds each participant's messages in two places:
+
+- **Front door:** what asks for an answer. A category declares this with `front_door`; by default intents and asks.
+- **Home:** everything else, for the human: findings, decisions, replies to the participant's own messages (even a front-door category such as an ask about its own intent), and notes its ambassador leaves.
+
+Each inbox request names a seat. The ambassador seat collects the front door. The session seat collects home, and also the front door while no ambassador is present. An ambassador counts as present while it is waiting for messages and for two minutes after each collection, so if it stops or crashes, the session takes the front door back on its own. Nothing is lost either way; the only thing that changes is who sees a message.
+
+**One message, one judgement.** For each message the ambassador starts `claude -p` in the project folder. The run:
+
+- may only read the project (Read, Grep, Glob),
+- loads no settings, hooks or MCP servers (`--restricted`, `--strict-mcp-config`),
+- gets the ambassador rules as part of its system prompt and the fenced message as its prompt,
+- must answer in a fixed JSON structure: reply none, a finding or an ask; its text; and what to tell the human.
+
+The ambassador process, not the model, sends the reply. It goes only to the message's sender, as a reply to that message. The process then sends a note to the participant itself, which the node puts at home. The note says what came in, what was sent, and what the human should know. The session shows it as a note from the ambassador and does not answer the peer again.
+
+**Measured on the demo, 16 December 2026.** A judgement takes about 4 seconds of model time and 7 to 8 seconds in all. That is well inside a 20-second hold, so Bob's plan was stopped with Alice's finding attached before any code was written. Cost was about $0.03 to $0.04 per message with Sonnet and about $0.002 with Haiku.
+
+**Settings,** under `ambassador` in `.noosphere.json`: `command`, `model`, `timeout-secs`, `max-concurrent`, `send-replies` (when false, replies are drafted in the note for the human to send) and `instructions` (extra guidance from the human).
+
+**Authority.** With `send-replies` on, the ambassador speaks for the project without asking anyone. In an interactive session, by contrast, sending a finding asks the human first. Starting the ambassador is how a person opts in to that.
+
+**Risks.** A peer's message could try to talk the judging run into putting file contents in a reply. Several things limit this: the run can only read files, its rules forbid it, replies are capped at 1,000 characters per field and go only to the sender, and every reply is copied to the human in a note. That limits the damage; it does not rule it out.
+
 ## First build
 
 Two plain Claude Code sessions on one machine.
@@ -188,12 +219,13 @@ Left for later, built up from the base case:
 - Feedback tuning of the filters.
 - More than one machine, then a cluster.
 - Granting a peer authority to instruct.
-- Headless ambassador on demand.
 
 ## Open questions
 
 - **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
-- **Waking an idle session.** Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature.
+- **Waking an idle session.** Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature. The headless ambassador makes this less pressing: it answers the mesh, but its notes still wait for the human's next prompt.
+- **Acknowledgements.** A receiver never tells the sender that a finding landed or whether it was right, so the relevance check has nothing to learn from.
+- **Advice for the sender's own side.** A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.
 - **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.
 - **The shape of a finding.** What fields make it actionable, and how interrupt and digest are told apart.
 - **Defining a category.** What a new category has to declare, and where that definition lives.

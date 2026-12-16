@@ -30,6 +30,43 @@ pub struct ProjectConfig {
     /// The node's socket, if not the default.
     #[serde(default)]
     pub socket: Option<PathBuf>,
+    /// How `noosphere ambassador` runs for this project, if it is started.
+    #[serde(default)]
+    pub ambassador: AmbassadorConfig,
+}
+
+/// Settings for the headless ambassador. It only runs when started with
+/// `noosphere ambassador`; these say how it behaves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case", default)]
+pub struct AmbassadorConfig {
+    /// The Claude Code executable.
+    pub command: String,
+    /// The model it judges with.
+    pub model: String,
+    /// Longest one judgement may take. A reply that misses the sender's
+    /// hold still arrives, as a late finding.
+    pub timeout_secs: u64,
+    /// How many messages it judges at once.
+    pub max_concurrent: usize,
+    /// Whether it sends its replies itself. When false it only drafts them
+    /// in a note for the human, who decides whether to send.
+    pub send_replies: bool,
+    /// Extra guidance from the human, added to its instructions.
+    pub instructions: Option<String>,
+}
+
+impl Default for AmbassadorConfig {
+    fn default() -> Self {
+        Self {
+            command: "claude".into(),
+            model: "sonnet".into(),
+            timeout_secs: 60,
+            max_concurrent: 2,
+            send_replies: true,
+            instructions: None,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -121,6 +158,7 @@ mod tests {
         assert_eq!(cfg.participant.as_str(), "alice");
         assert_eq!(cfg.settings.participate, Some(true));
         assert_eq!(cfg.display_name(), "alice");
+        assert_eq!(cfg.ambassador, AmbassadorConfig::default());
     }
 
     #[test]

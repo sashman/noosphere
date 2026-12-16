@@ -26,8 +26,18 @@ fn fenced(s: &str) -> String {
     s.replace("```", "'''")
 }
 
+/// Whether an envelope is a note a participant's ambassador left for its
+/// own human: sent by the participant to itself.
+pub fn is_note(e: &noosphere_core::Envelope) -> bool {
+    matches!(&e.to, Recipient::Participant(p) if *p == e.from)
+}
+
 fn one(d: &Delivered, out: &mut String) {
     let e = &d.envelope;
+    if is_note(e) {
+        note(d, out);
+        return;
+    }
     let to = match &e.to {
         Recipient::Mesh => "the mesh".to_owned(),
         Recipient::Participant(p) => p.to_string(),
@@ -124,6 +134,28 @@ fn one(d: &Delivered, out: &mut String) {
                 serde_json::to_string_pretty(&e.body).unwrap_or_default()
             );
         }
+    }
+    let _ = writeln!(out, "```text\n{}```", fenced(&body));
+}
+
+/// A note from this participant's own headless ambassador. Its text was
+/// written by a model that read peer messages, so it is fenced as well.
+fn note(d: &Delivered, out: &mut String) {
+    let e = &d.envelope;
+    let _ = writeln!(
+        out,
+        "### Note `{}` from your headless ambassador, which has already handled this; do not reply to the peer again",
+        e.id
+    );
+    let mut body = String::new();
+    match e.body_as::<Finding>() {
+        Ok(f) => {
+            let _ = writeln!(body, "{}", f.summary);
+            if let Some(r) = &f.recommendation {
+                let _ = writeln!(body, "\n{r}");
+            }
+        }
+        Err(_) => body.push_str(&e.body.to_string()),
     }
     let _ = writeln!(out, "```text\n{}```", fenced(&body));
 }

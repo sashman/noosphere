@@ -10,7 +10,7 @@ use noosphere_core::{
 };
 use noosphere_node::{Node, serve};
 use noosphere_transport::memory::{self, MemoryDialer};
-use noosphere_transport::protocol::{Delivered, Draft, ErrorCode};
+use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, Seat};
 use noosphere_transport::{Client, Request, Response};
 use tokio::io::DuplexStream;
 
@@ -71,11 +71,22 @@ async fn publish(c: &mut C, d: Draft) -> (MessageId, usize) {
 }
 
 async fn inbox(c: &mut C, who: &str, wait_ms: u64, reply_to: Option<&MessageId>) -> Vec<Delivered> {
+    inbox_at(c, who, Seat::Session, wait_ms, reply_to).await
+}
+
+async fn inbox_at(
+    c: &mut C,
+    who: &str,
+    seat: Seat,
+    wait_ms: u64,
+    reply_to: Option<&MessageId>,
+) -> Vec<Delivered> {
     match c
         .request(Request::Inbox {
             participant: pid(who),
             wait_ms,
             reply_to: reply_to.cloned(),
+            seat,
         })
         .await
         .unwrap()
@@ -363,4 +374,139 @@ async fn hourly_budget_caps_checked_deliveries() {
     }
     assert_eq!(delivered, 2);
     assert_eq!(inbox(&mut a, "a", 0, None).await.len(), 2);
+}
+
+struct ManualClock(std::sync::atomic::AtomicU64);
+
+impl noosphere_node::Clock for ManualClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// With a headless ambassador collecting, intents go to it and findings go
+/// to the session; replies to the session's own intent reach the session
+/// even though they are of a front-door category. When the ambassador goes
+/// away, the session collects everything again.
+#[tokio::test]
+async fn ambassador_takes_the_front_door() {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    let clock = Arc::new(ManualClock(1_000_000.into()));
+    let (dialer, acceptor) = memory::pair();
+    tokio::spawn(serve(
+        Node::builder().clock(clock.clone()).build(),
+        acceptor,
+    ));
+    let mut alice = join(&dialer, "alice", true).await;
+    let mut bob = join(&dialer, "bob", true).await;
+
+    // Alice's ambassador starts collecting.
+    assert!(
+        inbox_at(&mut alice, "alice", Seat::Ambassador, 0, None)
+            .await
+            .is_empty()
+    );
+
+    let ask = noosphere_core::Ask {
+        question: "Does retry-kit handle Retry-After?".into(),
+        context: None,
+    };
+    let (ask_id, _) = publish(
+        &mut bob,
+        draft("bob", Recipient::Participant(pid("alice")), &ask, None),
+    )
+    .await;
+    let finding = Finding {
+        kind: FindingKind::Reuse,
+        summary: "Use retry-kit".into(),
+        recommendation: None,
+        about: vec![],
+        urgency: Urgency::Digest,
+    };
+    publish(
+        &mut bob,
+        draft("bob", Recipient::Participant(pid("alice")), &finding, None),
+    )
+    .await;
+
+    // The session sees the finding but not the ask; the ambassador the ask.
+    let session = inbox(&mut alice, "alice", 0, None).await;
+    assert_eq!(session.len(), 1);
+    assert_eq!(session[0].envelope.category.as_str(), "finding");
+    let front = inbox_at(&mut alice, "alice", Seat::Ambassador, 0, None).await;
+    assert_eq!(front.len(), 1);
+    assert_eq!(front[0].envelope.id, ask_id);
+
+    // The ambassador answers Bob, and leaves a note for its own human.
+    let note = Finding {
+        kind: FindingKind::Other("ambassador-note".into()),
+        summary: "Bob asked about Retry-After; I said not yet.".into(),
+        recommendation: None,
+        about: vec![ask_id.clone()],
+        urgency: Urgency::Digest,
+    };
+    let (_, n) = publish(
+        &mut alice,
+        draft("alice", Recipient::Participant(pid("alice")), &note, None),
+    )
+    .await;
+    assert_eq!(n, 1);
+    let session = inbox(&mut alice, "alice", 0, None).await;
+    assert_eq!(session[0].envelope.body["summary"], note.summary.as_str());
+
+    // Alice publishes an intent from her session; Bob asks about it. The
+    // ask is a reply to Alice's own message, so it goes to her session.
+    let (intent_id, _) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &Intent {
+                summary: "x".into(),
+                repo: None,
+                paths: vec![],
+                plan: None,
+            },
+            None,
+        ),
+    )
+    .await;
+    publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Participant(pid("alice")),
+            &ask,
+            Some(&intent_id),
+        ),
+    )
+    .await;
+    let replies = inbox(&mut alice, "alice", 0, Some(&intent_id)).await;
+    assert_eq!(replies.len(), 1);
+
+    let info = |items: Vec<noosphere_transport::protocol::ParticipantInfo>| {
+        items.into_iter().find(|p| p.id == pid("alice")).unwrap()
+    };
+    let Response::Participants { items } = bob.request(Request::Participants).await.unwrap() else {
+        panic!()
+    };
+    assert!(info(items).ambassador);
+
+    // The ambassador stops collecting. After the grace period, the session
+    // collects front-door messages itself.
+    publish(
+        &mut bob,
+        draft("bob", Recipient::Participant(pid("alice")), &ask, None),
+    )
+    .await;
+    assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
+    clock
+        .0
+        .fetch_add(noosphere_node::AMBASSADOR_GRACE_MS + 1, Ordering::SeqCst);
+    assert_eq!(inbox(&mut alice, "alice", 0, None).await.len(), 1);
+    let Response::Participants { items } = bob.request(Request::Participants).await.unwrap() else {
+        panic!()
+    };
+    assert!(!info(items).ambassador);
 }

@@ -10,12 +10,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use noosphere_core::config::{Layer, Layers};
 use noosphere_core::{Body, CategoryId, MessageId, ParticipantId, Presence, Recipient, Resolved};
-use noosphere_transport::protocol::{Delivered, Draft, ErrorCode};
+use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, Seat};
 use noosphere_transport::unix::{UnixDialer, default_socket_path};
 use noosphere_transport::{Client, Request, Response, TransportError};
 use tokio::net::UnixStream;
 
-pub use project::ProjectConfig;
+pub use project::{AmbassadorConfig, ProjectConfig};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -154,8 +154,18 @@ impl Connection {
             .await
     }
 
+    /// Collects for the human's session.
     pub async fn inbox(
         &mut self,
+        wait_ms: u64,
+        reply_to: Option<MessageId>,
+    ) -> Result<Vec<Delivered>, ClientError> {
+        self.inbox_at(Seat::Session, wait_ms, reply_to).await
+    }
+
+    pub async fn inbox_at(
+        &mut self,
+        seat: Seat,
         wait_ms: u64,
         reply_to: Option<MessageId>,
     ) -> Result<Vec<Delivered>, ClientError> {
@@ -164,6 +174,7 @@ impl Connection {
                 participant: self.me.clone(),
                 wait_ms,
                 reply_to,
+                seat,
             })
             .await?
         {

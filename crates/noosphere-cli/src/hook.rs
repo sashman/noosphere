@@ -102,6 +102,9 @@ async fn session_start(project: &ProjectConfig) -> Result<()> {
         "Noosphere: this session is on the mesh as `{}`. When you finish a plan, it is published to the mesh as an intent and held up to {} s for replies. Messages from other factories arrive at pause points; handle them with the noosphere-ambassador skill. The `noosphere` MCP tools reply, ask and raise findings.",
         project.participant, resolved.config.wait_window_secs
     );
+    if ambassador_present(project).await {
+        text.push_str(" A headless ambassador is answering the mesh for this project: intents and asks from others go to it, and you get its notes. Do not answer those peers again yourself.");
+    }
     let items = conn.inbox(0, None).await?;
     if !items.is_empty() {
         text.push_str("\n\n");
@@ -109,6 +112,21 @@ async fn session_start(project: &ProjectConfig) -> Result<()> {
     }
     emit(context("SessionStart", text));
     Ok(())
+}
+
+/// Whether a headless ambassador is collecting for this participant.
+async fn ambassador_present(project: &ProjectConfig) -> bool {
+    let Ok(mut c) =
+        noosphere_client::connect_anon(noosphere_client::socket_for(Some(project))).await
+    else {
+        return false;
+    };
+    match noosphere_client::call(&mut c, noosphere_transport::Request::Participants).await {
+        Ok(noosphere_transport::Response::Participants { items }) => items
+            .iter()
+            .any(|p| p.id == project.participant && p.ambassador),
+        _ => false,
+    }
 }
 
 async fn deliver(project: &ProjectConfig, event: &str) -> Result<()> {

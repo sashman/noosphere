@@ -30,14 +30,21 @@ pub struct CategoryDef {
     /// sent to a named participant, such as a reply, usually skip it.
     #[serde(default)]
     pub relevance_checked: bool,
+    /// Whether it asks for an answer, and so goes to the receiver's front
+    /// door (its ambassador, when one is running) rather than straight to
+    /// its human's session. Replies to the receiver's own messages always
+    /// go to the session.
+    #[serde(default)]
+    pub front_door: bool,
 }
 
 impl CategoryDef {
-    fn builtin(id: &str, description: &str, relevance_checked: bool) -> Self {
+    fn builtin(id: &str, description: &str, relevance_checked: bool, front_door: bool) -> Self {
         Self {
             id: CategoryId::new(id).expect("built-in category ids are valid"),
             description: description.to_owned(),
             relevance_checked,
+            front_door,
         }
     }
 }
@@ -72,22 +79,31 @@ impl CategoryRegistry {
                 PRESENCE,
                 "Who a participant is, what it is for, and how to reach its front door.",
                 false,
+                false,
             ),
             CategoryDef::builtin(
                 INTENT,
                 "What a participant is about to build and what that touches.",
                 true,
+                true,
             ),
-            CategoryDef::builtin(IN_FLIGHT, "What a participant is working on now.", true),
+            CategoryDef::builtin(
+                IN_FLIGHT,
+                "What a participant is working on now.",
+                true,
+                false,
+            ),
             CategoryDef::builtin(
                 DECISION,
                 "A durable choice others should build against, such as an interface or convention.",
                 true,
+                false,
             ),
-            CategoryDef::builtin(ASK, "A question or need put to the mesh.", true),
+            CategoryDef::builtin(ASK, "A question or need put to the mesh.", true, true),
             CategoryDef::builtin(
                 FINDING,
                 "The outcome of a conversation: an overlap, an incompatibility, or a chance to reuse.",
+                false,
                 false,
             ),
         ] {
@@ -148,6 +164,12 @@ mod tests {
         assert_eq!(ids.len(), 6);
         assert!(r.get(&cat("intent")).unwrap().relevance_checked);
         assert!(!r.get(&cat("finding")).unwrap().relevance_checked);
+        let front: Vec<_> = r
+            .iter()
+            .filter(|d| d.front_door)
+            .map(|d| d.id.as_str())
+            .collect();
+        assert_eq!(front, ["ask", "intent"]);
     }
 
     #[test]
@@ -157,6 +179,7 @@ mod tests {
             id: cat("acme/review"),
             description: "Asks for a design review.".into(),
             relevance_checked: true,
+            front_door: true,
         };
         assert!(!r.understands(&review.id));
         assert_eq!(r.register(review.clone()), Registered::New);

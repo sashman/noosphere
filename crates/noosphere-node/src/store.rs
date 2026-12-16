@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use noosphere_core::{CategoryId, Envelope, ParticipantId};
+use noosphere_core::{CategoryId, Envelope, MessageId, ParticipantId};
 
 pub trait Store: Send {
     fn append(&mut self, envelope: Envelope);
@@ -16,6 +16,9 @@ pub trait Store: Send {
 
     /// Newest first: what one participant has published, at most `limit`.
     fn published_by(&self, who: &ParticipantId, limit: usize) -> Vec<Envelope>;
+
+    /// One envelope by id, if it is still kept.
+    fn get(&self, id: &MessageId) -> Option<Envelope>;
 }
 
 /// Keeps the most recent envelopes in memory. Lost when the node stops.
@@ -66,5 +69,9 @@ impl Store for MemoryStore {
             .take(limit)
             .cloned()
             .collect()
+    }
+
+    fn get(&self, id: &MessageId) -> Option<Envelope> {
+        self.log.iter().rev().find(|e| &e.id == id).cloned()
     }
 }

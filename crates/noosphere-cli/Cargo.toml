@@ -19,6 +19,9 @@ tracing-subscriber.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [[bin]]
 name = "noosphere"
 path = "src/main.rs"

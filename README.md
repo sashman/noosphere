@@ -27,3 +27,5 @@ cargo test --workspace
 ## Try it
 
 See `~/Work/noosphere-demo/README.md` for the two-session Alice and Bob demo. To wire up another project, write its `.noosphere.json` and run `integrations/claude-code/setup-project.sh <project>`.
+
+To have a project answer the mesh without waiting for its human, run `noosphere ambassador` in it. Each intent or ask that reaches the project is judged by a short headless Claude Code run (Sonnet by default, about 3 to 4 US cents a message). The ambassador sends any reply itself and leaves its human a note. See "Headless ambassador" in DESIGN.md.
