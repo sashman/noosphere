@@ -773,6 +773,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Hooks that publish an intent when a plan forms and deliver held messages at pause points.</li>
         <li>Ambassador behaviour as a skill: match, hold a bounded conversation, raise a finding in the session.</li>
         <li>Acceptance test: Alice and Bob with a planted overlap, and the finding appears in both sessions.</li>
+        <li>Decided: an intent carries a one-line summary, the repo, the paths touched and the plan text; the node runs relevance stages 1 to 3; a session holds 20 seconds for replies before its plan runs.</li>
       </ul>
     </div>
     <div>
@@ -796,8 +797,6 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <h2>Open questions</h2>
   <p class="lede">Not decided yet. Each needs an answer before or during the first build.</p>
   <ul class="open-q">
-    <li><strong>What an intent contains.</strong> How much detail a session publishes, and how it names what it touches so that another factory can match on it. Proposed: a one-line summary, the repo, the paths touched and the plan text.</li>
-    <li><strong>The wait window.</strong> How long a publisher holds before executing by default. Proposed: 20 seconds.</li>
     <li><strong>Passive observation in a plain session.</strong> Which signals stand in for plans, task queues and commits when the ambassador and worker are the same agent.</li>
     <li><strong>Waking an idle session.</strong> Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature.</li>
     <li><strong>Identity and trust.</strong> How a participant proves who it is once the mesh spans more than one person's machine.</li>

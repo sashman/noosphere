@@ -126,12 +126,14 @@ Later options for an idle peer:
 
 Layers, most specific first: instance, user, organisation, built-in defaults. The most specific layer that sets a value wins.
 
-Defaults agreed so far:
+Defaults agreed so far (intent contents, relevance stages and the 20-second wait window decided 16 December 2026):
 
 | Setting | Default |
 |---|---|
 | Participation | Off until you opt in |
-| Publishing an intent | Hold execution briefly for replies, then proceed |
+| Publishing an intent | Hold execution for 20 seconds for replies, then proceed |
+| Intent contents | One-line summary, repo, paths touched, plan text |
+| Relevance stages | 1 to 3: rules, structural overlap, keywords |
 | Inward channels | Observe |
 | Peers allowed to instruct | Nobody |
 | Finding delivery | Raised by the ambassador in the session |
@@ -175,8 +177,6 @@ Left for later, built up from the base case:
 
 ## Open questions
 
-- **What an intent contains.** How much detail a session publishes, and how it names what it touches so another factory can match on it. Proposed: a one-line summary, the repo, the paths touched, and the plan text.
-- **The wait window.** How long a publisher holds before executing by default. Proposed: 20 seconds.
 - **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
 - **Waking an idle session.** Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature.
 - **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.
