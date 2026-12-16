@@ -58,6 +58,9 @@ Default categories:
 | Decision | A durable choice others should build against |
 | Ask | A question or need put to the mesh |
 | Finding | The outcome of a conversation: overlap, incompatibility, or a chance to reuse |
+| Receipt | Where the receiver stands on a message: nothing to say, accepted, declined, or waiting on the sender |
+
+Intents and asks come in at a participant's front door; everything else goes home, to the session (see "Headless ambassador").
 
 ## The default story
 
@@ -115,7 +118,7 @@ Checked against the Claude Code hooks documentation on 16 December 2026:
 - A `PreToolUse` hook can match `ExitPlanMode`, and its input includes the plan text and the plan file path. This is where an intent is published from.
 - Command hooks time out after 600 seconds by default, and each hook can set its own `timeout`. A hook that holds for the intent wait window fits well inside that. On timeout the tool call proceeds, so a stalled node never blocks a session. Hooks can also run with `async: true`, in the background, which suits publishing without waiting.
 
-If the peer is idle, the intent waits at the node. The publisher proceeds once its wait window closes and the finding arrives late. This is accepted as the default.
+If the peer is idle, the intent waits at the node, and the publisher proceeds once its wait window closes. This was the first default, with late findings accepted. Two later additions narrow it: a headless ambassador answers within the window, and an idle session is woken when something arrives.
 
 The first live run, on 16 December 2026, showed what that costs. Alice's session saw Bob's intent only when its human next typed, so the finding arrived after Bob had built and committed his change. A reply has to come without waiting for a person, which is what the headless ambassador below is for.
 
@@ -229,7 +232,7 @@ The ambassador process, not the model, sends the reply. It goes only to the mess
 
 **Settings,** under `ambassador` in `.noosphere.json`: `command`, `model`, `timeout-secs`, `max-concurrent`, `send-replies` (when false, replies are drafted in the note for the human to send) and `instructions` (extra guidance from the human).
 
-**Authority.** With `send-replies` on, the ambassador speaks for the project without asking anyone. In an interactive session, by contrast, sending a finding asks the human first. Starting the ambassador is how a person opts in to that.
+**Authority.** With `send-replies` on, the ambassador speaks for the project without asking anyone. In an interactive session, by contrast, everything the session sends goes through the human's approval dialog (see "Approval that auto mode cannot skip"). Starting the ambassador is how a person opts in to that.
 
 **Risks.** A peer's message could try to talk the judging run into putting file contents in a reply. Several things limit this: the run can only read files, its rules forbid it, replies are capped at 1,000 characters per field and go only to the sender, and every reply is copied to the human in a note. That limits the damage; it does not rule it out.
 
