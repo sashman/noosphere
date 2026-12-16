@@ -17,6 +17,27 @@ use tokio::net::UnixStream;
 
 pub use project::{AmbassadorConfig, ProjectConfig};
 
+use noosphere_core::{Finding, FindingKind, Urgency};
+
+/// Whether a finding's kind says the receiver's plan should change: an
+/// overlap, an incompatibility, or something to reuse instead.
+pub fn changes_plans(kind: &FindingKind) -> bool {
+    matches!(
+        kind,
+        FindingKind::Overlap | FindingKind::Incompatibility | FindingKind::Reuse
+    )
+}
+
+/// Whether a reply to an intent should stop the plan before it runs: an
+/// urgent finding of a kind that changes plans. Anything else reaches the
+/// session at its next pause instead.
+pub fn stops_plan(d: &Delivered) -> bool {
+    d.envelope.category.as_str() == noosphere_core::category::defaults::FINDING
+        && d.envelope
+            .body_as::<Finding>()
+            .is_ok_and(|f| changes_plans(&f.kind) && f.urgency == Urgency::Interrupt)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     #[error("cannot reach the Noosphere node at {path}: {source}. Start it with `noosphere node`.")]
@@ -181,5 +202,49 @@ impl Connection {
             Response::Inbox { items } => Ok(items),
             other => Err(ClientError::Unexpected(Box::new(other))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use noosphere_core::{Envelope, Header, ParticipantId};
+
+    fn finding(kind: FindingKind, urgency: Urgency) -> Delivered {
+        Delivered {
+            envelope: Envelope::new(
+                Header {
+                    id: MessageId::new("m").unwrap(),
+                    from: ParticipantId::new("alice").unwrap(),
+                    to: Recipient::Participant(ParticipantId::new("bob").unwrap()),
+                    concerns: vec![],
+                    in_reply_to: None,
+                    sent_at_ms: 0,
+                },
+                &Finding {
+                    kind,
+                    summary: "s".into(),
+                    recommendation: None,
+                    about: vec![],
+                    urgency,
+                },
+            ),
+            score: None,
+            reasons: vec![],
+        }
+    }
+
+    #[test]
+    fn only_urgent_plan_changing_findings_stop_a_plan() {
+        assert!(stops_plan(&finding(FindingKind::Reuse, Urgency::Interrupt)));
+        assert!(stops_plan(&finding(
+            FindingKind::Overlap,
+            Urgency::Interrupt
+        )));
+        assert!(!stops_plan(&finding(FindingKind::Reuse, Urgency::Digest)));
+        assert!(!stops_plan(&finding(
+            FindingKind::Other("idea".into()),
+            Urgency::Interrupt
+        )));
     }
 }

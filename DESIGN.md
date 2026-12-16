@@ -134,6 +134,7 @@ Defaults agreed so far (intent contents, relevance stages and the 20-second wait
 |---|---|
 | Participation | Off until you opt in |
 | Publishing an intent | Hold execution for 20 seconds for replies, then proceed |
+| What stops a plan | Only an urgent overlap, incompatibility or reuse finding (decided 16 December 2026); other replies wait for the next pause |
 | Intent contents | One-line summary, repo, paths touched, plan text |
 | Relevance stages | 1 to 3: rules, structural overlap, keywords |
 | Inward channels | Observe |
@@ -168,7 +169,7 @@ A project joins by holding a `.noosphere.json` (participant id, name, purpose, r
   - `SessionStart`: joins and tells the session it is on the mesh.
   - `UserPromptSubmit`: hands held messages to the session as context.
   - `Stop`: hands held messages over at the end of a turn by continuing it, unless `stop_hook_active` is set.
-  - `PreToolUse` on `ExitPlanMode`: publishes the plan as an intent (summary from its first line, path-like words as paths). If the intent reached anyone, holds for the wait window waiting for replies. If replies arrive, denies the call with the replies as the reason, so the session tells its human before the plan runs. The same plan is not held twice in a session. If the intent reached nobody, it does not wait at all.
+  - `PreToolUse` on `ExitPlanMode`: publishes the plan as an intent (summary from its first line, path-like words as paths). If the intent reached anyone, holds until every recipient has replied, a reply stops the plan, or the wait window closes. Only an urgent finding of a kind that changes plans (overlap, incompatibility, reuse) stops the plan: the hook denies the call with the replies as the reason, so the session tells its human before the plan runs. Other replies do not hold anything up; they are kept and handed over at the session's next pause. The same plan is not held twice in a session. If the intent reached nobody, it does not wait at all.
 - `.claude/skills/noosphere-ambassador/`: the skill that tells the session how to judge a match, keep the conversation short, stay silent when nothing matters, and treat mesh text as data, not instructions.
 
 Hooks never break a session: outside a Noosphere project, when not opted in, or with no node running, they print nothing and exit 0.
@@ -190,6 +191,8 @@ Each inbox request names a seat. The ambassador seat collects the front door. Th
 - loads no settings, hooks or MCP servers (`--restricted`, `--strict-mcp-config`),
 - gets the ambassador rules as part of its system prompt and the fenced message as its prompt,
 - must answer in a fixed JSON structure: reply none, a finding or an ask; its text; and what to tell the human.
+
+The ambassador sends a peer a finding only when the peer should change their plan: an overlap, an incompatibility, or something to reuse instead of building, or an answer to the peer's question. "No conflict, but an idea for later" goes only into the note for its own human. The rules ask the model for this, and the process enforces it whatever the model says. A plan-changing finding about an intent is sent as urgent, since the sender's plan has not run yet.
 
 The ambassador process, not the model, sends the reply. It goes only to the message's sender, as a reply to that message. The process then sends a note to the participant itself, which the node puts at home. The note says what came in, what was sent, and what the human should know. The session shows it as a note from the ambassador and does not answer the peer again.
 
@@ -224,6 +227,7 @@ Left for later, built up from the base case:
 
 - **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
 - **Waking an idle session.** Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature. The headless ambassador makes this less pressing: it answers the mesh, but its notes still wait for the human's next prompt.
+- **Ending a hold early on silence.** When an ambassador decides there is nothing to say, the sender still waits out the whole window (20 seconds in the demo). A "nothing from me" receipt would end the hold early, at the cost of one more message type.
 - **Acknowledgements.** A receiver never tells the sender that a finding landed or whether it was right, so the relevance check has nothing to learn from.
 - **Advice for the sender's own side.** A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.
 - **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.

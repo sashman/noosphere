@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use noosphere_client::{Connection, ProjectConfig, format};
 use noosphere_core::{Intent, Recipient};
+use noosphere_transport::protocol::Delivered;
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -65,12 +66,12 @@ pub async fn run(event: Event) -> Result<()> {
     };
     let result = match event {
         Event::SessionStart => session_start(&project).await,
-        Event::UserPromptSubmit => deliver(&project, "UserPromptSubmit").await,
+        Event::UserPromptSubmit => deliver(&project, &input, "UserPromptSubmit").await,
         Event::Stop => {
             if input["stop_hook_active"].as_bool() == Some(true) {
                 return Ok(());
             }
-            deliver(&project, "Stop").await
+            deliver(&project, &input, "Stop").await
         }
         Event::PrePlan => pre_plan(&project, &input, &dir).await,
     };
@@ -129,11 +130,19 @@ async fn ambassador_present(project: &ProjectConfig) -> bool {
     }
 }
 
-async fn deliver(project: &ProjectConfig, event: &str) -> Result<()> {
+async fn deliver(project: &ProjectConfig, input: &Value, event: &str) -> Result<()> {
+    // Replies kept back during a plan hold come first.
+    let mut items = input["session_id"]
+        .as_str()
+        .map(take_kept)
+        .unwrap_or_default();
     let Ok(mut conn) = Connection::open(project).await else {
+        if !items.is_empty() {
+            emit_items(event, &items);
+        }
         return Ok(());
     };
-    let items = match conn.inbox(0, None).await {
+    let fresh = match conn.inbox(0, None).await {
         Ok(items) => items,
         // Not joined yet (the node restarted, say): join quietly and look again.
         Err(e) if e.code() == Some(noosphere_transport::protocol::ErrorCode::NotJoined) => {
@@ -144,16 +153,49 @@ async fn deliver(project: &ProjectConfig, event: &str) -> Result<()> {
         }
         Err(e) => return Err(e.into()),
     };
-    if items.is_empty() {
-        return Ok(());
+    items.extend(fresh);
+    if !items.is_empty() {
+        emit_items(event, &items);
     }
-    let text = format::for_session(&items);
+    Ok(())
+}
+
+fn emit_items(event: &str, items: &[Delivered]) {
+    let text = format::for_session(items);
     if event == "Stop" {
         emit(json!({"decision": "block", "reason": text}));
     } else {
         emit(context(event, text));
     }
-    Ok(())
+}
+
+fn kept_file(session: &str) -> PathBuf {
+    state_file(session).with_extension("kept.json")
+}
+
+/// Keeps replies that arrived during a plan hold but do not stop the plan,
+/// for the session's next pause.
+fn keep(session: &str, items: &[Delivered]) {
+    let path = kept_file(session);
+    let mut all: Vec<Delivered> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    all.extend_from_slice(items);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&path, serde_json::to_string(&all).unwrap_or_default());
+}
+
+fn take_kept(session: &str) -> Vec<Delivered> {
+    let path = kept_file(session);
+    let items = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let _ = std::fs::remove_file(&path);
+    items
 }
 
 /// The first non-empty line of the plan, without heading marks.
@@ -275,13 +317,41 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path) -> Result
         return Ok(());
     }
 
-    let wait_ms = u64::from(resolved.config.wait_window_secs) * 1_000;
-    let replies = conn.inbox(wait_ms, Some(id.clone())).await?;
+    // Hold until every recipient has replied, a reply stops the plan, or
+    // the wait window closes.
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_secs(u64::from(resolved.config.wait_window_secs));
+    let mut replies: Vec<Delivered> = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        replies.extend(
+            conn.inbox(left.as_millis() as u64, Some(id.clone()))
+                .await?,
+        );
+        let senders: BTreeSet<_> = replies.iter().map(|d| &d.envelope.from).collect();
+        if replies.iter().any(noosphere_client::stops_plan) || senders.len() >= delivered_to {
+            break;
+        }
+    }
     if replies.is_empty() {
         return Ok(());
     }
+    if !replies.iter().any(noosphere_client::stops_plan) {
+        // Nothing that should change the plan: let it run, and hand the
+        // replies over at the next pause.
+        keep(session, &replies);
+        eprintln!(
+            "noosphere: {} repl{} to {id} kept for later; none stops the plan",
+            replies.len(),
+            if replies.len() == 1 { "y" } else { "ies" }
+        );
+        return Ok(());
+    }
     let reason = format!(
-        "{}\nThese replies to your intent `{id}` arrived before the plan ran, so the plan has not run yet. Tell the user what the mesh said and what you recommend. If the plan still stands, call ExitPlanMode again with the same plan; it will not be held a second time.",
+        "{}\nThese replies to your intent `{id}` arrived before the plan ran, and at least one says the plan should change, so it has not run yet. Tell the user what the mesh said and what you recommend. If the plan still stands, call ExitPlanMode again with the same plan; it will not be held a second time.",
         format::for_session(&replies)
     );
     emit(json!({
