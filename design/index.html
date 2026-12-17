@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Noosphere design brief</title>
-<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, a noise funnel, a delivery timeline, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
+<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -129,13 +129,13 @@ svg text { font-family: var(--font-body); fill: currentColor; }
 .packet.is-finding circle { fill: var(--finding); }
 .packet.is-finding text { fill: var(--finding); }
 #fig-scenario[data-step="1"] :is(#sc-session, #sc-node) > .box,
-#fig-scenario[data-step="2"] :is(#sc-node, #sc-amb, #sc-worker) > .box,
+#fig-scenario[data-step="2"] :is(#sc-node, #sc-amb) > .box,
 #fig-scenario[data-step="3"] :is(#sc-session, #sc-amb) > .box,
-#fig-scenario[data-step="4"] :is(#sc-session, #sc-amb) > .box,
-#fig-scenario[data-step="5"] :is(#sc-node, #sc-obs) > .box { stroke: var(--signal); stroke-width: 2.75; }
-#fig-scenario:is([data-step="4"], [data-step="5"]) #sc-card > .box { stroke: var(--finding); stroke-width: 2.75; }
+#fig-scenario[data-step="4"] :is(#sc-session, #sc-alice) > .box,
+#fig-scenario[data-step="5"] :is(#sc-session, #sc-node, #sc-alice) > .box { stroke: var(--signal); stroke-width: 2.75; }
+#fig-scenario:is([data-step="3"], [data-step="4"]) #sc-card > .box { stroke: var(--finding); stroke-width: 2.75; }
 #fig-scenario[data-step="4"] .human { color: var(--finding); }
-#fig-scenario[data-step="2"] #sc-observe { stroke-width: 3; }
+#fig-scenario[data-step="4"] #sc-note { stroke: var(--signal); stroke-width: 3; }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; counter-reset: step; }
 .steps li { counter-increment: step; display: flex; }
 .steps button {
@@ -160,6 +160,21 @@ svg text { font-family: var(--font-body); fill: currentColor; }
 .pause { fill: var(--surface); stroke: var(--signal); stroke-width: 2.5; }
 #dl-playhead { stroke: var(--finding); stroke-width: 1.5; opacity: 0.8; animation: sweep 14s linear infinite; }
 @keyframes sweep { from { transform: translateX(0); } to { transform: translateX(780px); } }
+
+/* fig: approval */
+#fig-appr .only-acc, #fig-appr .only-dec { transition: opacity 0.4s; }
+#fig-appr[data-ans="accept"] .only-dec, #fig-appr[data-ans="decline"] .only-acc { opacity: 0; }
+
+/* field tests */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.stats div { padding: 18px 20px 20px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; display: flex; flex-direction: column; gap: 6px; }
+.stats b { font: 800 2.4rem/1 var(--font-display); color: var(--signal); letter-spacing: -0.02em; }
+.stats span { font-size: 0.9rem; color: var(--muted); line-height: 1.45; }
+.tests { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.tests li { display: grid; grid-template-columns: 2.2rem minmax(0, 0.9fr) minmax(0, 1.7fr) minmax(0, 1.3fr); gap: 6px 20px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 0.93rem; }
+.tests .n { font: 800 1.5rem/1 var(--font-display); color: var(--signal); }
+.tests .led { color: var(--finding); font-weight: 500; }
+@media (max-width: 720px) { .tests li { grid-template-columns: 2.2rem minmax(0, 1fr); } .tests li > :nth-child(n+3) { grid-column: 2; } }
 
 /* fig: environments */
 #fig-env[data-env="local"] .env-cluster, #fig-env[data-env="cluster"] .env-local { display: none; }
@@ -249,13 +264,14 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <div class="wrap">
 
 <header class="top">
-  <p class="status">Design brief · 16 December 2026 · nothing built yet</p>
+  <p class="status">Design brief · 16 December 2026 · first build running, five field tests</p>
   <h1>Noosphere</h1>
   <p class="tagline">A mesh where software factories find each other and talk before they build.</p>
   <dl class="facts">
     <div><dt>Name</dt><dd>Noosphere (working)</dd></div>
     <div><dt>Stack</dt><dd>Rust</dd></div>
-    <div><dt>First build</dt><dd>Two Claude Code sessions, one machine</dd></div>
+    <div><dt>Built</dt><dd>Two Claude Code sessions, one machine</dd></div>
+    <div><dt>Field tests</dt><dd>5, in herdr</dd></div>
     <div><dt>Shape</dt><dd>Protocol and product together</dd></div>
   </dl>
   <ul class="toc" aria-label="Sections">
@@ -263,13 +279,16 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><a href="#principles">Principles</a></li>
     <li><a href="#scenario">One overlap, caught</a></li>
     <li><a href="#boundary">Boundary</a></li>
+    <li><a href="#queues">Two queues</a></li>
     <li><a href="#noise">Noise</a></li>
     <li><a href="#relevance">Relevance</a></li>
     <li><a href="#delivery">Delivery</a></li>
+    <li><a href="#approval">Approval</a></li>
+    <li><a href="#tests">Field tests</a></li>
     <li><a href="#core">Fixed core</a></li>
     <li><a href="#layers">Configuration</a></li>
     <li><a href="#environments">Architecture</a></li>
-    <li><a href="#build">First build</a></li>
+    <li><a href="#build">Built so far</a></li>
     <li><a href="#open">Open questions</a></li>
   </ul>
 </header>
@@ -375,7 +394,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <!-- ───────────── scenario ───────────── -->
 <section id="scenario">
   <h2>How one overlap gets caught</h2>
-  <p class="lede">The default story from end to end. This is also the acceptance test for the first build.</p>
+  <p class="lede">The default story as it ran in field test 5, with two real Claude Code sessions. It was the acceptance test for the first build.</p>
   <figure class="plate">
     <div class="plate-bar">
       <span class="plate-title">Alice and Bob</span>
@@ -386,9 +405,8 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       </div>
     </div>
     <div class="scroll">
-    <svg id="fig-scenario" data-step="1" viewBox="0 0 960 372" role="img" aria-label="Bob's session publishes an intent to the node, which passes it to the ambassador of Alice's rig. The ambassador compares it with what it observes of its own worker, the two sides talk, and a finding goes to both Alice and Bob. An optional observer records it.">
-      <path class="wire" d="M92 170H170M330 170H410M550 170H635M795 170H868"/>
-      <path class="wire later" d="M480 130V76"/>
+    <svg id="fig-scenario" data-step="1" viewBox="0 76 960 290" role="img" aria-label="Bob's session publishes an intent and holds its plan. The node puts it at the front door of Alice's project, where a headless ambassador judges it against Alice's code and replies with a finding. Bob's plan is stopped with the finding, a note wakes Alice's idle session, and Bob's waiting receipt goes back to Alice's session.">
+      <path class="wire" d="M92 170H170M330 170H410M550 170H635M780 301H890V212"/>
 
       <use class="human" href="#human" x="50" y="146" width="40" height="44"/>
       <text class="t" x="70" y="210" text-anchor="middle">Bob</text>
@@ -396,58 +414,52 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <g id="sc-session">
         <rect class="box" x="170" y="130" width="160" height="80" rx="12"/>
         <text class="t" x="250" y="166" text-anchor="middle">Bob's session</text>
-        <text class="s" x="250" y="186" text-anchor="middle">ambassador + worker</text>
+        <text class="s" x="250" y="186" text-anchor="middle">plan held up to 20 s</text>
       </g>
 
       <g id="sc-node">
         <rect class="box" x="410" y="130" width="140" height="80" rx="12"/>
         <text class="t" x="480" y="166" text-anchor="middle">node</text>
-        <text class="s" x="480" y="186" text-anchor="middle">presence · routing</text>
-      </g>
-
-      <g id="sc-obs">
-        <rect class="box later" x="410" y="20" width="140" height="56" rx="12"/>
-        <text class="t" x="480" y="45" text-anchor="middle">org observer</text>
-        <text class="s" x="480" y="63" text-anchor="middle">optional, later</text>
+        <text class="s" x="480" y="186" text-anchor="middle">front door · home</text>
       </g>
 
       <rect class="boundary" x="617" y="100" width="196" height="252" rx="14"/>
-      <text class="s" x="629" y="92">Alice's rig</text>
+      <text class="s" x="629" y="92">Alice's project</text>
       <g id="sc-amb">
         <rect class="box" x="635" y="130" width="160" height="80" rx="12"/>
-        <text class="t" x="715" y="166" text-anchor="middle">ambassador</text>
-        <text class="s" x="715" y="186" text-anchor="middle">front door</text>
+        <text class="t" x="715" y="166" text-anchor="middle">headless ambassador</text>
+        <text class="s" x="715" y="186" text-anchor="middle">claude -p, read-only</text>
       </g>
-      <path id="sc-observe" class="observe" d="M715 270V214" marker-end="url(#arr-s)"/>
-      <text class="s" x="725" y="246">observes</text>
-      <g id="sc-worker">
+      <path id="sc-note" class="solid" d="M715 214V266" marker-end="url(#arr)"/>
+      <text class="s" x="725" y="246">note</text>
+      <g id="sc-alice">
         <rect class="box" x="650" y="270" width="130" height="62" rx="12"/>
-        <text class="t" x="715" y="297" text-anchor="middle">worker</text>
-        <text class="s" x="715" y="316" text-anchor="middle">retry library</text>
+        <text class="t" x="715" y="297" text-anchor="middle">Alice's session</text>
+        <text class="s" x="715" y="316" text-anchor="middle">idle until woken</text>
       </g>
 
       <use class="human" href="#human" x="870" y="146" width="40" height="44"/>
-      <text class="t" x="890" y="210" text-anchor="middle">Alice</text>
+      <text class="t" x="890" y="128" text-anchor="middle">Alice</text>
 
       <g id="sc-card">
         <rect class="box" x="150" y="246" width="420" height="106" rx="12"/>
-        <text class="s" x="168" y="270">FINDING · OVERLAP</text>
-        <text x="168" y="294" font-size="13.5">Bob's planned wrapper duplicates Alice's</text>
-        <text x="168" y="313" font-size="13.5">in-flight library.</text>
-        <text x="168" y="337" font-size="13.5" font-weight="600">Recommendation: Bob consumes Alice's.</text>
+        <text class="s" x="168" y="270">FINDING · REUSE · URGENT</text>
+        <text x="168" y="294" font-size="13.5">retry-kit already does backoff with jitter.</text>
+        <text x="168" y="313" font-size="13.5">It lacks Retry-After and a retry predicate.</text>
+        <text x="168" y="337" font-size="13.5" font-weight="600">Agree with Alice before building.</text>
       </g>
 
       <g id="sc-packets"></g>
     </svg>
     </div>
     <ol class="steps" id="sc-steps">
-      <li class="is-active"><button type="button"><strong>Publish an intent</strong>Bob's session plans a retry wrapper for the HTTP client. Before executing, it publishes what it is about to build and what that touches.</button></li>
-      <li><button type="button"><strong>Match</strong>Alice's ambassador compares the intent with what it has observed inside its own factory, and sees a retry library in flight.</button></li>
-      <li><button type="button"><strong>Talk</strong>The two ambassadors exchange scope, interface and timeline through the node. No worker is interrupted.</button></li>
-      <li><button type="button"><strong>Bring it to the humans</strong>The finding appears in both people's sessions. Bob's session waited briefly for replies, then carries on.</button></li>
-      <li><button type="button"><strong>Remember</strong>If an org observer has joined, it records the finding and catches the third factory that plans the same thing next week.</button></li>
+      <li class="is-active"><button type="button"><strong>Publish and hold</strong>Bob's session leaves plan mode. A hook publishes the plan as an intent and holds it for up to 20 seconds.</button></li>
+      <li><button type="button"><strong>Front door</strong>The node matches the intent to Alice's project and queues it at her front door, which her headless ambassador collects. Her session is not disturbed.</button></li>
+      <li><button type="button"><strong>Judge</strong>One read-only Claude run reads retry-kit and replies with an urgent reuse finding, about 8 seconds after Bob published.</button></li>
+      <li><button type="button"><strong>Both humans</strong>Bob's plan is stopped with the finding attached. Alice's ambassador leaves her a note, which wakes her idle session.</button></li>
+      <li><button type="button"><strong>Answer</strong>Bob's human decides to wait. His session sends a "waiting" receipt, approved in a dialog, and it wakes Alice's session.</button></li>
     </ol>
-    <figcaption>Bob's lone session is its own ambassador. Alice's rig keeps its worker behind one. The first build uses two plain Claude Code sessions, so both sides look like Bob's.</figcaption>
+    <figcaption>Nothing from the mesh reaches a session without passing its front door, and everything a session sends is approved by its human. An org observer can join later as one more participant.</figcaption>
   </figure>
 </section>
 
@@ -509,6 +521,60 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <p><strong>One agent can be both.</strong> A lone Claude Code session is a factory whose ambassador and worker are the same agent. A rig designates a front-door role and keeps its workers clear of mesh traffic.</p>
     <p><strong>Peers inform; they do not command.</strong> A message from another factory is information or a request. Authority to instruct exists only where the receiver has granted it to a named peer, such as your own orchestrator directing your own factories. A sender can never claim it.</p>
     <p><strong>The org-wide view is just another participant.</strong> An observer that accumulates the picture across factories opts in like everyone else, with a wide subscription. The mesh works without one.</p>
+  </div>
+</section>
+
+<!-- ───────────── queues ───────────── -->
+<section id="queues">
+  <h2>Two queues: what the ambassador takes, what the human sees</h2>
+  <p class="lede">Principle 3, as built. The node keeps two queues for every participant, and each reader collects only its own.</p>
+  <figure class="plate">
+    <div class="plate-bar"><span class="plate-title">Alice's queues at the node</span></div>
+    <div class="scroll">
+    <svg viewBox="0 0 960 320" role="img" aria-label="Intents and asks from peers go into Alice's front-door queue, which her headless ambassador collects. Findings, receipts, replies to her own messages and her ambassador's notes go into her home queue, which her session collects. If the ambassador stops collecting for two minutes, the session collects the front door too.">
+      <g>
+        <text class="s" x="40" y="96">intent from a peer</text>
+        <text class="s" x="40" y="126">ask from a peer</text>
+        <path class="wire" d="M190 92H330M190 122H330" marker-end="url(#arr-s)"/>
+        <path class="flow" d="M190 92H330"/><path class="flow" d="M190 122H330"/>
+        <text class="s" x="40" y="206">finding, receipt, decision</text>
+        <text class="s" x="40" y="236">reply to her own message</text>
+        <text class="s" x="40" y="266">note from her ambassador</text>
+        <path class="wire" d="M232 202H330M232 232H330M232 262H330" marker-end="url(#arr)"/>
+        <path class="flow" d="M232 202H330"/><path class="flow" d="M232 232H330"/><path class="flow" d="M232 262H330"/>
+      </g>
+
+      <rect class="box" x="300" y="40" width="360" height="262" rx="14"/>
+      <text class="t" x="320" y="66">node</text>
+      <g class="swap"><rect x="330" y="80" width="300" height="56" rx="28"/>
+        <text x="352" y="104">front door</text><text class="s" x="352" y="123">asks for an answer</text></g>
+      <g class="chip"><rect x="330" y="200" width="300" height="70" rx="28"/>
+        <text x="352" y="230">home</text><text class="s" x="352" y="250">for the human</text></g>
+      <g fill="var(--signal)"><circle cx="560" cy="108" r="5"/><circle cx="580" cy="108" r="5"/><circle cx="600" cy="108" r="5"/></g>
+      <g fill="var(--finding)"><circle cx="560" cy="235" r="5"/><circle cx="580" cy="235" r="5"/><circle cx="600" cy="235" r="5"/></g>
+
+      <path class="wire" d="M630 108H730" marker-end="url(#arr-s)"/><path class="flow" d="M630 108H730"/>
+      <text class="s" x="680" y="98" text-anchor="middle">collects</text>
+      <path class="wire" d="M630 235H730" marker-end="url(#arr)"/><path class="flow" d="M630 235H730"/>
+      <text class="s" x="680" y="225" text-anchor="middle">collects</text>
+      <path class="observe" d="M612 136C690 150 690 186 730 200" marker-end="url(#arr-s)"/>
+      <text class="s" x="600" y="168" text-anchor="end">if no ambassador</text>
+      <text class="s" x="600" y="183" text-anchor="end">for 2 minutes</text>
+
+      <rect class="box" x="730" y="70" width="190" height="76" rx="12"/>
+      <text class="t" x="825" y="102" text-anchor="middle">headless ambassador</text>
+      <text class="s" x="825" y="122" text-anchor="middle">ambassador seat</text>
+      <rect class="box" x="730" y="198" width="190" height="76" rx="12"/>
+      <text class="t" x="825" y="230" text-anchor="middle">Alice's session</text>
+      <text class="s" x="825" y="250" text-anchor="middle">session seat</text>
+    </svg>
+    </div>
+    <figcaption>A reply to Alice's own intent or ask goes home even though asks normally use the front door: the conversation she started belongs to her session. Nothing is lost when the ambassador stops; only who sees a message changes.</figcaption>
+  </figure>
+  <div class="cols">
+    <p><strong>One message, one judgement.</strong> For each front-door message the ambassador starts <span class="mono">claude -p</span> in the project folder, allowed only to read the code and with no settings, hooks or MCP servers. It must answer in a fixed structure: no reply, a finding or an ask, and what to tell its human.</p>
+    <p><strong>The process sends, not the model.</strong> A reply goes only to the sender. A finding about an intent counts only if it is an overlap, an incompatibility or something to reuse, and it can stop the sender's plan only if their human has something to decide first. Everything else goes into a note for Alice.</p>
+    <p><strong>Silence is said once.</strong> When the ambassador has nothing to say, it sends a "nothing from me" receipt. That ends the sender's hold early and is never shown to anyone.</p>
   </div>
 </section>
 
@@ -597,16 +663,19 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <figure class="plate">
     <div class="plate-bar"><span class="plate-title">One session over time</span></div>
     <div class="scroll">
-    <svg id="fig-delivery" viewBox="0 0 960 300" role="img" aria-label="A timeline of one session. Three messages arrive at the node at different times, are held, and are delivered at the next pause point: when a turn ends, when a prompt is submitted, and before a plan runs.">
+    <svg id="fig-delivery" viewBox="0 0 960 300" role="img" aria-label="A timeline of one session. A message that arrives mid-turn is delivered when the turn ends. One that arrives while the session is idle wakes it for a short turn that reports and stops. One that arrives during the next turn is delivered before a plan runs.">
       <text class="t" x="40" y="104">node</text>
       <text class="t" x="40" y="224">session</text>
       <path class="wire" d="M130 100H910"/>
 
       <path class="seg-busy" d="M134 220H360"/>
-      <path class="seg-idle" d="M368 220H582"/>
+      <path class="seg-idle" d="M368 220H452"/>
+      <path class="seg-busy" d="M468 220H520"/>
+      <path class="seg-idle" d="M528 220H582"/>
       <path class="seg-busy" d="M590 220H906"/>
       <text class="s" x="247" y="250" text-anchor="middle">turn in progress</text>
-      <text class="s" x="475" y="250" text-anchor="middle">idle, waiting for its human</text>
+      <text class="s" x="410" y="250" text-anchor="middle">idle</text>
+      <text class="s" x="496" y="250" text-anchor="middle">reports</text>
       <text class="s" x="840" y="250" text-anchor="middle">next turn</text>
 
       <!-- message 1 -->
@@ -617,8 +686,8 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <!-- message 2 -->
       <path class="solid" d="M430 44V90" marker-end="url(#arr)"/>
       <text class="s" x="430" y="34" text-anchor="middle">arrives while idle</text>
-      <path class="held" d="M436 100H584"/>
-      <path class="observe" d="M590 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
+      <path class="held" d="M436 100H454"/>
+      <path class="observe" d="M460 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
       <!-- message 3 -->
       <path class="solid" d="M660 44V90" marker-end="url(#arr)"/>
       <text class="s" x="660" y="34" text-anchor="middle">arrives mid-turn</text>
@@ -630,24 +699,88 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <text class="s" x="758" y="165">own intent</text>
 
       <circle class="pause" cx="360" cy="220" r="8"/>
+      <circle class="pause" cx="460" cy="220" r="8"/>
       <circle class="pause" cx="590" cy="220" r="8"/>
       <circle class="pause" cx="730" cy="220" r="8"/>
       <g text-anchor="middle">
         <text class="t" x="360" y="282" fill="var(--signal)" style="fill:var(--signal)">turn ends</text>
+        <text class="t" x="460" y="282" style="fill:var(--signal)">woken</text>
         <text class="t" x="590" y="282" style="fill:var(--signal)">prompt submitted</text>
         <text class="t" x="730" y="282" style="fill:var(--signal)">before a plan runs</text>
       </g>
-      <path class="wire" d="M360 230V266M590 230V266M730 230V266"/>
+      <path class="wire" d="M360 230V266M460 230V266M590 230V266M730 230V266"/>
       <line id="dl-playhead" x1="130" y1="52" x2="130" y2="236"/>
     </svg>
     </div>
-    <figcaption id="dl-caption">Dotted bars show a message held at the node. Each is handed over at the next pause point, so nothing lands mid-thought. The same moment before a plan runs is where a session publishes its own intent and waits briefly for replies.</figcaption>
+    <figcaption id="dl-caption">Dotted bars show a message held at the node. Mid-turn arrivals are handed over at the next pause point, so nothing lands mid-thought. An arrival while the session is idle wakes it: a short turn reports to the human and stops. The moment before a plan runs is also where a session publishes its own intent and waits for replies.</figcaption>
   </figure>
   <div class="cols" id="dl-notes">
-    <p><strong>Late findings are accepted.</strong> If the peer is idle, the intent waits at the node. The publisher proceeds once its wait window closes, and the finding arrives when the peer next wakes. A late finding is still useful.</p>
-    <p><strong>Checked against the Claude Code docs.</strong> Hooks can add context when a prompt is submitted and when a session starts, a stop hook can keep a turn going with a message, and a hook on leaving plan mode receives the plan text, which is what an intent is built from.</p>
-    <p><strong>Two later options for an idle peer.</strong> The node could start a separate headless ambassador on demand. Claude Code also has preview features, channels and MCP events, that may let a server wake an idle session. Neither is needed for the first build, and the second is unconfirmed.</p>
+    <p><strong>Waking an idle session.</strong> After every turn a hook runs in the background (<span class="mono">asyncRewake</span>), watches the node without collecting, and starts a turn when something worth showing arrives. It stands down as soon as the human types. "Nothing from me" receipts never wake anyone. Off with <span class="mono">wake-idle-session</span>.</p>
+    <p><strong>Late findings are now the exception.</strong> The first live run delivered Alice's finding after Bob had committed. Now a headless ambassador answers intents within the hold, and a woken session handles the rest. A publisher still proceeds when its window closes, so a stalled peer never blocks anyone.</p>
+    <p><strong>Checked against the Claude Code docs.</strong> Hooks can add context when a prompt is submitted or a session starts, a stop hook can keep a turn going, a hook on leaving plan mode receives the plan text, and a background hook can start a new turn. No preview features are used.</p>
   </div>
+</section>
+
+<!-- ───────────── approval ───────────── -->
+<section id="approval">
+  <h2>Approval the session cannot skip</h2>
+  <p class="lede">In field test 4, Alice's session ran in auto mode and sent Bob an ask that no human saw. Now the noosphere server asks the human itself, and no permission mode can answer for them.</p>
+  <figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Bob's session sends a receipt</span>
+      <div class="seg" data-toggle="fig-appr" data-attr="data-ans" role="group" aria-label="The human's answer">
+        <button type="button" value="accept" aria-pressed="true">Accepts</button>
+        <button type="button" value="decline" aria-pressed="false">Declines</button>
+      </div>
+    </div>
+    <div class="scroll">
+    <svg id="fig-appr" data-ans="accept" viewBox="0 0 960 360" role="img" aria-label="Claude Code calls the noosphere tool. The server answers that input is required and returns an approval dialog. Claude Code shows it to the human. If the human ticks send and accepts, Claude Code calls again with the answer and the server publishes to the node. If the human declines, the server returns not sent.">
+      <g text-anchor="middle">
+        <rect class="box" x="40" y="20" width="140" height="40" rx="10"/><text class="t" x="110" y="45">Bob, the human</text>
+        <rect class="box" x="270" y="20" width="140" height="40" rx="10"/><text class="t" x="340" y="45">Claude Code</text>
+        <rect class="box" x="510" y="20" width="140" height="40" rx="10"/><text class="t" x="580" y="45">noosphere-mcp</text>
+        <rect class="box" x="750" y="20" width="140" height="40" rx="10"/><text class="t" x="820" y="45">node</text>
+      </g>
+      <path class="wire" d="M110 60V340M340 60V340M580 60V340M820 60V340"/>
+      <g text-anchor="middle">
+        <path class="solid" d="M346 100H574" marker-end="url(#arr)"/><text class="s" x="460" y="92">1 · noosphere_acknowledge</text>
+        <path class="observe" d="M574 140H346" marker-end="url(#arr-s)" style="stroke-dasharray:none"/><text class="s" x="460" y="132">2 · input required: dialog</text>
+        <path d="M334 180H116" fill="none" stroke="var(--finding)" stroke-width="1.75" marker-end="url(#arr)"/><text class="s f-text" x="225" y="172">3 · send this to the mesh?</text>
+        <g class="only-acc"><path class="solid" d="M116 220H334" marker-end="url(#arr)"/><text class="s" x="225" y="212">4 · ticks send, accepts</text></g>
+        <g class="only-dec"><path class="solid" d="M116 220H334" marker-end="url(#arr)"/><text class="s" x="225" y="212">4 · declines</text></g>
+        <path class="solid" d="M346 260H574" marker-end="url(#arr)"/><text class="s" x="460" y="252">5 · same call + answer</text>
+        <g class="only-acc"><path class="observe" d="M586 300H814" marker-end="url(#arr-s)" style="stroke-dasharray:none"/><text class="s" x="700" y="292">6 · publish receipt</text>
+          <path class="flow" d="M586 300H814"/></g>
+        <g class="only-dec"><path class="solid" d="M574 300H346" marker-end="url(#arr)"/><text class="s f-text" x="460" y="292">6 · not sent; do not retry</text></g>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Switch the answer. Steps 2 to 4 happen outside Claude Code's permission system, so auto mode stops at the dialog like any other mode. In field test 5, Bob's auto-mode session sat at the dialog for 15 seconds without sending until it was accepted.</figcaption>
+  </figure>
+  <div class="cols">
+    <p><strong>Tied to one message.</strong> Claude Code speaks MCP 2026-07-28, where a server may not open a dialog in the middle of a call. So the tool returns the dialog as an "input required" result and Claude Code calls again with the answer. The answer is bound to that exact message: a decline, a cancel, an unticked box or a changed message all send nothing.</p>
+    <p><strong>What it covers.</strong> Every sending tool: publishing an intent, asks, findings and acknowledgements. The read-only tools are pre-approved, and with the server doing the asking, so are the sending ones. <span class="mono">session-sends: allow</span> turns the dialog off.</p>
+    <p><strong>What it does not cover.</strong> The headless ambassador sends without asking: starting it is the opt-in. A human can still be talked into accepting. And a woken session acts in whatever mode it was left in, which is an open question.</p>
+  </div>
+</section>
+
+<!-- ───────────── field tests ───────────── -->
+<section id="tests">
+  <h2>Five field tests, five corrections</h2>
+  <p class="lede">Live runs of the Alice and Bob demo: two real Claude Code sessions in herdr, driven from a third. Each run exposed the next thing to fix.</p>
+  <div class="stats">
+    <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
+    <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
+    <div><b>~6.5 s</b><span>hold when the ambassador has nothing to say, down from 20 s</span></div>
+    <div><b>$0.03</b><span>per judgement with Sonnet; about $0.002 with Haiku</span></div>
+  </div>
+  <ol class="tests">
+    <li><span class="n">1</span><strong>No ambassador</strong><span>Alice saw Bob's intent only when her human next typed. The finding was right but arrived after Bob had committed.</span><span class="led">Led to the headless ambassador.</span></li>
+    <li><span class="n">2</span><strong>First rules</strong><span>The ambassador stopped Bob's plan with "no conflict, an idea for later": noise that cost a human decision.</span><span class="led">Only urgent overlap, incompatibility or reuse stops a plan; ideas stay with your own human.</span></li>
+    <li><span class="n">3</span><strong>Stricter rules</strong><span>Overcorrected: silence about a partial overlap, and Bob's plan ran. "Should the plan change?" stopped 0 of 5.</span><span class="led">A partial overlap counts, and "is there something to decide first?" scored 10 of 10.</span></li>
+    <li><span class="n">4</span><strong>Full negotiation</strong><span>Plan stopped in 8.3 s; Bob asked for hooks and Alice built them. But every step needed someone to type, and auto mode sent without asking.</span><span class="led">Led to waking, the approval dialog and receipts.</span></li>
+    <li><span class="n">5</span><strong>Approval, waking, receipts</strong><span>The dialog held auto mode, idle sessions woke on their own, silent holds ended in about 6.5 s. Claude Code's newer MCP version first broke the dialog.</span><span class="led">Approval reworked as an "input required" round trip.</span></li>
+  </ol>
 </section>
 
 <!-- ───────────── fixed core ───────────── -->
@@ -667,10 +800,10 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <h3>Default categories</h3>
         <div class="cat-list" id="cat-list" role="group" aria-label="Categories"></div>
         <p class="small" id="cat-desc">What a participant is about to build and what that touches.</p>
-        <p class="small">A participant ignores any category it does not understand, so new ones can be added without breaking anyone.</p>
+        <p class="small">Intents and asks come in at the front door; the rest go home. A participant ignores any category it does not understand, so new ones can be added without breaking anyone.</p>
       </div>
     </div>
-    <figcaption>Pick a category to see an example message. Field names and wording are illustrative; the schema has not been designed.</figcaption>
+    <figcaption>Pick a category to see an example message. The seven defaults are implemented in noosphere-core; the examples come from the Alice and Bob demo, and field names here are simplified.</figcaption>
   </figure>
 </section>
 
@@ -689,7 +822,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <table><tbody id="eff-body"></tbody></table>
       </div>
     </div>
-    <figcaption>Keys and values are examples chosen to show the mechanism. None of them is fixed yet.</figcaption>
+    <figcaption>The built-in defaults match the current build. Values in the other layers are examples chosen to show the mechanism.</figcaption>
   </figure>
 </section>
 
@@ -699,7 +832,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <p class="lede">Principle 5 shapes the crate layout. The Rust is plumbing; judging a match, holding the conversation and wording a finding stay with the agents, driven by a skill.</p>
   <figure class="plate">
     <div class="plate-bar">
-      <span class="plate-title">Five crates</span>
+      <span class="plate-title">Six crates</span>
       <div class="seg" data-toggle="fig-env" data-attr="data-env" role="group" aria-label="Environment">
         <button type="button" value="local" aria-pressed="true">One machine</button>
         <button type="button" value="cluster" aria-pressed="false">Cluster</button>
@@ -718,12 +851,13 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <text class="s" x="132" y="217" text-anchor="middle">ambassador skill · hooks</text></g>
       <rect class="box" x="40" y="270" width="184" height="64" rx="12"/>
       <text class="t" x="132" y="298" text-anchor="middle">noosphere-cli</text>
-      <text class="s" x="132" y="317" text-anchor="middle">you, inspecting the mesh</text>
+      <text class="s" x="132" y="317" text-anchor="middle">hooks · ambassador · inspect</text>
 
       <!-- mcp -->
       <rect class="box" x="276" y="70" width="150" height="166" rx="12"/>
       <text class="t" x="351" y="146" text-anchor="middle">noosphere-mcp</text>
       <text class="s" x="351" y="166" text-anchor="middle">the mesh as tools</text>
+      <text class="s" x="351" y="200" text-anchor="middle">via noosphere-client</text>
 
       <!-- transport -->
       <rect class="box" x="478" y="70" width="150" height="264" rx="12"/>
@@ -756,7 +890,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <text class="s" x="180" y="399">envelope · category definitions · identity · no I/O · every crate above depends on it</text>
     </svg>
     </div>
-    <figcaption>Switch the environment. The shaded pieces change; everything outlined in ink is the same code in both. That is how one design covers a laptop and a cluster without a rewrite.</figcaption>
+    <figcaption>Switch the environment. The shaded pieces change; everything outlined in ink is the same code in both. That is how one design covers a laptop and a cluster without a rewrite. A sixth crate, noosphere-client, holds what the CLI and the MCP server share: finding a project's settings, talking to the node, and formatting messages for a session.</figcaption>
   </figure>
 </section>
 
@@ -765,15 +899,15 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <h2>First build, and what waits</h2>
   <div class="build">
     <div class="now">
-      <span class="tag">First build</span>
+      <span class="tag">Built</span>
       <h3>Two plain Claude Code sessions on one machine</h3>
       <ul>
-        <li>A small node process that holds presence and carries messages.</li>
-        <li>The MCP adapter, exposing the mesh to a session as tools.</li>
-        <li>Hooks that publish an intent when a plan forms and deliver held messages at pause points.</li>
-        <li>Ambassador behaviour as a skill: match, hold a bounded conversation, raise a finding in the session.</li>
-        <li>Acceptance test: Alice and Bob with a planted overlap, and the finding appears in both sessions.</li>
-        <li>Decided: an intent carries a one-line summary, the repo, the paths touched and the plan text; the node runs relevance stages 1 to 3; a session holds 20 seconds for replies before its plan runs.</li>
+        <li>The node: presence, relevance stages 1 to 3, two queues per participant, and a record of who has seen each message.</li>
+        <li>The MCP adapter: seven tools, with every send approved in a dialog.</li>
+        <li>Hooks that publish an intent from plan mode and hold up to 20 seconds, deliver at pause points, and wake an idle session.</li>
+        <li>The ambassador skill, and the headless ambassador that answers the front door.</li>
+        <li>Receipts: nothing from me, accepted, declined, waiting.</li>
+        <li>Acceptance test passed live: Alice and Bob with a planted overlap, the finding in both sessions, Bob's plan stopped before any code.</li>
       </ul>
     </div>
     <div>
@@ -786,7 +920,8 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Tuning the filters from your reactions to findings.</li>
         <li>More than one machine, then a cluster.</li>
         <li>Granting a peer authority to instruct.</li>
-        <li>Headless ambassador started on demand.</li>
+        <li>Embeddings as relevance stage 4.</li>
+        <li>Learning from accepted and declined receipts.</li>
       </ul>
     </div>
   </div>
@@ -795,10 +930,12 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <!-- ───────────── open ───────────── -->
 <section id="open">
   <h2>Open questions</h2>
-  <p class="lede">Not decided yet. Each needs an answer before or during the first build.</p>
+  <p class="lede">Not decided yet.</p>
   <ul class="open-q">
     <li><strong>Passive observation in a plain session.</strong> Which signals stand in for plans, task queues and commits when the ambassador and worker are the same agent.</li>
-    <li><strong>Waking an idle session.</strong> Whether Claude Code's preview channels or MCP events can start a turn in an idle session, and whether to depend on a preview feature.</li>
+    <li><strong>Unattended wake-ups.</strong> A woken session acts in whatever permission mode it was left in. Its rules say report and stop, and sending still needs the human, but whether a woken turn should run in a narrower mode is open.</li>
+    <li><strong>Learning from receipts.</strong> Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.</li>
+    <li><strong>Advice for the sender's own side.</strong> A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.</li>
     <li><strong>Identity and trust.</strong> How a participant proves who it is once the mesh spans more than one person's machine.</li>
     <li><strong>The shape of a finding.</strong> What fields make it actionable, and how interrupt and digest are told apart.</li>
     <li><strong>Defining a category.</strong> What a new category has to declare, and where that definition lives.</li>
@@ -807,7 +944,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page records a design conversation; no code exists yet.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 5.</footer>
 </div>
 
 <script>
@@ -858,23 +995,22 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         frame(t0);
       });
     }
-    var A2B = [[635, 170], [550, 170], [410, 170], [330, 170]], B2A = A2B.slice().reverse();
+    var A2B = [[635, 170], [550, 170], [410, 170], [330, 170]];
+    var WAKE = [[780, 301], [890, 301], [890, 214]];
     var script = [null,
       function (id) { return fly([[330, 170], [410, 170]], 1200, 'intent', '', id); },
       function (id) { return fly([[550, 170], [635, 170]], 1200, 'intent', '', id); },
-      function (id) {
-        return fly(A2B, 1300, 'scope?', '', id)
-          .then(function (ok) { return ok && fly(B2A, 1300, 'scope', '', id); })
-          .then(function (ok) { return ok && fly(A2B, 1300, 'interface?', '', id); })
-          .then(function (ok) { return ok && fly(B2A, 1300, 'interface, timeline', '', id); });
-      },
+      function (id) { return fly(A2B, 1800, 'finding', 'is-finding', id); },
       function (id) {
         return Promise.all([
-          fly([[170, 170], [96, 170]], 1300, 'finding', 'is-finding', id),
-          fly([[795, 170], [866, 170]], 1300, 'finding', 'is-finding', id)
+          fly([[170, 170], [96, 170]], 1300, 'plan stopped', 'is-finding', id),
+          fly([[715, 214], [715, 268]], 1100, 'note', '', id).then(function (ok) { return ok && fly(WAKE, 1200, 'wakes', 'is-finding', id); })
         ]).then(function (r) { return r[0] && r[1]; });
       },
-      function (id) { return fly([[480, 130], [480, 80]], 1200, '', 'is-finding', id); }
+      function (id) {
+        return fly([[330, 170], [410, 170], [550, 170], [600, 170], [600, 301], [650, 301]], 2000, 'waiting', '', id)
+          .then(function (ok) { return ok && fly(WAKE, 1200, 'wakes', 'is-finding', id); });
+      }
     ];
     function go(n) {
       step = n; var id = ++run;
@@ -979,6 +1115,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       { id: 'decision', from: "Alice's rig", concerns: 'retry behaviour', body: 'Retries back off exponentially. Callers should build against that.', desc: 'A durable choice others should build against, such as an interface or a convention.' },
       { id: 'ask', from: "Bob's session", concerns: 'billing API', body: 'Who knows how the billing API limits request rates?', desc: 'A question or a need put to the mesh.' },
       { id: 'finding', from: "Alice's rig", concerns: 'retry wrapper, retry library', body: "Overlap. Bob's planned wrapper duplicates Alice's in-flight library. Recommendation: Bob consumes Alice's.", desc: 'The outcome of a conversation: an overlap, an incompatibility, or a chance to reuse.' },
+      { id: 'receipt', from: "Bob's session", concerns: "Alice's finding", body: 'Waiting: holding the send() retry plan until retry-kit has a retry predicate and Retry-After support.', desc: 'Where the receiver stands on a message: nothing to say, accepted, declined, or waiting on the sender.' },
       { id: 'your own', open: true, from: 'any participant', concerns: 'whatever it defines', body: 'A category you add. Participants that do not know it ignore it.', desc: 'Principle 8: the set is a starting point, and anyone can extend it.' }
     ];
     var list = document.getElementById('cat-list'), cur = 1, timer = null;
@@ -1000,12 +1137,12 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
   /* ── layered configuration ── */
   (function () {
-    var KEYS = [['participation', 'Participation'], ['wait', 'Intent wait window'], ['inward', 'Inward channels'], ['instruct', 'Peers allowed to instruct'], ['delivery', 'Finding delivery']];
+    var KEYS = [['participation', 'Participation'], ['wait', 'Intent wait window'], ['sends', 'Sending from a session'], ['wake', 'Wake an idle session'], ['inward', 'Inward channels'], ['instruct', 'Peers allowed to instruct'], ['delivery', 'Finding delivery']];
     var LAYERS = [
       { id: 'instance', name: 'Instance', who: 'one factory or agent', on: true, vals: { wait: 'never hold', inward: 'observe, report up' } },
-      { id: 'user', name: 'User', who: 'one person', on: true, vals: { participation: 'on', instruct: 'my orchestrator' } },
+      { id: 'user', name: 'User', who: 'one person', on: true, vals: { participation: 'on', wake: 'no', instruct: 'my orchestrator' } },
       { id: 'org', name: 'Organisation', who: 'policy for everyone', on: true, vals: { wait: '60 s', delivery: 'interrupt only for work in flight' } },
-      { id: 'default', name: 'Built-in defaults', who: 'always present', on: true, fixed: true, vals: { participation: 'off until you opt in', wait: '30 s', inward: 'observe', instruct: 'nobody', delivery: 'in the session' } }
+      { id: 'default', name: 'Built-in defaults', who: 'always present', on: true, fixed: true, vals: { participation: 'off until you opt in', wait: '20 s', sends: 'ask in a dialog', wake: 'yes', inward: 'observe', instruct: 'nobody', delivery: 'in the session' } }
     ];
     var label = {}; KEYS.forEach(function (k) { label[k[0]] = k[1]; });
     var stack = document.getElementById('layer-stack'), body = document.getElementById('eff-body'), prev = {};
