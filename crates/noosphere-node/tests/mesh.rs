@@ -570,3 +570,35 @@ async fn peek_leaves_messages_held() {
     assert_eq!(inbox(&mut alice, "alice", 0, None).await.len(), 1);
     assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_closed_wait_collects_nothing() {
+    let dialer = start().await;
+    let alice = join(&dialer, "alice", true).await;
+    let mut bob = join(&dialer, "bob", true).await;
+
+    // Alice's watcher starts a long wait, then is stopped before anything arrives.
+    let waiting = tokio::spawn(async move {
+        let mut alice = alice;
+        inbox(&mut alice, "alice", 10_000, None).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    waiting.abort();
+    let _ = waiting.await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let ask = noosphere_core::Ask {
+        question: "Does retry-kit handle Retry-After?".into(),
+        context: None,
+    };
+    publish(
+        &mut bob,
+        draft("bob", Recipient::Participant(pid("alice")), &ask, None),
+    )
+    .await;
+
+    // The stopped wait took nothing: the next one gets the ask.
+    let mut again = Client::connect(&dialer).await.unwrap();
+    let items = inbox(&mut again, "alice", 1_000, None).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+}

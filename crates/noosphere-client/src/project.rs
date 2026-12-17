@@ -40,10 +40,13 @@ pub struct ProjectConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case", default)]
 pub struct AmbassadorConfig {
-    /// The Claude Code executable.
-    pub command: String,
-    /// The model it judges with.
-    pub model: String,
+    /// Which coding agent judges: `claude` (Claude Code) or `codex` (Codex CLI).
+    pub engine: Engine,
+    /// The engine's executable. Defaults to `claude` or `codex`.
+    pub command: Option<String>,
+    /// The model it judges with. Defaults to `sonnet` for Claude Code, and
+    /// to Codex's own default for Codex.
+    pub model: Option<String>,
     /// Longest one judgement may take. A reply that misses the sender's
     /// hold still arrives, as a late finding.
     pub timeout_secs: u64,
@@ -59,12 +62,42 @@ pub struct AmbassadorConfig {
 impl Default for AmbassadorConfig {
     fn default() -> Self {
         Self {
-            command: "claude".into(),
-            model: "sonnet".into(),
+            engine: Engine::Claude,
+            command: None,
+            model: None,
             timeout_secs: 60,
             max_concurrent: 2,
             send_replies: true,
             instructions: None,
+        }
+    }
+}
+
+/// The coding agent a headless ambassador runs to judge a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Engine {
+    #[default]
+    Claude,
+    Codex,
+}
+
+impl AmbassadorConfig {
+    /// The executable to run.
+    pub fn command(&self) -> &str {
+        match (&self.command, self.engine) {
+            (Some(c), _) => c,
+            (None, Engine::Claude) => "claude",
+            (None, Engine::Codex) => "codex",
+        }
+    }
+
+    /// The model to ask for, if any.
+    pub fn model(&self) -> Option<&str> {
+        match (&self.model, self.engine) {
+            (Some(m), _) => Some(m),
+            (None, Engine::Claude) => Some("sonnet"),
+            (None, Engine::Codex) => None,
         }
     }
 }

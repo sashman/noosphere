@@ -84,10 +84,13 @@ enum Command {
     /// intent and ask with a headless Claude Code run, replies, and leaves
     /// notes for the human's session. Runs until stopped.
     Ambassador,
-    /// Runs as a Claude Code hook. Reads the hook input on stdin.
+    /// Runs as a Claude Code or Codex hook. Reads the hook input on stdin.
     Hook {
         #[arg(value_enum)]
         event: hook::Event,
+        /// The coding agent running the hook.
+        #[arg(long, value_enum, default_value = "claude")]
+        agent: hook::Agent,
     },
 }
 
@@ -124,7 +127,7 @@ fn ago(ms: u64) -> String {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match &cli.command {
-        Command::Hook { event } => return hook::run(*event).await,
+        Command::Hook { event, agent } => return hook::run(*event, *agent).await,
         Command::Node { org } => return run_node(cli.socket(), org.as_deref()).await,
         Command::Ambassador => return run_ambassador(&cli).await,
         _ => {}
@@ -301,11 +304,11 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
     let root = ambassador::project_root(&path);
     let a = &project.ambassador;
     println!(
-        "Noosphere ambassador for `{}` in {}\n  judges with `{} -p --model {}`, at most {} at a time, {} s each; replies are {}",
+        "Noosphere ambassador for `{}` in {}\n  judges with `{}`{}, at most {} at a time, {} s each; replies are {}",
         project.participant,
         root.display(),
-        a.command,
-        a.model,
+        a.command(),
+        a.model().map(|m| format!(" ({m})")).unwrap_or_default(),
         a.max_concurrent.max(1),
         a.timeout_secs,
         if a.send_replies {
@@ -314,7 +317,7 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
             "drafted for the human"
         }
     );
-    let judge = std::sync::Arc::new(ambassador::ClaudeJudge {
+    let judge = std::sync::Arc::new(ambassador::AgentJudge {
         cfg: project.ambassador.clone(),
         root,
     });

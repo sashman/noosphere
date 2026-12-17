@@ -50,6 +50,10 @@ struct PublishIntent {
     /// The plan, if there is one.
     #[serde(default)]
     plan: Option<String>,
+    /// Whether to wait for replies before returning, up to the project's
+    /// wait window. Default true: replies come back in this tool's result.
+    #[serde(default)]
+    hold: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -188,6 +192,7 @@ impl Mesh {
 
     async fn send_intent(&self, p: PublishIntent) -> Out {
         let (mut conn, project, _) = self.conn().await?;
+        let window = self.wait_window_secs().await;
         let intent = Intent {
             summary: p.summary,
             repo: project.repo.clone(),
@@ -198,9 +203,66 @@ impl Mesh {
             .publish(Recipient::Mesh, &intent, vec![], None)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(format!(
-            "Published intent `{id}`; it reached {n} participant(s)."
-        ))
+        let published = format!("Published intent `{id}`; it reached {n} participant(s).");
+        if n == 0 || window == 0 || p.hold == Some(false) {
+            return Ok(published);
+        }
+        // Hold like the plan hook does: until everyone it reached has
+        // answered, or the window closes.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(window.into());
+        let mut replies = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            replies.extend(
+                conn.inbox(left.as_millis() as u64, Some(id.clone()))
+                    .await
+                    .map_err(|e| e.to_string())?,
+            );
+            let senders: std::collections::BTreeSet<_> =
+                replies.iter().map(|d| &d.envelope.from).collect();
+            if senders.len() >= n {
+                break;
+            }
+        }
+        let answered: std::collections::BTreeSet<_> = replies
+            .iter()
+            .map(|d| d.envelope.from.to_string())
+            .collect();
+        let shown = format::worth_showing(&replies);
+        let mut out = format!(
+            "{published} Waited up to {} s for replies: {} of {n} answered.",
+            window,
+            answered.len()
+        );
+        if shown.is_empty() {
+            out.push_str(" Nobody raised anything; go ahead.");
+            return Ok(out);
+        }
+        out.push_str("\n\n");
+        out.push_str(&format::for_session(&shown));
+        if shown.iter().any(noosphere_client::stops_plan) {
+            out.push_str("\nAt least one reply says the work should change before it starts. Do not start it: tell your human what the mesh said and what you recommend, and wait for their decision.");
+        } else {
+            out.push_str("\nNone of these stops the work. Mention them to your human.");
+        }
+        Ok(out)
+    }
+
+    /// The wait window in force for this project.
+    async fn wait_window_secs(&self) -> u32 {
+        let Ok(project) = self.project.as_ref() else {
+            return 0;
+        };
+        let Ok(mut conn) = Connection::open(project).await else {
+            return 0;
+        };
+        conn.join(project)
+            .await
+            .map(|r| r.config.wait_window_secs)
+            .unwrap_or(0)
     }
 
     async fn send_ask(&self, p: AskParams) -> Out {
@@ -429,7 +491,7 @@ impl Mesh {
     }
 
     #[tool(
-        description = "Publishes an intent: what this session is about to build and what it touches. Plans approved through plan mode are published automatically; use this for work that did not go through plan mode."
+        description = "Publishes an intent: what this session is about to build and what it touches, then waits up to the project's wait window (20 s by default) for replies and returns them. Plans approved through Claude Code's plan mode are published automatically; use this for work that did not go through plan mode, and before starting it."
     )]
     async fn noosphere_publish_intent(
         &self,

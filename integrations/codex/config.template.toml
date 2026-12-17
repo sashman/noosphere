@@ -1,0 +1,10 @@
+# Project-level Codex config for Noosphere. Codex reads it only when the
+# project is trusted.
+[mcp_servers.noosphere]
+command = "NOOSPHERE_MCP_BIN"
+args = ["--project", "PROJECT_DIR"]
+# Every sending tool asks the human itself, in a dialog Codex shows for the
+# server, so Codex's own per-call approval would only ask twice.
+default_tools_approval_mode = "approve"
+# publish_intent waits up to the wait window (20 s by default) for replies.
+tool_timeout_sec = 120

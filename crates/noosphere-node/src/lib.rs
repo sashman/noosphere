@@ -548,9 +548,32 @@ pub async fn serve<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::io::Re
         let node = node.clone();
         tokio::spawn(async move {
             let mut conn = ServerConn::new(stream);
+            let mut next: Option<Request> = None;
             loop {
-                let response = match conn.recv().await {
-                    Ok(Some(request)) => node.handle(request).await,
+                let received = match next.take() {
+                    Some(r) => Ok(Some(r)),
+                    None => conn.recv().await,
+                };
+                let response = match received {
+                    Ok(Some(request)) => {
+                        // A wait can be long. If the client goes away during
+                        // it, stop waiting, so the wait does not collect
+                        // messages for a connection that can no longer take
+                        // them. Clients send one request at a time, so a
+                        // request arriving early is kept for the next turn.
+                        let work = node.handle(request);
+                        tokio::pin!(work);
+                        tokio::select! {
+                            response = &mut work => response,
+                            early = conn.recv() => match early {
+                                Ok(Some(r)) => {
+                                    next = Some(r);
+                                    work.await
+                                }
+                                _ => return,
+                            },
+                        }
+                    }
                     Ok(None) => return,
                     Err(TransportError::Decode(e)) => {
                         Response::error(ErrorCode::BadRequest, e.to_string())

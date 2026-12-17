@@ -16,6 +16,18 @@ use noosphere_core::{Intent, Recipient, WokenTurn};
 use noosphere_transport::protocol::Delivered;
 use serde_json::{Value, json};
 
+/// The coding agent a hook runs in. They share the hook format; they differ
+/// in how an idle session is woken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Agent {
+    /// Claude Code: the `watch` hook runs in the background with
+    /// `asyncRewake` and wakes the session by exiting with code 2.
+    Claude,
+    /// Codex: it has no such hook, so session start starts a watcher
+    /// process that wakes the session with `codex queue`.
+    Codex,
+}
+
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum Event {
     /// Joins the mesh and tells the session it is on it.
@@ -32,6 +44,11 @@ pub enum Event {
     /// Before every tool call: in a turn that mesh messages started while
     /// the session was idle, refuses tools that change files or run commands.
     Guard,
+    /// At the end of a session: stops its watcher.
+    SessionEnd,
+    /// The Codex watcher itself, started by `session-start`. Reads the
+    /// session start's hook input on stdin like any hook.
+    CodexWatch,
 }
 
 fn read_input() -> Result<Value> {
@@ -59,7 +76,7 @@ fn context(event: &str, text: String) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}})
 }
 
-pub async fn run(event: Event) -> Result<()> {
+pub async fn run(event: Event, agent: Agent) -> Result<()> {
     let input = read_input()?;
     let dir = project_dir(&input);
     let project = match ProjectConfig::find(&dir) {
@@ -71,7 +88,19 @@ pub async fn run(event: Event) -> Result<()> {
         }
     };
     let result = match event {
-        Event::SessionStart => session_start(&project).await,
+        Event::SessionStart => {
+            if agent == Agent::Codex {
+                start_codex_watcher(&input);
+            }
+            session_start(&project).await
+        }
+        Event::SessionEnd => {
+            if let Some(session) = input["session_id"].as_str() {
+                write_state(&end_file(session), &noosphere_client::now_ms().to_string());
+            }
+            Ok(())
+        }
+        Event::CodexWatch => codex_watch(&project, &input).await,
         Event::UserPromptSubmit => {
             if let Some(session) = input["session_id"].as_str() {
                 // A wake-up that arrives as a prompt is not the human's turn.
@@ -82,7 +111,9 @@ pub async fn run(event: Event) -> Result<()> {
                     mark_turn(session);
                 }
             }
-            deliver(&project, &input, "UserPromptSubmit").await
+            deliver(&project, &input, "UserPromptSubmit")
+                .await
+                .map(|_| ())
         }
         Event::Watch => watch(&project, &input).await,
         Event::Guard => {
@@ -93,7 +124,16 @@ pub async fn run(event: Event) -> Result<()> {
             if input["stop_hook_active"].as_bool() == Some(true) {
                 return Ok(());
             }
-            deliver(&project, &input, "Stop").await
+            let session = input["session_id"].as_str().map(str::to_owned);
+            let delivered = deliver(&project, &input, "Stop").await;
+            // Nothing handed over means the turn really ends here.
+            if let (Ok(false), Some(session)) = (&delivered, session) {
+                write_state(
+                    &idle_file(&session),
+                    &noosphere_client::now_ms().to_string(),
+                );
+            }
+            delivered.map(|_| ())
         }
         Event::PrePlan => pre_plan(&project, &input, &dir).await,
     };
@@ -152,7 +192,8 @@ async fn ambassador_present(project: &ProjectConfig) -> bool {
     }
 }
 
-async fn deliver(project: &ProjectConfig, input: &Value, event: &str) -> Result<()> {
+/// Hands held messages to the session. Returns whether there were any.
+async fn deliver(project: &ProjectConfig, input: &Value, event: &str) -> Result<bool> {
     // Replies kept back during a plan hold come first.
     let mut items = input["session_id"]
         .as_str()
@@ -162,14 +203,14 @@ async fn deliver(project: &ProjectConfig, input: &Value, event: &str) -> Result<
         if !items.is_empty() {
             emit_items(event, &items);
         }
-        return Ok(());
+        return Ok(!items.is_empty());
     };
     let fresh = match conn.inbox(0, None).await {
         Ok(items) => items,
         // Not joined yet (the node restarted, say): join quietly and look again.
         Err(e) if e.code() == Some(noosphere_transport::protocol::ErrorCode::NotJoined) => {
             if !conn.join(project).await?.config.participate {
-                return Ok(());
+                return Ok(false);
             }
             conn.inbox(0, None).await?
         }
@@ -180,7 +221,7 @@ async fn deliver(project: &ProjectConfig, input: &Value, event: &str) -> Result<
     if !items.is_empty() {
         emit_items(event, &items);
     }
-    Ok(())
+    Ok(!items.is_empty())
 }
 
 fn emit_items(event: &str, items: &[Delivered]) {
@@ -198,6 +239,14 @@ fn turn_file(session: &str) -> PathBuf {
 
 fn wake_file(session: &str) -> PathBuf {
     state_file(session).with_extension("wake")
+}
+
+fn idle_file(session: &str) -> PathBuf {
+    state_file(session).with_extension("idle")
+}
+
+fn end_file(session: &str) -> PathBuf {
+    state_file(session).with_extension("end")
 }
 
 fn watch_file(session: &str) -> PathBuf {
@@ -323,6 +372,130 @@ fn guard(input: &Value) {
             ),
         }
     }));
+}
+
+/// How long a Codex watcher keeps watching a session that never ends.
+const CODEX_WATCH_SECS: u64 = 12 * 3_600;
+
+/// Starts `noosphere hook codex-watch` for this session as its own process,
+/// detached from the hook, with the hook's input on its stdin.
+fn start_codex_watcher(input: &Value) {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
+    let Some(session) = input["session_id"].as_str() else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let log = state_file(session).with_extension("watch.log");
+    write_state(&log, "");
+    let Ok(out) = std::fs::OpenOptions::new().append(true).open(&log) else {
+        return;
+    };
+    let err = out.try_clone();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["hook", "codex-watch", "--agent", "codex"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(out)
+        .process_group(0);
+    if let Ok(err) = err {
+        cmd.stderr(err);
+    }
+    if let Ok(mut child) = cmd.spawn()
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(input.to_string().as_bytes());
+    }
+}
+
+/// Watches a Codex session for as long as it runs. While the session is
+/// idle, it collects what arrives and wakes the session with `codex queue`;
+/// while a turn runs, it leaves messages to the ordinary hooks.
+async fn codex_watch(project: &ProjectConfig, input: &Value) -> Result<()> {
+    let Some(session) = input["session_id"].as_str() else {
+        return Ok(());
+    };
+    let started = noosphere_client::now_ms();
+    let me = format!("{}-{started}", std::process::id());
+    write_state(&watch_file(session), &me);
+    let _ = std::fs::remove_file(end_file(session));
+    // A session that has not had a turn yet is idle.
+    if read_ms(&idle_file(session)) == 0 {
+        write_state(&idle_file(session), &started.to_string());
+    }
+    let still_mine = || {
+        std::fs::read_to_string(watch_file(session)).is_ok_and(|s| s == me)
+            && !end_file(session).exists()
+    };
+    let idle = || read_ms(&idle_file(session)) >= read_ms(&turn_file(session));
+    let mut conn = loop {
+        match Connection::open(project).await {
+            Ok(c) => break c,
+            Err(_) if still_mine() => tokio::time::sleep(std::time::Duration::from_secs(5)).await,
+            Err(_) => return Ok(()),
+        }
+    };
+    let resolved = conn.join(project).await?;
+    if !resolved.config.participate || !resolved.config.wake_idle_session {
+        return Ok(());
+    }
+    let report_only = resolved.config.woken_turn == WokenTurn::ReportOnly;
+    eprintln!("noosphere: watching Codex session {session}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(CODEX_WATCH_SECS);
+    while std::time::Instant::now() < deadline && still_mine() {
+        let seen = match conn.peek(WATCH_POLL_MS).await {
+            Ok(seen) => seen,
+            Err(e) => {
+                eprintln!("noosphere: lost the node ({e}); watching again shortly");
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                if let Ok(mut c) = Connection::open(project).await
+                    && c.join(project).await.is_ok()
+                {
+                    conn = c;
+                }
+                continue;
+            }
+        };
+        if seen.is_empty() || !still_mine() {
+            continue;
+        }
+        if !idle() {
+            // A turn is running: its hooks hand the messages over. Look
+            // again after a pause rather than spinning on the same peek.
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            continue;
+        }
+        let items = format::worth_showing(&conn.inbox(0, None).await?);
+        if items.is_empty() {
+            continue;
+        }
+        let now = noosphere_client::now_ms();
+        if report_only {
+            write_state(&wake_file(session), &now.to_string());
+        }
+        // Busy until the woken turn ends.
+        write_state(&turn_file(session), &now.to_string());
+        let text = format!(
+            "{}\n{WAKE_NOTE}, so they started this turn. Handle them with the noosphere-ambassador instructions and tell your human briefly; do not start other work.{}",
+            format::for_session(&items),
+            if report_only {
+                " Until your human's next prompt you may use the noosphere tools, but tools that change files or run commands are refused."
+            } else {
+                ""
+            }
+        );
+        let status = tokio::process::Command::new("codex")
+            .args(["queue", "--thread", session, "--message", &text])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .await;
+        eprintln!(
+            "noosphere: woke the session with {} message(s): {status:?}",
+            items.len()
+        );
+    }
+    Ok(())
 }
 
 fn kept_file(session: &str) -> PathBuf {
@@ -473,8 +646,9 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path) -> Result
         return Ok(());
     }
 
-    // Hold until every recipient has replied, a reply stops the plan, or
-    // the wait window closes.
+    // Hold until every recipient has replied or the wait window closes.
+    // A reply that stops the plan does not end the hold early: the plan is
+    // stopped either way, and the human decides better with every reply.
     let deadline = std::time::Instant::now()
         + std::time::Duration::from_secs(u64::from(resolved.config.wait_window_secs));
     let mut replies: Vec<Delivered> = Vec::new();
@@ -488,7 +662,7 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path) -> Result
                 .await?,
         );
         let senders: BTreeSet<_> = replies.iter().map(|d| &d.envelope.from).collect();
-        if replies.iter().any(noosphere_client::stops_plan) || senders.len() >= delivered_to {
+        if senders.len() >= delivered_to {
             break;
         }
     }

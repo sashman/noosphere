@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use noosphere_client::{AmbassadorConfig, Connection, ProjectConfig, format};
+use noosphere_client::{AmbassadorConfig, Connection, Engine, ProjectConfig, format};
 use noosphere_core::{
     Ask, Finding, FindingKind, MessageId, Receipt, ReceiptStatus, Recipient, Urgency,
 };
@@ -120,43 +120,140 @@ pub trait Judge: Send + Sync + 'static {
     fn judge(&self, prompt: String) -> impl Future<Output = Result<Judged>> + Send;
 }
 
-/// Judges with a headless Claude Code run in the project folder. The run
-/// may only read the project (Read, Grep, Glob), loads no settings, hooks
-/// or MCP servers, and must answer in [`VERDICT_SCHEMA`].
-pub struct ClaudeJudge {
+/// The verdict structure in the strict form Codex's structured output
+/// needs: every field required, empty when it does not apply.
+pub const CODEX_VERDICT_SCHEMA: &str = r#"{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "reply": {"type": "string", "enum": ["none", "finding", "ask"]},
+    "kind": {"type": "string"},
+    "summary": {"type": "string"},
+    "recommendation": {"type": "string"},
+    "plan_should_change": {"type": "boolean"},
+    "tell_human": {"type": "string"}
+  },
+  "required": ["reply", "kind", "summary", "recommendation", "plan_should_change", "tell_human"]
+}"#;
+
+/// What each verdict field means, for engines whose structured output does
+/// not carry field descriptions to the model.
+fn field_guide() -> String {
+    let v: serde_json::Value = serde_json::from_str(VERDICT_SCHEMA).expect("schema is JSON");
+    let mut s = String::from(
+        "\n\nAnswer fields (use an empty string, or false, for a field that does not apply):",
+    );
+    if let Some(props) = v["properties"].as_object() {
+        for (name, p) in props {
+            let d = p["description"].as_str().unwrap_or("");
+            s.push_str(&format!("\n- {name}: {d}"));
+        }
+    }
+    s
+}
+
+/// Judges with a headless coding-agent run in the project folder: Claude
+/// Code or Codex, as the project's ambassador settings say. Either way the
+/// run may only read the project, loads none of the user's hooks or MCP
+/// servers, and must answer in the verdict structure.
+pub struct AgentJudge {
     pub cfg: AmbassadorConfig,
     pub root: PathBuf,
 }
 
-impl Judge for ClaudeJudge {
+impl AgentJudge {
+    /// The command line for one judging run, and the files it writes its
+    /// answer to, if any.
+    fn command(&self, scratch: &Path) -> Result<tokio::process::Command> {
+        let mut cmd = tokio::process::Command::new(self.cfg.command());
+        cmd.current_dir(&self.root);
+        match self.cfg.engine {
+            Engine::Claude => {
+                cmd.args(["-p", "--model", self.cfg.model().unwrap_or("sonnet")]);
+                cmd.args([
+                    "--restricted",
+                    "--strict-mcp-config",
+                    "--tools=Read,Grep,Glob",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--no-session-persistence",
+                    "--output-format",
+                    "json",
+                    "--json-schema",
+                    VERDICT_SCHEMA,
+                    "--append-system-prompt",
+                    &rules(self.cfg.instructions.as_deref()),
+                ]);
+            }
+            Engine::Codex => {
+                let schema = scratch.join("schema.json");
+                std::fs::write(&schema, CODEX_VERDICT_SCHEMA)?;
+                cmd.arg("exec");
+                if let Some(m) = self.cfg.model() {
+                    cmd.args(["--model", m]);
+                }
+                cmd.args(codex_isolation())
+                    .arg("--output-schema")
+                    .arg(&schema)
+                    .arg("--output-last-message")
+                    .arg(scratch.join("answer.json"))
+                    .arg("-");
+            }
+        }
+        Ok(cmd)
+    }
+
+    fn prompt(&self, prompt: String) -> String {
+        match self.cfg.engine {
+            Engine::Claude => prompt,
+            // Codex has no separate system prompt flag for exec: the rules
+            // go first in the prompt.
+            Engine::Codex => format!(
+                "{}{}\n\n---\n\n{prompt}",
+                rules(self.cfg.instructions.as_deref()),
+                field_guide()
+            ),
+        }
+    }
+}
+
+/// Flags that keep a Codex judging run read-only, unattended and apart from
+/// the user's own Codex setup.
+fn codex_isolation() -> Vec<&'static str> {
+    vec![
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        // Leaves out the user's config.toml, and with it their MCP servers;
+        // a `-c mcp_servers={}` override would merge, not replace.
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--disable",
+        "hooks",
+        "--color",
+        "never",
+        "-c",
+        "approval_policy=\"never\"",
+        "-c",
+        "model_reasoning_effort=\"low\"",
+    ]
+}
+
+impl Judge for AgentJudge {
     async fn judge(&self, prompt: String) -> Result<Judged> {
         use tokio::io::AsyncWriteExt;
-        let mut child = tokio::process::Command::new(&self.cfg.command)
-            .current_dir(&self.root)
-            .args([
-                "-p",
-                "--model",
-                &self.cfg.model,
-                "--restricted",
-                "--strict-mcp-config",
-                "--tools=Read,Grep,Glob",
-                "--permission-mode",
-                "dontAsk",
-                "--no-session-persistence",
-                "--output-format",
-                "json",
-                "--json-schema",
-                VERDICT_SCHEMA,
-                "--append-system-prompt",
-                &rules(self.cfg.instructions.as_deref()),
-            ])
+        let scratch = tempfile::tempdir()?;
+        let prompt = self.prompt(prompt);
+        let mut child = self
+            .command(scratch.path())?
             .env("NOOSPHERE_HEADLESS", "1")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .with_context(|| format!("starting `{}`", self.cfg.command))?;
+            .with_context(|| format!("starting `{}`", self.cfg.command()))?;
         let mut stdin = child.stdin.take().context("no stdin")?;
         stdin.write_all(prompt.as_bytes()).await?;
         drop(stdin);
@@ -173,13 +270,30 @@ impl Judge for ClaudeJudge {
             };
             bail!(
                 "`{}` exited with {}: {}",
-                self.cfg.command,
+                self.cfg.command(),
                 out.status,
                 cut(msg.trim(), 300)
             );
         }
-        parse_output(&out.stdout)
+        match self.cfg.engine {
+            Engine::Claude => parse_output(&out.stdout),
+            Engine::Codex => {
+                let answer = std::fs::read(scratch.path().join("answer.json"))
+                    .context("the Codex run wrote no answer")?;
+                parse_codex_answer(&answer)
+            }
+        }
     }
+}
+
+/// Reads the final message of a `codex exec --output-schema` run.
+pub fn parse_codex_answer(answer: &[u8]) -> Result<Judged> {
+    let verdict = serde_json::from_slice(answer)
+        .context("the Codex run's answer does not match the verdict structure")?;
+    Ok(Judged {
+        verdict,
+        cost_usd: None,
+    })
 }
 
 /// Reads the JSON that `claude -p --output-format json` prints.
@@ -682,9 +796,9 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let judge = ClaudeJudge {
+        let judge = AgentJudge {
             cfg: AmbassadorConfig {
-                command: fake.to_string_lossy().into_owned(),
+                command: Some(fake.to_string_lossy().into_owned()),
                 ..Default::default()
             },
             root: dir.path().to_owned(),
@@ -695,9 +809,9 @@ mod tests {
         );
 
         std::fs::write(&fake, "#!/bin/sh\nsleep 5\n").unwrap();
-        let slow = ClaudeJudge {
+        let slow = AgentJudge {
             cfg: AmbassadorConfig {
-                command: fake.to_string_lossy().into_owned(),
+                command: Some(fake.to_string_lossy().into_owned()),
                 timeout_secs: 1,
                 ..Default::default()
             },
@@ -705,5 +819,38 @@ mod tests {
         };
         let err = slow.judge("hi".into()).await.unwrap_err().to_string();
         assert!(err.contains("no answer within 1 s"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn runs_codex_and_reads_its_last_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("fake-codex");
+        // Writes the answer where --output-last-message says, and records
+        // the prompt it was given on stdin.
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\ncat > {}/prompt.txt\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output-last-message ] && out=$2; shift; done\n\
+                 echo '{{\"reply\":\"finding\",\"kind\":\"incompatibility\",\"summary\":\"s\",\"recommendation\":\"\",\"plan_should_change\":true,\"tell_human\":\"\"}}' > \"$out\"\n",
+                dir.path().display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let judge = AgentJudge {
+            cfg: AmbassadorConfig {
+                engine: Engine::Codex,
+                command: Some(fake.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+            root: dir.path().to_owned(),
+        };
+        let v = judge.judge("the message".into()).await.unwrap().verdict;
+        assert_eq!(v.reply, Reply::Finding);
+        assert_eq!(v.plan_should_change, Some(true));
+        let prompt = std::fs::read_to_string(dir.path().join("prompt.txt")).unwrap();
+        assert!(prompt.starts_with("You are the headless Noosphere ambassador"));
+        assert!(prompt.contains("- plan_should_change:") && prompt.ends_with("the message"));
     }
 }
