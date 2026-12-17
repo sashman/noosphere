@@ -129,6 +129,7 @@ impl Connection {
                     name: project.display_name(),
                     purpose: project.purpose.clone(),
                     repos: project.repo.iter().cloned().collect(),
+                    uses: project.uses.clone(),
                     owner: project.owner.clone(),
                 },
                 layers,

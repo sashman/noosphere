@@ -158,8 +158,7 @@ impl Mesh {
         let key = approval_key(what);
         match state.as_deref() {
             None => {
-                let schema =
-                    ElicitationSchema::from_type::<Approval>().map_err(|e| e.to_string())?;
+                let schema = approval_schema()?;
                 let mut requests = InputRequests::new();
                 requests.insert(
                     "approval".into(),
@@ -237,8 +236,16 @@ impl Mesh {
             window,
             answered.len()
         );
+        let missing = n.saturating_sub(answered.len());
+        if missing > 0 {
+            out.push_str(&format!(
+                " {missing} did not answer in time, perhaps because a person has to approve their reply; a late reply reaches you at a pause. Tell your human the intent is not confirmed by everyone it reached."
+            ));
+        }
         if shown.is_empty() {
-            out.push_str(" Nobody raised anything; go ahead.");
+            if missing == 0 {
+                out.push_str(" Nobody raised anything; go ahead.");
+            }
             return Ok(out);
         }
         out.push_str("\n\n");
@@ -381,10 +388,33 @@ async fn approve(peer: &Peer<RoleServer>, sends: SessionSends, what: &str) -> Re
     if sends == SessionSends::Allow {
         return Ok(());
     }
-    match peer
-        .elicit_with_timeout::<Approval>(approval_message(what), Some(APPROVAL_TIMEOUT))
-        .await
+    if !peer
+        .supported_elicitation_modes()
+        .contains(&rmcp::service::ElicitationMode::Form)
     {
+        return Err(approval_failed(ElicitationError::CapabilityNotSupported));
+    }
+    let answer = peer
+        .create_elicitation_with_timeout(
+            ElicitRequestParams::FormElicitationParams {
+                meta: None,
+                message: approval_message(what),
+                requested_schema: approval_schema()?,
+            },
+            Some(APPROVAL_TIMEOUT),
+        )
+        .await
+        .map_err(|e| approval_failed(ElicitationError::Service(e)))?;
+    let approval = match answer.action {
+        rmcp::model::ElicitationAction::Accept => answer
+            .content
+            .and_then(|v| serde_json::from_value::<Approval>(v).ok())
+            .ok_or(ElicitationError::NoContent),
+        rmcp::model::ElicitationAction::Decline => Err(ElicitationError::UserDeclined),
+        // Cancel, and any answer this server does not know, is a no.
+        _ => Err(ElicitationError::UserCancelled),
+    };
+    match approval.map(Some) {
         Ok(Some(Approval { send: true })) => Ok(()),
         Ok(_) => Err(
             "Not sent: the human did not tick send. Do not send it another way; ask them what they want instead."
@@ -398,10 +428,24 @@ async fn approve(peer: &Peer<RoleServer>, sends: SessionSends, what: &str) -> Re
             "Not sent: session-sends is \"ask\", and this client cannot show the approval dialog. Tell the human; they can set \"session-sends\": \"allow\" in .noosphere.json."
                 .into(),
         ),
-        Err(e) => Err(format!(
-            "Not sent: the approval dialog failed ({e}). Tell the human."
-        )),
+        Err(e) => Err(approval_failed(e)),
     }
+}
+
+fn approval_failed(e: ElicitationError) -> String {
+    match e {
+        ElicitationError::CapabilityNotSupported => "Not sent: session-sends is \"ask\", and this client cannot show the approval dialog. Tell the human; they can set \"session-sends\": \"allow\" in .noosphere.json.".into(),
+        e => format!("Not sent: the approval dialog failed ({e}). Tell the human."),
+    }
+}
+
+/// The approval form. Only `type`, `properties` and `required`: Codex
+/// refuses a form whose schema carries anything else, such as a title.
+fn approval_schema() -> Result<ElicitationSchema, String> {
+    let mut schema = ElicitationSchema::from_type::<Approval>().map_err(|e| e.to_string())?;
+    schema.title = None;
+    schema.description = None;
+    Ok(schema)
 }
 
 /// Turns a tool outcome into a tool result: text on success, an error

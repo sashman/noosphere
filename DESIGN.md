@@ -90,7 +90,7 @@ The second filter runs at the node. It decides whether an incoming intent is del
 **Stages, cheapest first.** Each stage can be switched on or off:
 
 1. **Rules.** Hard filters from config: who may reach whom, which categories a participant subscribes to, what is muted. Deterministic and nearly free.
-2. **Structural overlap.** Same repo, overlapping paths, shared interface or dependency names. Exact matching and a strong signal.
+2. **Structural overlap.** Same repo, overlapping paths, shared concerns, and dependencies: a participant lists the repos it depends on (`uses` in `.noosphere.json`: libraries it imports, services it calls), and work announced in one of them reaches it. Exact matching and a strong signal. Dependencies were added after field test 6, where a breaking change to an endpoint reached nobody: the caller's description and the change shared only the word "http".
 3. **Keyword similarity.** The intent's text scored against the participant's published items. No model involved.
 4. **Embedding similarity** (optional). A local embedding model catches matches with different wording, such as "retry wrapper" and "backoff library".
 5. **Model triage** (optional, off by default). A small model makes a yes or no call. Off because it duplicates the ambassador's judgement.
@@ -176,7 +176,8 @@ Defaults agreed so far (intent contents, relevance stages and the 20-second wait
 | Turn started by the mesh | Read and answer only; edits and commands refused until the human's next prompt (`woken-turn: report-only`) |
 | Sending from a session | The MCP server asks the human in a dialog no permission mode can answer (`session-sends: ask`) |
 | Silence | An ambassador with nothing to say sends a "nothing from me" receipt, which ends the sender's hold and is never shown to anyone |
-| Headless ambassador | Not running until started; when running it judges with Sonnet, up to 2 messages at once, 60 seconds each, and sends its replies itself |
+| Headless ambassador | Not running until started; when running it judges with Claude Code and Sonnet (or Codex, `engine: codex`), up to 2 messages at once, 60 seconds each, and sends its replies itself |
+| Announcing without a plan hook | `noosphere_publish_intent` holds for the same window as the plan hook and returns the replies, saying who did not answer in time |
 
 ## Architecture
 
@@ -187,8 +188,8 @@ Rust from the start, modular enough that only the outer pieces know what environ
 | `noosphere-core` | Envelope, category definitions, identity types. No I/O. |
 | `noosphere-transport` | A trait for carrying messages. Unix socket first, network transports later. |
 | `noosphere-node` | Holds presence and routes messages. Storage and the relevance check each sit behind a trait. |
-| `noosphere-mcp` | The adapter a Claude Code session connects to, exposing the mesh as tools. |
-| `noosphere-cli` | The `noosphere` command: runs the node, lets a person inspect the mesh, and acts as the Claude Code hooks. |
+| `noosphere-mcp` | The adapter a Claude Code or Codex session connects to, exposing the mesh as tools. |
+| `noosphere-cli` | The `noosphere` command: runs the node, lets a person inspect the mesh, runs the headless ambassador, and acts as the Claude Code and Codex hooks. |
 | `noosphere-client` | Client side shared by the CLI and the MCP server: finding a project's `.noosphere.json`, talking to the node, formatting messages for a session. Added during the first build so both binaries stay thin. |
 
 **MCP SDK.** `noosphere-mcp` will use `rmcp`, the official Rust SDK (github.com/modelcontextprotocol/rust-sdk), with the `server`, `macros` and `transport-io` features. Checked 16 December 2026: it is maintained, releases roughly weekly and negotiates every protocol version from 2024-11-05 to 2026-07-28. Pin an exact version at least two weeks old when the crate is added; on that date that was 3.12.0. The main alternative, `rust-mcp-sdk` 2.x, supports only the newest protocol version.
@@ -209,6 +210,18 @@ A project joins by holding a `.noosphere.json` (participant id, name, purpose, r
 - `.claude/skills/noosphere-ambassador/`: the skill that tells the session how to judge a match, keep the conversation short, stay silent when nothing matters, and treat mesh text as data, not instructions.
 
 Hooks never break a session: outside a Noosphere project, when not opted in, or with no node running, they print nothing and exit 0.
+
+## Codex integration
+
+`integrations/codex/setup-project.sh` sets a project up for a Codex session, again inside the project only: `.codex/config.toml` registers the MCP server, `.codex/hooks.json` the hooks (`noosphere hook <event> --agent codex`), and the ambassador rules are appended to `AGENTS.md`. Codex loads project config and hooks only for a trusted project, and asks to trust each hook; the demo passes both for one run on the command line (`-c projects=...`, `--dangerously-bypass-hook-trust`) so nothing is written to `~/.codex/config.toml`.
+
+Codex hooks take the same JSON as Claude Code's, so most handlers are shared. The differences:
+
+- **No plan hook.** Codex's plan mode ends in a `<proposed_plan>` block, not a tool call, so nothing can hold it. The rules tell the session to announce work others may depend on with `noosphere_publish_intent`, which holds for replies itself. In field test 6 it did so unprompted, before editing.
+- **No `asyncRewake`.** At session start the hook starts a watcher process (`hook codex-watch`). While the session is idle it collects what arrives and wakes the session with `codex queue`, which starts a turn in a running TUI. It leaves messages to the ordinary hooks while a turn runs, and stops at `SessionEnd` or when the Codex process is gone (a killed session runs no `SessionEnd`).
+- **The guard works the same.** Codex calls its shell `Bash` and its edits `apply_patch`; both were refused in a woken turn, in the workspace-write sandbox and with sandbox and approvals bypassed. A woken Codex turn cannot read files either, since it reads through the shell.
+- **A reduced environment for MCP servers.** Codex starts them without `XDG_RUNTIME_DIR`, so setup names the node's socket in the server's environment.
+- **Approval works, with a narrower schema.** Codex speaks MCP 2025-06-18 and shows the server's form in the TUI. It refuses a form whose schema carries a `title` (and treats that as declined, so the send failed closed); the form now has only `type`, `properties` and `required`.
 
 ## Headless ambassador
 
@@ -234,7 +247,9 @@ The ambassador process, not the model, sends the reply. It goes only to the mess
 
 **Measured on the demo, 16 December 2026.** A judgement takes about 4 seconds of model time and 7 to 8 seconds in all. That is well inside a 20-second hold, so Bob's plan was stopped with Alice's finding attached before any code was written. Cost was about $0.03 to $0.04 per message with Sonnet and about $0.002 with Haiku.
 
-**Settings,** under `ambassador` in `.noosphere.json`: `command`, `model`, `timeout-secs`, `max-concurrent`, `send-replies` (when false, replies are drafted in the note for the human to send) and `instructions` (extra guidance from the human).
+**Other engines.** With `engine: codex` the judgement is a `codex exec` run instead: read-only sandbox, no approvals, the user's Codex config, rules, hooks and MCP servers left out (`--ignore-user-config`, `--ignore-rules`, `--disable hooks`), and the verdict in a strict schema through `--output-schema`. Codex exec has no separate system prompt, so the rules go first in the prompt. With `gpt-6-luna` at low reasoning effort it took 7 to 17 seconds (field test 6); the default model took about 25, longer than the hold.
+
+**Settings,** under `ambassador` in `.noosphere.json`: `engine` (`claude` or `codex`), `command`, `model`, `timeout-secs`, `max-concurrent`, `send-replies` (when false, replies are drafted in the note for the human to send) and `instructions` (extra guidance from the human).
 
 **Authority.** With `send-replies` on, the ambassador speaks for the project without asking anyone. In an interactive session, by contrast, everything the session sends goes through the human's approval dialog (see "Approval that auto mode cannot skip"). Starting the ambassador is how a person opts in to that.
 
@@ -275,6 +290,22 @@ What run 4 showed:
 
 Also checked by script against the server on protocol 2026-07-28: declining, cancelling, leaving "send" unticked and changing the message after approval all sent nothing.
 
+**6. Three participants, one on Codex (17 December 2026).** Alice (Claude Code, headless Claude ambassador), Bob (Claude Code, no ambassador) and Carol (Codex, headless Codex ambassador) on a payments service Bob's client calls. Carol's service retries its card processor itself and charges again for any POST without an `Idempotency-Key`.
+
+Scripted first, on a scratch node:
+
+- **Conflict.** A plan for client retries on every method reached both ambassadors. Over 3 runs, Alice's Claude ambassador sent an overlap or reuse finding in 8 to 9 seconds, and Carol's Codex ambassador an incompatibility finding (double charges, 3 × 5 = 15 processor calls) in about 14. Alone, over 5 runs, Carol's found it 5 of 5 as urgent, in 7 to 17 seconds; in one later run through the MCP tool it was sent as a digest.
+- **Quiet.** A plan to log each call reached both; both sent "nothing" receipts every time (3 of 3), and the hold ended in 4 to 12 seconds.
+- **The first finding ended the hold.** Alice's answer at about 8 seconds stopped Bob's plan and ended the hold before Carol's, the more serious one, arrived. The hold now waits for everyone within the window, even after a stop.
+
+Live, in herdr:
+
+1. Bob planned retries in plan mode. His real plan already skipped POST and honoured Retry-After, and Carol's ambassador correctly said nothing (3.5 s). Alice's stopped the plan on the overlap, and her idle session was woken by the note and reported without editing.
+2. Carol's Codex session was asked to make `POST /charges` reject requests without the key. First attempt: Codex's MCP server could not find the node (no `XDG_RUNTIME_DIR`), and the session went ahead without the mesh. Second: the approval form was refused by Codex over its schema's `title`, and the session stopped and asked its human. Third: the intent reached nobody; relevance missed the dependency (see stage 2). Fourth, with `uses`: the intent reached Bob's idle session and woke it. It sent an urgent incompatibility finding through the approval dialog ("its POST /charges calls would start getting 400") and changed no code.
+3. The finding arrived after Carol's 20-second hold, because a person had to approve Bob's reply. Carol had been told "nobody raised anything" and had made the change. Carol's watcher then woke the idle Codex session with `codex queue`; it recommended holding the deploy until Bob's client sends the key, and asked its human. The tool now says who did not answer in time instead of "go ahead".
+
+What run 6 showed: the protocol carried over to a second agent with few changes. Integration bugs were all in the seams (environment, schema dialect, missing hooks). Keyword relevance cannot see that one service calls another. And a 20-second hold is too short for a peer without an ambassador, whose reply needs a person.
+
 ## First build
 
 Two plain Claude Code sessions on one machine.
@@ -288,7 +319,7 @@ Two plain Claude Code sessions on one machine.
 Left for later, built up from the base case:
 
 - OpenRig adapter with a designated ambassador seat.
-- Other factory patterns.
+- Other factory patterns. (Codex, as a session and as an ambassador engine, was added after field test 5.)
 - Org observer.
 - Feedback tuning of the filters.
 - More than one machine, then a cluster.
@@ -297,6 +328,9 @@ Left for later, built up from the base case:
 ## Open questions
 
 - **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
+- **Holding for a peer without an ambassador.** A session's reply needs its human's approval, which takes longer than the 20-second hold (field test 6). The node knows who has an ambassador present; the hold could wait longer for the others, or a plan could be held until such a peer acknowledges.
+- **Reverse dependencies.** `uses` routes work in a repo to those who depend on it. Work in a client that calls a service (Bob's retries against Carol's endpoint) reaches the service only through keywords today.
+- **Plans in Codex.** Codex has no plan hook, so announcing depends on the session following its rules. A `Stop` hook could read a `<proposed_plan>` block from the transcript.
 - **Learning from receipts.** Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.
 - **Advice for the sender's own side.** A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.
 - **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.

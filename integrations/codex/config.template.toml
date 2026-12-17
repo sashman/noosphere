@@ -3,6 +3,9 @@
 [mcp_servers.noosphere]
 command = "NOOSPHERE_MCP_BIN"
 args = ["--project", "PROJECT_DIR"]
+# Codex starts MCP servers with a reduced environment (no XDG_RUNTIME_DIR),
+# so the node's socket is named here.
+env = { NOOSPHERE_SOCKET = "NODE_SOCKET" }
 # Every sending tool asks the human itself, in a dialog Codex shows for the
 # server, so Codex's own per-call approval would only ask twice.
 default_tools_approval_mode = "approve"

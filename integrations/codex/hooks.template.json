@@ -13,7 +13,7 @@
       { "hooks": [ { "type": "command", "command": "NOOSPHERE_BIN hook guard --agent codex", "timeout": 5 } ] }
     ],
     "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "NOOSPHERE_BIN hook session-end --agent codex", "timeout": 5 } ] }
+      { "hooks": [ { "type": "command", "command": "NOOSPHERE_BIN hook session-end --agent codex", "timeout": 3 } ] }
     ]
   }
 }

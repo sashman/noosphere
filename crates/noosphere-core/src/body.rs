@@ -26,6 +26,10 @@ pub struct Presence {
     /// Repositories it works in.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// Repositories it depends on: libraries it imports, services it
+    /// calls. Work announced in one of them reaches it.
+    #[serde(default)]
+    pub uses: Vec<String>,
     /// The person who owns it, if they choose to say.
     #[serde(default)]
     pub owner: Option<String>,

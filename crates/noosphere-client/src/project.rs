@@ -22,6 +22,10 @@ pub struct ProjectConfig {
     /// The repository this project is, as others would name it.
     #[serde(default)]
     pub repo: Option<String>,
+    /// Repositories this project depends on (libraries, services it calls),
+    /// so that changes announced there reach it.
+    #[serde(default)]
+    pub uses: Vec<String>,
     #[serde(default)]
     pub owner: Option<String>,
     /// The instance layer of settings.

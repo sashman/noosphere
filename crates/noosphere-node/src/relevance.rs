@@ -44,6 +44,8 @@ pub trait Relevance: Send + Sync {
 pub struct Staged {
     /// Score for working in the same repository.
     pub same_repo: f32,
+    /// Score for depending on the repository the work is in.
+    pub uses_repo: f32,
     /// Score for touching overlapping paths in the same repository.
     pub path_overlap: f32,
     /// Score for each shared concern.
@@ -60,6 +62,7 @@ impl Default for Staged {
     fn default() -> Self {
         Self {
             same_repo: 0.3,
+            uses_repo: 0.3,
             path_overlap: 0.3,
             shared_concern: 0.3,
             strong_term: 0.2,
@@ -73,6 +76,8 @@ impl Default for Staged {
 #[derive(Default)]
 struct Facets {
     repos: BTreeSet<String>,
+    /// Repositories depended on, from presence.
+    uses: BTreeSet<String>,
     /// (repo, path) pairs; repo may be empty when not given.
     paths: BTreeSet<(String, String)>,
     concerns: BTreeSet<String>,
@@ -246,6 +251,9 @@ impl Facets {
         for r in &p.repos {
             self.repos.insert(norm_repo(r));
         }
+        for r in &p.uses {
+            self.uses.insert(norm_repo(r));
+        }
         if let Some(purpose) = &p.purpose {
             terms(purpose, &mut self.strong);
         }
@@ -317,6 +325,11 @@ impl Relevance for Staged {
                     reasons.push(format!("paths overlap: {}", list(shared_paths, 3)));
                 }
             }
+            let used: Vec<String> = mine.repos.intersection(&theirs.uses).cloned().collect();
+            if !used.is_empty() {
+                score += self.uses_repo;
+                reasons.push(format!("depends on: {}", list(used, 2)));
+            }
             let concerns: Vec<String> = mine
                 .concerns
                 .intersection(&theirs.concerns)
@@ -383,8 +396,34 @@ mod tests {
             name: "x".into(),
             purpose: None,
             repos: repos.iter().map(|s| s.to_string()).collect(),
+            uses: vec![],
             owner: None,
         }
+    }
+
+    #[test]
+    fn work_in_a_repo_reaches_those_who_use_it() {
+        let carol = env(
+            "carol",
+            &Intent {
+                summary: "Require Idempotency-Key on every POST /charges".into(),
+                repo: Some("github.com/example/payments-service".into()),
+                paths: vec!["src/payments/api.py".into()],
+                plan: None,
+            },
+            &[],
+        );
+        let mut bob = presence(&["github.com/example/orders-api"]);
+        bob.purpose = Some("The orders API and the HTTP client it uses".into());
+        let quiet = score_for(&carol, &bob, &[]);
+        assert!(quiet.score < 0.25, "{quiet:?}");
+        bob.uses = vec!["https://github.com/example/payments-service.git".into()];
+        let s = score_for(&carol, &bob, &[]);
+        assert!(s.score >= 0.25, "{s:?}");
+        assert!(
+            s.reasons.iter().any(|r| r.starts_with("depends on")),
+            "{s:?}"
+        );
     }
 
     fn bob_intent() -> Envelope {

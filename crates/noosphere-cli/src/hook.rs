@@ -92,7 +92,7 @@ pub async fn run(event: Event, agent: Agent) -> Result<()> {
             if agent == Agent::Codex {
                 start_codex_watcher(&input);
             }
-            session_start(&project).await
+            session_start(&project, agent).await
         }
         Event::SessionEnd => {
             if let Some(session) = input["session_id"].as_str() {
@@ -143,7 +143,7 @@ pub async fn run(event: Event, agent: Agent) -> Result<()> {
     Ok(())
 }
 
-async fn session_start(project: &ProjectConfig) -> Result<()> {
+async fn session_start(project: &ProjectConfig, agent: Agent) -> Result<()> {
     let mut conn = match Connection::open(project).await {
         Ok(c) => c,
         Err(e) => {
@@ -161,9 +161,19 @@ async fn session_start(project: &ProjectConfig) -> Result<()> {
     if !resolved.config.participate {
         return Ok(());
     }
+    let announce = match agent {
+        Agent::Claude => format!(
+            "When you finish a plan, it is published to the mesh as an intent and held up to {} s for replies.",
+            resolved.config.wait_window_secs
+        ),
+        Agent::Codex => format!(
+            "Before starting work others may build too or depend on, announce it with the `noosphere_publish_intent` tool; it waits up to {} s for replies and returns them.",
+            resolved.config.wait_window_secs
+        ),
+    };
     let mut text = format!(
-        "Noosphere: this session is on the mesh as `{}`. When you finish a plan, it is published to the mesh as an intent and held up to {} s for replies. Messages from other factories arrive at pause points; handle them with the noosphere-ambassador skill. The `noosphere` MCP tools reply, ask and raise findings.",
-        project.participant, resolved.config.wait_window_secs
+        "Noosphere: this session is on the mesh as `{}`. {announce} Messages from other factories arrive at pause points; handle them with the noosphere-ambassador rules. Use the `noosphere` MCP tools (status, inbox, recent, ask, finding, acknowledge) to reach the mesh, not the `noosphere` command, which cannot reach the node from a sandbox.",
+        project.participant
     );
     if ambassador_present(project).await {
         text.push_str(" A headless ambassador is answering the mesh for this project: intents and asks from others go to it, and you get its notes. Do not answer those peers again yourself.");
@@ -395,6 +405,9 @@ fn start_codex_watcher(input: &Value) {
     };
     let err = out.try_clone();
     let mut cmd = std::process::Command::new(exe);
+    if let Some(pid) = codex_ancestor() {
+        cmd.env("NOOSPHERE_CODEX_PID", pid.to_string());
+    }
     cmd.args(["hook", "codex-watch", "--agent", "codex"])
         .stdin(std::process::Stdio::piped())
         .stdout(out)
@@ -407,6 +420,25 @@ fn start_codex_watcher(input: &Value) {
     {
         let _ = stdin.write_all(input.to_string().as_bytes());
     }
+}
+
+/// The nearest ancestor process that is Codex, if it can be found: the
+/// session the hook runs for. A watcher stops once it is gone, since a
+/// session that is killed never runs its SessionEnd hook.
+fn codex_ancestor() -> Option<u32> {
+    let mut pid = std::os::unix::process::parent_id();
+    for _ in 0..8 {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let (name, rest) = stat.split_once(") ")?;
+        if name.rsplit_once('(')?.1.starts_with("codex") {
+            return Some(pid);
+        }
+        pid = rest.split_whitespace().nth(1)?.parse().ok()?;
+        if pid <= 1 {
+            return None;
+        }
+    }
+    None
 }
 
 /// Watches a Codex session for as long as it runs. While the session is
@@ -424,9 +456,13 @@ async fn codex_watch(project: &ProjectConfig, input: &Value) -> Result<()> {
     if read_ms(&idle_file(session)) == 0 {
         write_state(&idle_file(session), &started.to_string());
     }
+    let codex: Option<u32> = std::env::var("NOOSPHERE_CODEX_PID")
+        .ok()
+        .and_then(|p| p.parse().ok());
     let still_mine = || {
         std::fs::read_to_string(watch_file(session)).is_ok_and(|s| s == me)
             && !end_file(session).exists()
+            && codex.is_none_or(|pid| Path::new(&format!("/proc/{pid}")).exists())
     };
     let idle = || read_ms(&idle_file(session)) >= read_ms(&turn_file(session));
     let mut conn = loop {

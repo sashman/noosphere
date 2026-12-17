@@ -53,6 +53,7 @@ async fn join(dialer: &MemoryDialer, who: &str, participate: bool) -> C {
                 name: format!("{who}'s session"),
                 purpose: None,
                 repos: vec![],
+                uses: vec![],
                 owner: None,
             },
             layers,

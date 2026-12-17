@@ -18,8 +18,12 @@ done
 if grep -q "noosphere: start" "$project/AGENTS.md" 2>/dev/null; then
   echo "AGENTS.md already has the Noosphere section; update it by hand" >&2; exit 1
 fi
+# The same default the noosphere command uses.
+if [ -n "${NOOSPHERE_SOCKET:-}" ]; then socket=$NOOSPHERE_SOCKET
+elif [ -n "${XDG_RUNTIME_DIR:-}" ]; then socket=$XDG_RUNTIME_DIR/noosphere/node.sock
+else socket=${TMPDIR:-/tmp}/noosphere-$(id -un)/node.sock; fi
 mkdir -p "$project/.codex"
-sed "s|NOOSPHERE_MCP_BIN|$mcp|; s|PROJECT_DIR|$project|" "$here/config.template.toml" > "$project/.codex/config.toml"
+sed "s|NOOSPHERE_MCP_BIN|$mcp|; s|PROJECT_DIR|$project|; s|NODE_SOCKET|$socket|" "$here/config.template.toml" > "$project/.codex/config.toml"
 sed "s|NOOSPHERE_BIN|$bin|g" "$here/hooks.template.json" > "$project/.codex/hooks.json"
 { [ -s "$project/AGENTS.md" ] && echo; cat "$here/AGENTS.template.md"; } >> "$project/AGENTS.md"
 echo "Set up $project for Codex"
