@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use noosphere_client::{Connection, ProjectConfig, format};
-use noosphere_core::{Intent, Recipient};
+use noosphere_core::{Intent, Recipient, WokenTurn};
 use noosphere_transport::protocol::Delivered;
 use serde_json::{Value, json};
 
@@ -29,6 +29,9 @@ pub enum Event {
     /// After a turn, in the background (`asyncRewake`): waits while the
     /// session is idle and wakes it when a message from the mesh arrives.
     Watch,
+    /// Before every tool call: in a turn that mesh messages started while
+    /// the session was idle, refuses tools that change files or run commands.
+    Guard,
 }
 
 fn read_input() -> Result<Value> {
@@ -71,11 +74,21 @@ pub async fn run(event: Event) -> Result<()> {
         Event::SessionStart => session_start(&project).await,
         Event::UserPromptSubmit => {
             if let Some(session) = input["session_id"].as_str() {
-                mark_turn(session);
+                // A wake-up that arrives as a prompt is not the human's turn.
+                let woken = input["prompt"]
+                    .as_str()
+                    .is_some_and(|p| p.contains(WAKE_NOTE));
+                if !woken {
+                    mark_turn(session);
+                }
             }
             deliver(&project, &input, "UserPromptSubmit").await
         }
         Event::Watch => watch(&project, &input).await,
+        Event::Guard => {
+            guard(&input);
+            Ok(())
+        }
         Event::Stop => {
             if input["stop_hook_active"].as_bool() == Some(true) {
                 return Ok(());
@@ -183,6 +196,10 @@ fn turn_file(session: &str) -> PathBuf {
     state_file(session).with_extension("turn")
 }
 
+fn wake_file(session: &str) -> PathBuf {
+    state_file(session).with_extension("wake")
+}
+
 fn watch_file(session: &str) -> PathBuf {
     state_file(session).with_extension("watch")
 }
@@ -249,13 +266,63 @@ async fn watch(project: &ProjectConfig, input: &Value) -> Result<()> {
             // Only "nothing from me" receipts: collected, and not worth waking for.
             continue;
         }
+        let report_only = resolved.config.woken_turn == WokenTurn::ReportOnly;
+        if report_only {
+            write_state(&wake_file(session), &noosphere_client::now_ms().to_string());
+        }
         eprintln!(
-            "{}\nThese arrived while the session was idle, so they started this turn. Handle them with the noosphere-ambassador skill and tell your human briefly; do not start other work.",
-            format::for_session(&items)
+            "{}\n{WAKE_NOTE}, so they started this turn. Handle them with the noosphere-ambassador skill and tell your human briefly; do not start other work.{}",
+            format::for_session(&items),
+            if report_only {
+                " Until your human's next prompt you may read and use the noosphere tools, but tools that change files or run commands are refused."
+            } else {
+                ""
+            }
         );
         std::process::exit(2);
     }
     Ok(())
+}
+
+/// Opens the text a wake-up puts in front of the session.
+const WAKE_NOTE: &str = "These arrived from the mesh while the session was idle";
+
+/// Tools a turn the mesh started may still use: they read, load skills or
+/// answer through the mesh, where the approval dialog guards each send.
+fn allowed_when_woken(tool: &str) -> bool {
+    matches!(
+        tool,
+        "Read" | "Grep" | "Glob" | "LS" | "TodoWrite" | "ToolSearch" | "Skill"
+    ) || tool.starts_with("mcp__noosphere__")
+}
+
+/// Whether the session's current turn was started by the mesh: a wake-up
+/// came after the human's last prompt.
+fn woken_turn(session: &str) -> bool {
+    let woke = read_ms(&wake_file(session));
+    woke > 0 && woke >= read_ms(&turn_file(session))
+}
+
+/// Refuses a tool call in a turn the mesh started, unless the tool is one
+/// that only reads or answers. Reads two small files and nothing else, so it
+/// is cheap enough to run before every tool call.
+fn guard(input: &Value) {
+    let (Some(session), Some(tool)) = (input["session_id"].as_str(), input["tool_name"].as_str())
+    else {
+        return;
+    };
+    if allowed_when_woken(tool) || !woken_turn(session) {
+        return;
+    }
+    emit(json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": format!(
+                "Noosphere: this turn was started by messages from the mesh, not by your human, so `{tool}` is refused. Tell your human what arrived and what you would do, then stop; they can ask you to go ahead."
+            ),
+        }
+    }));
 }
 
 fn kept_file(session: &str) -> PathBuf {
@@ -471,6 +538,27 @@ mod tests {
         assert_eq!(summary_of(plan), "Add a retry wrapper to the HTTP client");
         assert_eq!(paths_in(plan, &dir), ["Cargo.toml", "src/http/retry.rs"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_woken_turn_lasts_until_the_next_prompt() {
+        let session = format!("guard-test-{}", std::process::id());
+        let _ = std::fs::remove_file(wake_file(&session));
+        mark_turn(&session);
+        assert!(!woken_turn(&session));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        write_state(
+            &wake_file(&session),
+            &noosphere_client::now_ms().to_string(),
+        );
+        assert!(woken_turn(&session));
+        assert!(allowed_when_woken("Read") && allowed_when_woken("mcp__noosphere__ask"));
+        assert!(!allowed_when_woken("Edit") && !allowed_when_woken("Bash"));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        mark_turn(&session);
+        assert!(!woken_turn(&session));
+        let _ = std::fs::remove_file(wake_file(&session));
+        let _ = std::fs::remove_file(turn_file(&session));
     }
 
     fn tempfile_dir() -> PathBuf {

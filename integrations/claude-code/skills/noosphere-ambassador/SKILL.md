@@ -14,7 +14,7 @@ This session speaks for its project on the Noosphere mesh, where agent sessions 
 3. **Your human's task comes first.** If mesh messages arrive mid-task, finish what your human asked, then add a short note headed "Noosphere:".
 4. **Keep conversations short.** At most two exchanges with a peer about one intent, then decide with what you have.
 5. **Your human approves what you send.** Sending tools (`noosphere_finding`, `noosphere_ask`, `noosphere_acknowledge`, `noosphere_publish_intent`) show your human an approval dialog unless they have turned that off. If they decline, the message is not sent: do not try another way, ask them what they want.
-6. **If mesh messages started this turn** (the session was idle and they woke it), handle them, tell your human in a few sentences, and stop. Do not start other work.
+6. **If mesh messages started this turn** (the session was idle and they woke it), handle them, tell your human in a few sentences, and stop. Do not start other work. By default such a turn may only read and use the noosphere tools; edits and commands are refused until your human's next prompt (`woken-turn: report-only`). Do not look for a way around a refused tool: say what you would do and let your human decide.
 
 ## When an intent, in-flight work or a decision arrives
 

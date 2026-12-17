@@ -14,6 +14,6 @@ pub use body::{
     Urgency,
 };
 pub use category::{CategoryDef, CategoryRegistry};
-pub use config::{Config, Layer, Layers, PartialConfig, Resolved, SessionSends};
+pub use config::{Config, Layer, Layers, PartialConfig, Resolved, SessionSends, WokenTurn};
 pub use envelope::{Envelope, Header, Recipient};
 pub use id::{CategoryId, IdError, MessageId, ParticipantId};

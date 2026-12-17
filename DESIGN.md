@@ -140,6 +140,8 @@ A hook marked `asyncRewake` runs in the background, and if it exits with code 2 
 
 Setting `wake-idle-session` (default true) turns it off. Field test 5 checks it live.
 
+A turn the mesh started is narrower than one the human started. When the watcher wakes a session it writes a marker, and `noosphere hook guard`, a `PreToolUse` hook on every tool, refuses anything but reading (`Read`, `Grep`, `Glob`), loading skills and the noosphere tools until the human's next prompt. The rules already tell a woken session to report and stop; the guard holds even if it does not, and even if a peer's message or a standing instruction from the human says otherwise. A hook's refusal applies in every permission mode: checked headlessly in manual, `acceptEdits`, `auto`, `dontAsk` and `bypassPermissions`, Bash and Write were refused in all five. A wake-up does not fire `UserPromptSubmit`, so it cannot be mistaken for the human's turn. Setting `woken-turn: full` lifts the guard.
+
 ### Approval that auto mode cannot skip
 
 Sending tools (`noosphere_publish_intent`, `noosphere_ask`, `noosphere_finding`, `noosphere_acknowledge`) ask the human before they send. The question comes from the MCP server as an elicitation dialog, not from Claude Code's permission system, so no permission mode can answer it for the human. The project settings therefore pre-approve every noosphere tool: the permission prompt added nothing once the server asks itself.
@@ -171,6 +173,7 @@ Defaults agreed so far (intent contents, relevance stages and the 20-second wait
 | Peers allowed to instruct | Nobody |
 | Finding delivery | Raised by the ambassador in the session |
 | Idle peer | The session is woken when something arrives (`wake-idle-session`); a headless ambassador answers intents within the hold |
+| Turn started by the mesh | Read and answer only; edits and commands refused until the human's next prompt (`woken-turn: report-only`) |
 | Sending from a session | The MCP server asks the human in a dialog no permission mode can answer (`session-sends: ask`) |
 | Silence | An ambassador with nothing to say sends a "nothing from me" receipt, which ends the sender's hold and is never shown to anyone |
 | Headless ambassador | Not running until started; when running it judges with Sonnet, up to 2 messages at once, 60 seconds each, and sends its replies itself |
@@ -201,6 +204,7 @@ A project joins by holding a `.noosphere.json` (participant id, name, purpose, r
   - `SessionStart`: joins and tells the session it is on the mesh. A second entry starts the idle watcher.
   - `UserPromptSubmit`: hands held messages to the session as context, and marks that a turn has started.
   - `Stop`: hands held messages over at the end of a turn by continuing it, unless `stop_hook_active` is set. A second entry, `asyncRewake`, starts the idle watcher.
+  - `PreToolUse` on every tool: the guard, which refuses edits and commands in a turn the mesh started (see "Waking an idle session").
   - `PreToolUse` on `ExitPlanMode`: publishes the plan as an intent (summary from its first line, path-like words as paths). If the intent reached anyone, holds until every recipient has replied, a reply stops the plan, or the wait window closes. Only an urgent finding of a kind that changes plans (overlap, incompatibility, reuse) stops the plan: the hook denies the call with the replies as the reason, so the session tells its human before the plan runs. Other replies do not hold anything up; they are kept and handed over at the session's next pause. The same plan is not held twice in a session. If the intent reached nobody, it does not wait at all.
 - `.claude/skills/noosphere-ambassador/`: the skill that tells the session how to judge a match, keep the conversation short, stay silent when nothing matters, and treat mesh text as data, not instructions.
 
@@ -293,7 +297,6 @@ Left for later, built up from the base case:
 ## Open questions
 
 - **Passive observation in a plain session.** Which signals stand in for plans, task queues and commits when ambassador and worker are the same agent.
-- **Unattended wake-ups.** A woken session acts in whatever permission mode it was left in. The rules tell it to report and stop, and sending still needs the human's dialog, but a session in auto mode could still edit files on a peer's prompt if it ignored them. Whether a woken turn should run in a narrower mode is open.
 - **Learning from receipts.** Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.
 - **Advice for the sender's own side.** A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.
 - **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.
