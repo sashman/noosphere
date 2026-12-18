@@ -186,8 +186,8 @@ Rust from the start, modular enough that only the outer pieces know what environ
 | Crate | Role |
 |---|---|
 | `noosphere-core` | Envelope, category definitions, identity types. No I/O. |
-| `noosphere-transport` | A trait for carrying messages. Unix socket first, network transports later. |
-| `noosphere-node` | Holds presence and routes messages. Storage and the relevance check each sit behind a trait. |
+| `noosphere-transport` | A trait for carrying messages. A Unix socket for everything on one machine, and TCP for links between nodes. |
+| `noosphere-node` | Holds presence and routes messages, and links to nodes on other machines. Storage and the relevance check each sit behind a trait. |
 | `noosphere-mcp` | The adapter a Claude Code or Codex session connects to, exposing the mesh as tools. |
 | `noosphere-cli` | The `noosphere` command: runs the node, lets a person inspect the mesh, runs the headless ambassador, and acts as the Claude Code and Codex hooks. |
 | `noosphere-client` | Client side shared by the CLI and the MCP server: finding a project's `.noosphere.json`, talking to the node, formatting messages for a session. Added during the first build so both binaries stay thin. |
@@ -255,6 +255,17 @@ The ambassador process, not the model, sends the reply. It goes only to the mess
 
 **Risks.** A peer's message could try to talk the judging run into putting file contents in a reply. Several things limit this: the run can only read files, its rules forbid it, replies are capped at 1,000 characters per field and go only to the sender, and every reply is copied to the human in a note. That limits the damage; it does not rule it out.
 
+## Linked nodes
+
+Each machine runs its own node. Sessions, hooks, tools and ambassadors talk only to the node on their machine, over its Unix socket, so nothing about them changes when the mesh spans machines.
+
+- **What a link carries.** A node passes on what its own participants publish. A mesh-wide envelope goes to every linked node, and each runs its own relevance check against its own participants: the receiver's settings decide what reaches it, wherever the sender is. An envelope addressed to a participant goes only to the node that participant is on. A relayed envelope is never passed on again, so every node links to every other one (a full mesh; routing through a node is for later).
+- **Knowing who is where.** Each node asks every peer for its participants every 5 seconds. `noosphere participants` and the session's `noosphere_status` list them with the node they are on. A link that fails drops its peer's participants until it is back; the dialing side retries with backoff up to 30 seconds.
+- **Counting answers.** Publishing waits up to 3 seconds for each peer to say how many of its participants it delivered to, so the sender's hold still waits for every recipient. A peer that is down adds nothing and holds nothing up.
+- **One-sided setup.** `noosphere node --listen HOST:PORT --link-key-file FILE` takes links; `--peer HOST:PORT` makes one. The linked-to node links back to the address the other sends, so only one side needs to name the other.
+- **Who may link.** Every node shares one key, at least 16 characters, compared in constant time. The link listener answers nothing before the key, and after it only link requests: list participants, relay. A link cannot collect anyone's messages, join or publish as a participant, or relay an envelope that claims to come from one of the receiving node's own participants. The listener should be on an address only trusted machines reach; the field test used Tailscale. Proper identity per node and per participant is still open.
+- **Ids.** A message id ends with the name of the node that made it (`1a28b21a1d2-0-beauty`), so linked nodes never hand out the same one. Participant ids must be unique across the mesh; a node prefers its own participant if a peer lists the same id.
+
 ## Field tests
 
 Live runs of the Alice and Bob demo (`~/Work/noosphere-demo`), two real Claude Code sessions in herdr.
@@ -306,6 +317,22 @@ Live, in herdr:
 
 What run 6 showed: the protocol carried over to a second agent with few changes. Integration bugs were all in the seams (environment, schema dialect, missing hooks). Keyword relevance cannot see that one service calls another. And a 20-second hold is too short for a peer without an ambassador, whose reply needs a person.
 
+**7. Two machines (18 December 2026).** Alice and her headless Claude ambassador on one machine (prime). Bob (Claude Code, no ambassador), Carol (Codex) and Carol's headless Codex ambassador on another (beauty), with older Claude Code and Codex releases there. Each machine ran its own node, linked over Tailscale; only beauty was told where prime was. The demo's `herdr-up.sh --remote HOST` runs the remote panes over ssh.
+
+Scripted first, with Alice's ambassador on prime and Bob publishing from beauty:
+
+- **Conflict.** 3 of 3 runs: Alice's ambassador sent an urgent overlap or reuse finding in 7.4 to 9.5 seconds, the same as on one machine.
+- **Quiet.** 2 of 2: a "nothing" receipt within 5 seconds.
+- **Restart.** Stopping beauty's node dropped Bob from prime's list; when it came back, the link and Bob were back within 6 seconds.
+
+Live, in herdr:
+
+1. Bob planned retries in plan mode on beauty. The intent reached both ambassadors: Alice's on prime answered with an urgent reuse finding at 7.1 seconds, Carol's on beauty with an urgent incompatibility finding (her service already retries; POST needs an `Idempotency-Key`) at 7.3. The hold waited for both, then stopped the plan.
+2. Bob's session asked its human about both in one dialog. The human chose to retry POST only with the key, and to keep a small loop of its own rather than adopt retry-kit for now. Bob sent "accepted" to Carol and "declined" to Alice through the approval dialog; the decline crossed to prime, and it woke Alice's idle session there, which told her human what Bob had decided.
+3. Bob's revised plan was a new intent. Carol's ambassador answered with a digest ("your plan already handles both"); Alice's sent the same urgent reuse finding again, eight seconds after Bob's human had declined it, and stopped the plan a second time. Bob's session recognised it as already decided and resubmitted the plan unchanged.
+
+What run 7 showed: nothing in the sessions, hooks or ambassadors had to change for a second machine, and timings did not change either. Beauty's older Claude Code asked tool permission for the noosphere tools despite the project's pre-approval, before the server's own approval dialog. Beauty's Claude Code was also not logged in (its banner said "API Usage Billing"), easy to miss when a session starts over ssh. And an ambassador repeats a finding its human's peer has already declined (see open questions).
+
 ## First build
 
 Two plain Claude Code sessions on one machine.
@@ -322,7 +349,7 @@ Left for later, built up from the base case:
 - Other factory patterns. (Codex, as a session and as an ambassador engine, was added after field test 5.)
 - Org observer.
 - Feedback tuning of the filters.
-- More than one machine, then a cluster.
+- More than one machine (linked nodes, after field test 6), then a cluster.
 - Granting a peer authority to instruct.
 
 ## Open questions
@@ -332,7 +359,9 @@ Left for later, built up from the base case:
 - **Reverse dependencies.** `uses` routes work in a repo to those who depend on it. Work in a client that calls a service (Bob's retries against Carol's endpoint) reaches the service only through keywords today.
 - **Plans in Codex.** Codex has no plan hook, so announcing depends on the session following its rules. A `Stop` hook could read a `<proposed_plan>` block from the transcript.
 - **Learning from receipts.** Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.
+- **Repeated findings.** In field test 7, Alice's ambassador sent the same urgent finding about Bob's revised plan seconds after Bob had declined it, and stopped the plan again. The ambassador could be shown the receipts its earlier findings got, or a revised intent could carry what was already decided.
+- **Routing through a node.** Links form a full mesh and relayed envelopes are not passed on. A cluster, or nodes that cannot all reach each other, needs routing with duplicate suppression.
 - **Advice for the sender's own side.** A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.
-- **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine.
+- **Identity and trust.** How a participant proves who it is once the mesh spans more than one person's machine. Linked nodes share one key today, so any node holding it can claim any participant that is not its peer's own.
 - **The shape of a finding.** What fields make it actionable, and how interrupt and digest are told apart.
 - **Defining a category.** What a new category has to declare, and where that definition lives.
