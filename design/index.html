@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Noosphere design brief</title>
-<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
+<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -72,6 +72,7 @@ section { padding: 44px 0 12px; display: flex; flex-direction: column; gap: 20px
 .prose { display: flex; flex-direction: column; gap: 14px; max-width: 65ch; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 40px; }
 .cols p { max-width: 60ch; }
+#dl-notes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 
 /* figure plate */
 figure { margin: 0; }
@@ -284,6 +285,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><a href="#relevance">Relevance</a></li>
     <li><a href="#delivery">Delivery</a></li>
     <li><a href="#approval">Approval</a></li>
+    <li><a href="#codex">Codex</a></li>
     <li><a href="#tests">Field tests</a></li>
     <li><a href="#core">Fixed core</a></li>
     <li><a href="#layers">Configuration</a></li>
@@ -618,7 +620,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <!-- ───────────── relevance ───────────── -->
 <section id="relevance">
   <h2>The relevance check, stage by stage</h2>
-  <p class="lede">The second filter runs at the node and decides whether an intent reaches a participant at all. Cheap stages run first, each can be switched off, and the whole check sits behind a trait.</p>
+  <p class="lede">The second filter runs at the node and decides whether an intent reaches a participant at all. Cheap stages run first, each can be switched off, and the whole check sits behind a trait. Since field test 6, structural overlap also covers dependencies: a project lists the repos it calls under <span class="mono">uses</span>, and work announced in one of them reaches it, because keywords alone missed that a client calls a service.</p>
   <figure class="plate">
     <div class="plate-bar">
       <span class="plate-title">Bob's intent, scored for Alice</span>
@@ -716,6 +718,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   </figure>
   <div class="cols" id="dl-notes">
     <p><strong>Waking an idle session.</strong> After every turn a hook runs in the background (<span class="mono">asyncRewake</span>), watches the node without collecting, and starts a turn when something worth showing arrives. It stands down as soon as the human types. "Nothing from me" receipts never wake anyone. Off with <span class="mono">wake-idle-session</span>.</p>
+    <p><strong>A woken turn can only read and report.</strong> When the mesh wakes a session, a guard hook on every tool refuses anything but reading, loading skills and the noosphere tools until the human next types. A hook's refusal holds in every permission mode: edits and commands were refused in all five Claude Code modes, <span class="mono">bypassPermissions</span> included. A wake-up never counts as the human's turn. <span class="mono">woken-turn: full</span> lifts it.</p>
     <p><strong>Late findings are now the exception.</strong> The first live run delivered Alice's finding after Bob had committed. Now a headless ambassador answers intents within the hold, and a woken session handles the rest. A publisher still proceeds when its window closes, so a stalled peer never blocks anyone.</p>
     <p><strong>Checked against the Claude Code docs.</strong> Hooks can add context when a prompt is submitted or a session starts, a stop hook can keep a turn going, a hook on leaving plan mode receives the plan text, and a background hook can start a new turn. No preview features are used.</p>
   </div>
@@ -760,14 +763,27 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <div class="cols">
     <p><strong>Tied to one message.</strong> Claude Code speaks MCP 2026-07-28, where a server may not open a dialog in the middle of a call. So the tool returns the dialog as an "input required" result and Claude Code calls again with the answer. The answer is bound to that exact message: a decline, a cancel, an unticked box or a changed message all send nothing.</p>
     <p><strong>What it covers.</strong> Every sending tool: publishing an intent, asks, findings and acknowledgements. The read-only tools are pre-approved, and with the server doing the asking, so are the sending ones. <span class="mono">session-sends: allow</span> turns the dialog off.</p>
-    <p><strong>What it does not cover.</strong> The headless ambassador sends without asking: starting it is the opt-in. A human can still be talked into accepting. And a woken session acts in whatever mode it was left in, which is an open question.</p>
+    <p><strong>What it does not cover.</strong> The headless ambassador sends without asking: starting it is the opt-in. A human can still be talked into accepting. A woken session cannot edit or run commands, whatever mode it was left in (see Delivery).</p>
   </div>
+</section>
+
+<!-- ───────────── codex ───────────── -->
+<section id="codex">
+  <h2>Codex joins with the same protocol</h2>
+  <p class="lede">Carol's project runs on Codex, both as her session and as her headless ambassador. Codex hooks take the same JSON as Claude Code's, so most of the integration is shared. The differences are where Codex lacks a hook Claude Code has.</p>
+  <ol class="tests">
+    <li><span class="n">1</span><strong>No plan hook</strong><span>Codex's plan mode ends in text, not a tool call, so nothing can hold it. The rules tell the session to announce its work with <span class="mono">noosphere_publish_intent</span>, which waits up to 20 s for replies itself.</span><span class="led">In field test 6 Carol's session did so unprompted, before editing.</span></li>
+    <li><span class="n">2</span><strong>No background wake hook</strong><span>A watcher process started at session start collects what arrives while the session is idle, and starts a turn in the running TUI with <span class="mono">codex queue</span>.</span><span class="led">It stops at session end, or when the Codex process is gone.</span></li>
+    <li><span class="n">3</span><strong>The same guard</strong><span>Codex calls its shell <span class="mono">Bash</span> and its edits <span class="mono">apply_patch</span>. Both were refused in a woken turn, in the normal sandbox; the shell also with sandbox and approvals switched off.</span><span class="led">Unchanged from Claude Code.</span></li>
+    <li><span class="n">4</span><strong>Approval in the TUI</strong><span>Codex shows the server's form, but refuses a form schema with a <span class="mono">title</span>, and that failed closed.</span><span class="led">The form now carries only type, properties and required.</span></li>
+    <li><span class="n">5</span><strong>Codex as an ambassador</strong><span>With <span class="mono">"engine": "codex"</span>, each front-door message is judged by a read-only <span class="mono">codex exec</span> with a fixed answer schema.</span><span class="led">On a conflicting plan: 5 of 5 urgent findings in 7 to 17 s. Unrelated plans: quiet 3 of 3.</span></li>
+  </ol>
 </section>
 
 <!-- ───────────── field tests ───────────── -->
 <section id="tests">
-  <h2>Five field tests, five corrections</h2>
-  <p class="lede">Live runs of the Alice and Bob demo: two real Claude Code sessions in herdr, driven from a third. Each run exposed the next thing to fix.</p>
+  <h2>Six field tests, six corrections</h2>
+  <p class="lede">Live runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, and from run 6 Carol on Codex. Each run exposed the next thing to fix.</p>
   <div class="stats">
     <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
     <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
@@ -780,6 +796,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><span class="n">3</span><strong>Stricter rules</strong><span>Overcorrected: silence about a partial overlap, and Bob's plan ran. "Should the plan change?" stopped 0 of 5.</span><span class="led">A partial overlap counts, and "is there something to decide first?" scored 10 of 10.</span></li>
     <li><span class="n">4</span><strong>Full negotiation</strong><span>Plan stopped in 8.3 s; Bob asked for hooks and Alice built them. But every step needed someone to type, and auto mode sent without asking.</span><span class="led">Led to waking, the approval dialog and receipts.</span></li>
     <li><span class="n">5</span><strong>Approval, waking, receipts</strong><span>The dialog held auto mode, idle sessions woke on their own, silent holds ended in about 6.5 s. Claude Code's newer MCP version first broke the dialog.</span><span class="led">Approval reworked as an "input required" round trip.</span></li>
+    <li><span class="n">6</span><strong>Three participants, one on Codex</strong><span>Carol's breaking change to her payments API reached nobody: no keyword linked it to Bob's client. With <span class="mono">uses</span> it woke Bob's idle session, which sent an urgent finding without editing. But the finding needed Bob's human, arrived after Carol's 20 s hold, and Carol had been told "go ahead".</span><span class="led">Dependencies in relevance; the hold waits for every recipient; the tool names who did not answer.</span></li>
   </ol>
 </section>
 
@@ -900,7 +917,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <div class="build">
     <div class="now">
       <span class="tag">Built</span>
-      <h3>Two plain Claude Code sessions on one machine</h3>
+      <h3>Claude Code and Codex sessions on one machine</h3>
       <ul>
         <li>The node: presence, relevance stages 1 to 3, two queues per participant, and a record of who has seen each message.</li>
         <li>The MCP adapter: seven tools, with every send approved in a dialog.</li>
@@ -908,6 +925,8 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>The ambassador skill, and the headless ambassador that answers the front door.</li>
         <li>Receipts: nothing from me, accepted, declined, waiting.</li>
         <li>Acceptance test passed live: Alice and Bob with a planted overlap, the finding in both sessions, Bob's plan stopped before any code.</li>
+        <li>A guard that keeps a turn the mesh started to reading and reporting.</li>
+        <li>Codex as a session and as an ambassador engine; dependencies between projects in relevance.</li>
       </ul>
     </div>
     <div>
@@ -915,7 +934,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <h3>Built up from there</h3>
       <ul>
         <li>OpenRig adapter, with a designated ambassador seat in the rig.</li>
-        <li>Other factory patterns joining the same mesh.</li>
+        <li>More factory patterns joining the same mesh.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
         <li>More than one machine, then a cluster.</li>
@@ -933,7 +952,9 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <p class="lede">Not decided yet.</p>
   <ul class="open-q">
     <li><strong>Passive observation in a plain session.</strong> Which signals stand in for plans, task queues and commits when the ambassador and worker are the same agent.</li>
-    <li><strong>Unattended wake-ups.</strong> A woken session acts in whatever permission mode it was left in. Its rules say report and stop, and sending still needs the human, but whether a woken turn should run in a narrower mode is open.</li>
+    <li><strong>Holding for a peer without an ambassador.</strong> Its reply needs its human's approval, which takes longer than the 20-second hold. The hold could wait longer for such peers, or until they acknowledge.</li>
+    <li><strong>Reverse dependencies.</strong> <span class="mono">uses</span> carries work in a service to its clients. Work in a client that calls a service reaches the service only through keywords today.</li>
+    <li><strong>Plans in Codex.</strong> With no plan hook, announcing depends on the session following its rules. A stop hook could read the proposed plan from the transcript.</li>
     <li><strong>Learning from receipts.</strong> Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.</li>
     <li><strong>Advice for the sender's own side.</strong> A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.</li>
     <li><strong>Identity and trust.</strong> How a participant proves who it is once the mesh spans more than one person's machine.</li>
@@ -944,7 +965,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 5.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 6.</footer>
 </div>
 
 <script>
