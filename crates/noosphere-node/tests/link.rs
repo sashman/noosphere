@@ -810,3 +810,63 @@ async fn what_is_published_while_unlinked_goes_out_when_linked() {
     assert_eq!(got[0].envelope.from.as_str(), "sash/prime/alice");
     assert!(got[0].envelope.body_as::<Intent>().unwrap().plan.is_some());
 }
+
+#[tokio::test]
+async fn a_session_that_joins_after_catching_up_still_gets_what_matches() {
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let mut bob = join(&beauty.local, "bob").await;
+    let (intent_id, _) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+
+    // Prime starts and catches up before anyone there has joined.
+    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let mut admin = Client::connect(&prime.local).await.unwrap();
+    for _ in 0..60 {
+        if messages(&mut admin).await.iter().any(|e| e.id == intent_id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Alice's session joins later; the intent matches her, and its plan is
+    // fetched from beauty.
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let got = inbox_until(&mut alice, "alice", 1, 3_000).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].envelope.id, intent_id);
+    assert!(got[0].envelope.body_as::<Intent>().unwrap().plan.is_some());
+
+    // Leaving and joining again does not deliver it a second time.
+    let r = alice
+        .request(Request::Leave {
+            participant: pid("alice"),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(r, Response::Left), "{r:?}");
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
+}

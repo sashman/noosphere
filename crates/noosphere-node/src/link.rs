@@ -845,12 +845,32 @@ impl Node {
     }
 
     /// Gets an intent's plan from the node it was published on: directly if
-    /// linked to it, else through the node it came from.
-    async fn fetch_plan(&self, id: &MessageId, origin: &str, hop: &str) -> Option<Envelope> {
-        let peer = self.peer_named(origin).or_else(|| self.peer_named(hop))?;
+    /// linked to it, else through the node it came from, else through any
+    /// linked node that answers.
+    pub(crate) async fn fetch_plan(
+        &self,
+        id: &MessageId,
+        origin: &str,
+        hop: &str,
+    ) -> Option<Envelope> {
+        let mut tried: Vec<Arc<Peer>> = Vec::new();
+        let first = self.peer_named(origin).or_else(|| self.peer_named(hop));
+        for peer in first.into_iter().chain(self.linked_peers()) {
+            if tried.iter().any(|p| Arc::ptr_eq(p, &peer)) {
+                continue;
+            }
+            tried.push(peer.clone());
+            if let Some(e) = self.fetch_from(&peer, id, origin).await {
+                return Some(e);
+            }
+        }
+        None
+    }
+
+    async fn fetch_from(&self, peer: &Peer, id: &MessageId, origin: &str) -> Option<Envelope> {
         let reply = self
             .ask(
-                &peer,
+                peer,
                 Request::Fetch { id: id.clone() },
                 self.relay_timeout.mul_f32(0.5),
             )

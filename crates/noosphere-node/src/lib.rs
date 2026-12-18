@@ -112,6 +112,8 @@ pub(crate) struct State {
     /// node that have not joined yet, with when they came: delivered when
     /// they join, while the node still holds them.
     unclaimed: VecDeque<(u64, Envelope)>,
+    /// Everyone who has joined since the node started.
+    ever_joined: BTreeSet<ParticipantId>,
 }
 
 /// Most messages whose collection the node remembers.
@@ -307,6 +309,7 @@ impl NodeBuilder {
                 store: self.store,
                 collected: BTreeMap::new(),
                 unclaimed: VecDeque::new(),
+                ever_joined: BTreeSet::new(),
             }),
             arrived: Notify::new(),
             seq: AtomicU64::new(0),
@@ -466,7 +469,7 @@ impl Node {
     }
 
     async fn join(
-        &self,
+        self: &Arc<Self>,
         participant: ParticipantId,
         presence: Presence,
         mut layers: Layers,
@@ -499,11 +502,30 @@ impl Node {
                 );
             }
         }
-        let claimed = self.claim(&mut st, &participant, now);
+        let mut claimed = self.claim(&mut st, &participant, now);
+        // The first time someone joins, they are checked against what other
+        // machines published before: a machine that has just started
+        // catches up before its sessions join.
+        let mut fetching = 0;
+        if st.ever_joined.insert(participant.clone()) {
+            let (ready, withheld) = self.backlog(&st, &participant, now);
+            for (e, d) in ready {
+                claimed += self
+                    .push_deliveries(&mut st, &e, vec![(participant.clone(), d)], now)
+                    .len();
+            }
+            fetching = withheld.len();
+            if fetching > 0 {
+                tokio::spawn(
+                    self.clone()
+                        .deliver_with_plans(participant.clone(), withheld),
+                );
+            }
+        }
         if claimed > 0 {
             self.arrived.notify_waiters();
         }
-        tracing::info!(%participant, participate = resolved.config.participate, claimed, "joined");
+        tracing::info!(%participant, participate = resolved.config.participate, claimed, fetching, "joined");
         Response::Joined { resolved }
     }
 
@@ -535,6 +557,71 @@ impl Node {
             }
         }
         n
+    }
+
+    /// Mesh envelopes from other machines, still held, that would be
+    /// delivered to `who`: those ready to deliver, and intents whose plan
+    /// must be fetched first.
+    #[allow(clippy::type_complexity)]
+    fn backlog(
+        &self,
+        st: &State,
+        who: &ParticipantId,
+        now: u64,
+    ) -> (Vec<(Envelope, Delivered)>, Vec<(Envelope, Delivered)>) {
+        let hold = self.hold.as_millis() as u64;
+        let here = format!("-{}", self.id_tag);
+        let (mut ready, mut withheld) = (Vec::new(), Vec::new());
+        for e in st.store.recent(None, 10_000).into_iter().rev() {
+            if e.id.as_str().ends_with(&here)
+                || e.to != Recipient::Mesh
+                || e.sent_at_ms + hold < now
+            {
+                continue;
+            }
+            let Ok(deliveries) = self.plan_deliveries(st, &e, now) else {
+                continue;
+            };
+            let Some((_, d)) = deliveries.into_iter().find(|(p, _)| p == who) else {
+                continue;
+            };
+            if e.body.get("plan_withheld") == Some(&serde_json::Value::Bool(true)) {
+                withheld.push((e, d));
+            } else {
+                ready.push((e, d));
+            }
+        }
+        (ready, withheld)
+    }
+
+    /// Fetches each intent's plan from its node, then delivers it to `who`;
+    /// without the plan if it cannot be fetched.
+    async fn deliver_with_plans(
+        self: Arc<Self>,
+        who: ParticipantId,
+        items: Vec<(Envelope, Delivered)>,
+    ) {
+        for (e, mut d) in items {
+            let origin = e
+                .from
+                .as_str()
+                .split('/')
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned();
+            if let Some(full) = self.fetch_plan(&e.id, &origin, "").await {
+                d.envelope.body = full.body;
+            }
+            let now = self.clock.now_ms();
+            let mut st = self.state.lock().await;
+            let envelope = d.envelope.clone();
+            if !self
+                .push_deliveries(&mut st, &envelope, vec![(who.clone(), d)], now)
+                .is_empty()
+            {
+                self.arrived.notify_waiters();
+            }
+        }
     }
 
     async fn publish(self: &Arc<Self>, draft: Draft) -> Response {
