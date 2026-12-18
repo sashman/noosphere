@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Noosphere design brief</title>
-<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
+<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, two linked nodes on two machines, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -72,7 +72,7 @@ section { padding: 44px 0 12px; display: flex; flex-direction: column; gap: 20px
 .prose { display: flex; flex-direction: column; gap: 14px; max-width: 65ch; }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 40px; }
 .cols p { max-width: 60ch; }
-#dl-notes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+#dl-notes, #amb-notes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 
 /* figure plate */
 figure { margin: 0; }
@@ -286,6 +286,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><a href="#delivery">Delivery</a></li>
     <li><a href="#approval">Approval</a></li>
     <li><a href="#codex">Codex</a></li>
+    <li><a href="#linked">Two machines</a></li>
     <li><a href="#tests">Field tests</a></li>
     <li><a href="#core">Fixed core</a></li>
     <li><a href="#layers">Configuration</a></li>
@@ -573,10 +574,11 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     </div>
     <figcaption>A reply to Alice's own intent or ask goes home even though asks normally use the front door: the conversation she started belongs to her session. Nothing is lost when the ambassador stops; only who sees a message changes.</figcaption>
   </figure>
-  <div class="cols">
+  <div class="cols" id="amb-notes">
     <p><strong>One message, one judgement.</strong> For each front-door message the ambassador starts <span class="mono">claude -p</span> in the project folder, allowed only to read the code and with no settings, hooks or MCP servers. It must answer in a fixed structure: no reply, a finding or an ask, and what to tell its human.</p>
     <p><strong>The process sends, not the model.</strong> A reply goes only to the sender. A finding about an intent counts only if it is an overlap, an incompatibility or something to reuse, and it can stop the sender's plan only if their human has something to decide first. Everything else goes into a note for Alice.</p>
     <p><strong>Silence is said once.</strong> When the ambassador has nothing to say, it sends a "nothing from me" receipt. That ends the sender's hold early and is never shown to anyone.</p>
+    <p><strong>It knows what it already said.</strong> Each judgement starts fresh, so it is given the findings it sent this sender before and how they were answered. A point the sender has accepted or declined is not raised again unless their new plan changes what the decision rested on. Added after field test 7; replayed with the real judge, a declined finding came back 0 times in 3.</p>
   </div>
 </section>
 
@@ -780,10 +782,79 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   </ol>
 </section>
 
+<!-- ───────────── linked ───────────── -->
+<section id="linked">
+  <h2>Two machines, two nodes, nothing else changes</h2>
+  <p class="lede">Each machine runs its own node, and sessions, hooks and ambassadors only ever talk to the one on their machine. Linked nodes pass on what their participants publish. The receiving node runs its own relevance check, so the receiver's settings still decide what reaches it.</p>
+  <figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Field test 7: prime and beauty, linked over Tailscale</span>
+    </div>
+    <div class="scroll">
+    <svg id="fig-linked" viewBox="0 0 960 380" role="img" aria-label="Two machines, prime and beauty, each with its own node. On prime, Alice's session and Alice's headless ambassador talk to prime's node over a Unix socket. On beauty, Bob's session, Carol's session and Carol's ambassador talk to beauty's node. The two nodes are linked over TCP with a shared key; the link relays envelopes and lists who is on each node.">
+      <rect class="boundary" x="20" y="30" width="370" height="300" rx="18"/>
+      <text class="t" x="40" y="58">prime</text>
+      <rect class="boundary" x="570" y="30" width="370" height="300" rx="18"/>
+      <text class="t" x="920" y="58" text-anchor="end">beauty</text>
+
+      <g class="swap"><rect x="40" y="96" width="160" height="56" rx="12"/>
+        <text x="120" y="120" text-anchor="middle">Alice's session</text>
+        <text class="s" x="120" y="139" text-anchor="middle">Claude Code</text></g>
+      <g class="swap"><rect x="40" y="186" width="160" height="56" rx="12"/>
+        <text x="120" y="210" text-anchor="middle">Alice's ambassador</text>
+        <text class="s" x="120" y="229" text-anchor="middle">headless Claude</text></g>
+      <rect class="box" x="245" y="110" width="130" height="118" rx="12"/>
+      <text class="t" x="310" y="150" text-anchor="middle">node</text>
+      <text class="s" x="310" y="172" text-anchor="middle">own relevance</text>
+      <text class="s" x="310" y="189" text-anchor="middle">check</text>
+
+      <g class="swap"><rect x="760" y="76" width="160" height="56" rx="12"/>
+        <text x="840" y="100" text-anchor="middle">Bob's session</text>
+        <text class="s" x="840" y="119" text-anchor="middle">Claude Code</text></g>
+      <g class="swap"><rect x="760" y="146" width="160" height="56" rx="12"/>
+        <text x="840" y="170" text-anchor="middle">Carol's session</text>
+        <text class="s" x="840" y="189" text-anchor="middle">Codex</text></g>
+      <g class="swap"><rect x="760" y="216" width="160" height="56" rx="12"/>
+        <text x="840" y="240" text-anchor="middle">Carol's ambassador</text>
+        <text class="s" x="840" y="259" text-anchor="middle">headless Codex</text></g>
+      <rect class="box" x="585" y="110" width="130" height="118" rx="12"/>
+      <text class="t" x="650" y="150" text-anchor="middle">node</text>
+      <text class="s" x="650" y="172" text-anchor="middle">own relevance</text>
+      <text class="s" x="650" y="189" text-anchor="middle">check</text>
+
+      <path class="wire" d="M200 124H222V150H245M200 214H222V190H245M715 150H738V104H760M715 169H760M715 190H738V244H760"/>
+      <path class="flow" d="M200 124H222V150H245"/><path class="flow rev" d="M200 214H222V190H245"/>
+      <path class="flow rev" d="M715 150H738V104H760"/><path class="flow rev" d="M715 190H738V244H760"/><path class="flow rev" d="M715 169H760"/>
+      <text class="s" x="222" y="276" text-anchor="middle">Unix socket</text>
+      <text class="s" x="738" y="300" text-anchor="middle">Unix socket</text>
+
+      <path class="solid" d="M375 160H585M375 178H585" style="opacity:0.35"/>
+      <path class="flow" d="M375 160H585"/><path class="flow rev" d="M375 178H585"/>
+      <text class="s" x="480" y="140" text-anchor="middle">link · TCP · shared key</text>
+      <text class="s" x="480" y="206" text-anchor="middle">relays · who is where</text>
+
+      <text class="s" x="480" y="362" text-anchor="middle">Bob's intent reached both ambassadors: Alice's answered from prime at 7.1 s, Carol's from beauty at 7.3 s.</text>
+    </svg>
+    </div>
+    <figcaption>Only beauty was told where prime is; prime linked back on its own. A message addressed to one participant goes only to the node they are on. Each node asks the other who is on it every 5 seconds, and publishing waits up to 3 seconds per node for its delivery count, so a sender's hold still waits for every recipient.</figcaption>
+  </figure>
+  <div class="stats">
+    <div><b>7.4–9.5 s</b><span>for Alice's ambassador on prime to answer an intent from beauty, as on one machine</span></div>
+    <div><b>&lt; 10 ms</b><span>for two nodes to link, both ways</span></div>
+    <div><b>6 s</b><span>to link again and list Bob after beauty's node restarted</span></div>
+    <div><b>0</b><span>changes to sessions, hooks or ambassadors for a second machine</span></div>
+  </div>
+  <div class="cols">
+    <p><strong>Who may link.</strong> Every node shares one key, compared in constant time. The link listener answers nothing before the key, and after it only lists participants and relays. A link cannot collect messages, join, publish, or relay something that claims to come from the receiving node's own participants. It should listen only where trusted machines reach, such as a Tailscale address.</p>
+    <p><strong>One hop.</strong> A relayed envelope is never passed on again, so every node links to every other one. Message ids end with the node's name, so two nodes never hand out the same one. Routing through nodes, as a cluster needs, is for later.</p>
+    <p><strong>What the run turned up.</strong> Beauty's older Claude Code asked tool permission for the noosphere tools before the server's own approval dialog, and it was not logged in: its banner said "API Usage Billing", easy to miss over ssh.</p>
+  </div>
+</section>
+
 <!-- ───────────── field tests ───────────── -->
 <section id="tests">
-  <h2>Six field tests, six corrections</h2>
-  <p class="lede">Live runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, and from run 6 Carol on Codex. Each run exposed the next thing to fix.</p>
+  <h2>Seven field tests, seven corrections</h2>
+  <p class="lede">Live runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, and in run 7 two machines. Each run exposed the next thing to fix.</p>
   <div class="stats">
     <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
     <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
@@ -797,6 +868,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><span class="n">4</span><strong>Full negotiation</strong><span>Plan stopped in 8.3 s; Bob asked for hooks and Alice built them. But every step needed someone to type, and auto mode sent without asking.</span><span class="led">Led to waking, the approval dialog and receipts.</span></li>
     <li><span class="n">5</span><strong>Approval, waking, receipts</strong><span>The dialog held auto mode, idle sessions woke on their own, silent holds ended in about 6.5 s. Claude Code's newer MCP version first broke the dialog.</span><span class="led">Approval reworked as an "input required" round trip.</span></li>
     <li><span class="n">6</span><strong>Three participants, one on Codex</strong><span>Carol's breaking change to her payments API reached nobody: no keyword linked it to Bob's client. With <span class="mono">uses</span> it woke Bob's idle session, which sent an urgent finding without editing. But the finding needed Bob's human, arrived after Carol's 20 s hold, and Carol had been told "go ahead".</span><span class="led">Dependencies in relevance; the hold waits for every recipient; the tool names who did not answer.</span></li>
+    <li><span class="n">7</span><strong>Two machines</strong><span>Bob's plan on beauty was stopped by findings from both machines. His decline of Alice's finding crossed to prime and woke her idle session. Then Alice's ambassador sent the declined finding again on Bob's revised plan, and stopped it a second time.</span><span class="led">The ambassador now reads what it already said and how it was answered.</span></li>
   </ol>
 </section>
 
@@ -907,7 +979,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <text class="s" x="180" y="399">envelope · category definitions · identity · no I/O · every crate above depends on it</text>
     </svg>
     </div>
-    <figcaption>Switch the environment. The shaded pieces change; everything outlined in ink is the same code in both. That is how one design covers a laptop and a cluster without a rewrite. A sixth crate, noosphere-client, holds what the CLI and the MCP server share: finding a project's settings, talking to the node, and formatting messages for a session.</figcaption>
+    <figcaption>Switch the environment. The shaded pieces change; everything outlined in ink is the same code in both. That is how one design covers a laptop and a cluster without a rewrite. Links between machines already use TCP (see Two machines). A sixth crate, noosphere-client, holds what the CLI and the MCP server share: finding a project's settings, talking to the node, and formatting messages for a session.</figcaption>
   </figure>
 </section>
 
@@ -917,7 +989,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <div class="build">
     <div class="now">
       <span class="tag">Built</span>
-      <h3>Claude Code and Codex sessions on one machine</h3>
+      <h3>Claude Code and Codex sessions, across machines</h3>
       <ul>
         <li>The node: presence, relevance stages 1 to 3, two queues per participant, and a record of who has seen each message.</li>
         <li>The MCP adapter: seven tools, with every send approved in a dialog.</li>
@@ -927,6 +999,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Acceptance test passed live: Alice and Bob with a planted overlap, the finding in both sessions, Bob's plan stopped before any code.</li>
         <li>A guard that keeps a turn the mesh started to reading and reporting.</li>
         <li>Codex as a session and as an ambassador engine; dependencies between projects in relevance.</li>
+        <li>Linked nodes on several machines, and an ambassador that knows what it already said.</li>
       </ul>
     </div>
     <div>
@@ -937,7 +1010,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>More factory patterns joining the same mesh.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
-        <li>More than one machine, then a cluster.</li>
+        <li>A cluster, and routing through nodes.</li>
         <li>Granting a peer authority to instruct.</li>
         <li>Embeddings as relevance stage 4.</li>
         <li>Learning from accepted and declined receipts.</li>
@@ -955,9 +1028,10 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><strong>Holding for a peer without an ambassador.</strong> Its reply needs its human's approval, which takes longer than the 20-second hold. The hold could wait longer for such peers, or until they acknowledge.</li>
     <li><strong>Reverse dependencies.</strong> <span class="mono">uses</span> carries work in a service to its clients. Work in a client that calls a service reaches the service only through keywords today.</li>
     <li><strong>Plans in Codex.</strong> With no plan hook, announcing depends on the session following its rules. A stop hook could read the proposed plan from the transcript.</li>
+    <li><strong>Revised plans.</strong> A revised plan goes out as a new intent with nothing linking it to the first. Ambassadors now see their own earlier findings, but a peer's session does not, and the node cannot tell a revision from new work.</li>
     <li><strong>Learning from receipts.</strong> Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.</li>
     <li><strong>Advice for the sender's own side.</strong> A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.</li>
-    <li><strong>Identity and trust.</strong> How a participant proves who it is once the mesh spans more than one person's machine.</li>
+    <li><strong>Identity and trust.</strong> How a participant proves who it is once the mesh spans more than one person's machine. Linked nodes share one key today, so any node holding it can claim any participant that is not on the receiving node.</li>
     <li><strong>The shape of a finding.</strong> What fields make it actionable, and how interrupt and digest are told apart.</li>
     <li><strong>Defining a category.</strong> What a new category has to declare, and where that definition lives.</li>
   </ul>
@@ -965,7 +1039,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 6.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 7.</footer>
 </div>
 
 <script>
