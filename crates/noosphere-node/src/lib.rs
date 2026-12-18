@@ -108,6 +108,10 @@ pub(crate) struct State {
     /// Who has collected each message. Ids sort by time, so the oldest
     /// entries are dropped first.
     collected: BTreeMap<MessageId, Vec<Collected>>,
+    /// Envelopes from other machines addressed to participants of this
+    /// node that have not joined yet, with when they came: delivered when
+    /// they join, while the node still holds them.
+    unclaimed: VecDeque<(u64, Envelope)>,
 }
 
 /// Most messages whose collection the node remembers.
@@ -302,6 +306,7 @@ impl NodeBuilder {
                 members: BTreeMap::new(),
                 store: self.store,
                 collected: BTreeMap::new(),
+                unclaimed: VecDeque::new(),
             }),
             arrived: Notify::new(),
             seq: AtomicU64::new(0),
@@ -494,8 +499,42 @@ impl Node {
                 );
             }
         }
-        tracing::info!(%participant, participate = resolved.config.participate, "joined");
+        let claimed = self.claim(&mut st, &participant, now);
+        if claimed > 0 {
+            self.arrived.notify_waiters();
+        }
+        tracing::info!(%participant, participate = resolved.config.participate, claimed, "joined");
         Response::Joined { resolved }
+    }
+
+    /// Keeps an envelope from another machine for a participant of this
+    /// node that has not joined yet.
+    pub(crate) fn park(&self, st: &mut State, envelope: Envelope, now: u64) {
+        if st.unclaimed.len() >= MAX_HELD {
+            st.unclaimed.pop_front();
+        }
+        st.unclaimed.push_back((now, envelope));
+    }
+
+    /// Delivers what was kept for `who` before they joined, if they take
+    /// part. How many were delivered.
+    fn claim(&self, st: &mut State, who: &ParticipantId, now: u64) -> usize {
+        let hold = self.hold.as_millis() as u64;
+        st.unclaimed.retain(|(at, _)| at + hold >= now);
+        if !st.members.get(who).is_some_and(|m| m.config.participate) {
+            return 0;
+        }
+        let (mine, rest): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut st.unclaimed)
+            .into_iter()
+            .partition(|(_, e)| matches!(&e.to, Recipient::Participant(p) if p == who));
+        st.unclaimed = rest;
+        let mut n = 0;
+        for (_, e) in mine {
+            if let Ok(d) = self.plan_deliveries(st, &e, now) {
+                n += self.push_deliveries(st, &e, d, now).len();
+            }
+        }
+        n
     }
 
     async fn publish(self: &Arc<Self>, draft: Draft) -> Response {

@@ -750,17 +750,25 @@ impl Node {
             here.to = Recipient::Participant(self.localize(to));
         }
         let now = self.clock.now_ms();
+        // Addressed to someone of this node who has not joined: keep it for
+        // when they do.
+        let mut park = false;
         let (deliveries, onward) = {
             let st = self.state.lock().await;
             if st.store.get(&envelope.id).is_some() {
                 return Response::Relayed { delivered: vec![] };
             }
+            let ours = matches!(&envelope.to, Recipient::Participant(p) if p.as_str().starts_with(&self.prefix()));
             let onward = match &here.to {
                 Recipient::Participant(to) if !st.members.contains_key(to) => {
                     match self.hub.then(|| self.peer_with(to)).flatten() {
                         Some(p) if p.name().as_deref() != Some(hop) => vec![p],
                         // Its node is away: hold it, for when it links again.
                         _ if self.hub && self.on_trusted_node(to, Some(hop)) => vec![],
+                        _ if ours => {
+                            park = true;
+                            vec![]
+                        }
                         _ => return not_joined(to),
                     }
                 }
@@ -807,6 +815,9 @@ impl Node {
             }
             let delivered = self.push_deliveries(&mut st, &here, deliveries, now);
             st.store.append(here.clone());
+            if park {
+                self.park(&mut st, here.clone(), now);
+            }
             delivered
         };
         tracing::info!(id = %envelope.id, from = %envelope.from, %origin, via = %hop, category = %envelope.category, delivered_to = delivered.len(), withheld, "relayed in");

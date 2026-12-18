@@ -712,6 +712,17 @@ async fn a_node_that_was_away_gets_what_it_missed() {
     )
     .await;
     assert_eq!(n, 0, "held, not delivered");
+    // And one for Carol, who will join prime only after it is back.
+    publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Participant(pid("sash/prime/carol")),
+            &finding_for(&intent_id, "Does payments dedupe retries?"),
+            Some(&intent_id),
+        ),
+    )
+    .await;
     // Someone on a node nobody trusts is still unknown.
     let r = bob
         .request(Request::Publish {
@@ -754,6 +765,12 @@ async fn a_node_that_was_away_gets_what_it_missed() {
     // Catching up again at every poll delivers nothing twice.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
+
+    // Carol's finding waited on prime until she joined.
+    let mut carol = join(&prime.local, "carol").await;
+    let got = inbox(&mut carol, "carol", 0, None).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].envelope.from.as_str(), "bea/beauty/bob");
 }
 
 #[tokio::test]
