@@ -237,6 +237,83 @@ pub fn for_session(items: &[Delivered]) -> String {
     out
 }
 
+/// What `me` has already told `peer` (findings and answers), and how `peer`
+/// answered, newest first, from a message log in the node's order (newest
+/// first). An ambassador reads it before judging `peer`'s next message, so
+/// it does not raise again what their humans have already decided. `None`
+/// when `me` has told `peer` nothing.
+pub fn earlier_exchanges(
+    me: &noosphere_core::ParticipantId,
+    peer: &noosphere_core::ParticipantId,
+    log: &[noosphere_core::Envelope],
+    now_ms: u64,
+    max: usize,
+) -> Option<String> {
+    let sent: Vec<_> = log
+        .iter()
+        .filter(|e| {
+            &e.from == me
+                && matches!(&e.to, Recipient::Participant(p) if p == peer)
+                && e.category.as_str() == defaults::FINDING
+        })
+        .take(max)
+        .collect();
+    if sent.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for f in sent {
+        let mins = now_ms.saturating_sub(f.sent_at_ms) / 60_000;
+        let ago = if mins == 0 {
+            "just now".to_owned()
+        } else {
+            format!("{mins} min ago")
+        };
+        let about = f
+            .in_reply_to
+            .as_ref()
+            .and_then(|id| log.iter().find(|e| &e.id == id))
+            .map(|e| {
+                format!(
+                    " about their {} `{}` ({})",
+                    e.category,
+                    e.id,
+                    cut(&gist(e), 120)
+                )
+            })
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "- You sent `{}`, a {} finding marked {}, {ago}{about}:",
+            f.id,
+            f.body["kind"].as_str().unwrap_or("other"),
+            f.body["urgency"].as_str().unwrap_or("digest"),
+        );
+        let _ = writeln!(out, "```text\n{}\n```", fenced(&gist(f)));
+        let answers: Vec<_> = log
+            .iter()
+            .filter(|e| &e.from == peer && e.in_reply_to.as_ref() == Some(&f.id))
+            .collect();
+        if answers.is_empty() {
+            out.push_str("  They have not answered it.\n");
+        }
+        for a in answers {
+            let status = if a.category.as_str() == defaults::RECEIPT {
+                a.body["status"].as_str().unwrap_or("?").to_owned()
+            } else {
+                format!("a {}", a.category)
+            };
+            let _ = writeln!(out, "  They answered: {status}");
+            if let Some(n) = a.body["note"].as_str().or(a.body["summary"].as_str())
+                && !n.is_empty()
+            {
+                let _ = writeln!(out, "```text\n{}\n```", fenced(n));
+            }
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
