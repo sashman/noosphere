@@ -723,6 +723,7 @@ mod tests {
             repo: None,
             paths: vec![],
             plan: None,
+            ..Default::default()
         };
         let (intent_id, _) = b
             .publish(

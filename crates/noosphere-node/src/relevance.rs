@@ -235,6 +235,11 @@ impl Facets {
         for p in str_list(body, "paths") {
             self.paths.insert((repo.clone(), norm_path(&p)));
         }
+        // Topics stand in for the plan when it is withheld, so they count
+        // as much as the summary.
+        for t in str_list(body, "topics") {
+            terms(&t, &mut self.strong);
+        }
         for key in ["summary", "question"] {
             if let Some(s) = str_field(body, key) {
                 terms(s, &mut self.strong);
@@ -410,6 +415,7 @@ mod tests {
                 repo: Some("github.com/example/payments-service".into()),
                 paths: vec!["src/payments/api.py".into()],
                 plan: None,
+                ..Default::default()
             },
             &[],
         );
@@ -434,6 +440,7 @@ mod tests {
                 repo: Some("github.com/bob/api".into()),
                 paths: vec!["src/http".into()],
                 plan: Some("Wrap send() and retry with exponential backoff on 5xx.".into()),
+                ..Default::default()
             },
             &[],
         )
@@ -479,6 +486,7 @@ mod tests {
                 repo: Some("https://github.com/bob/api.git".into()),
                 paths: vec!["src/http/pool.rs".into()],
                 plan: None,
+                ..Default::default()
             },
             &[],
         );
@@ -503,6 +511,7 @@ mod tests {
                 repo: Some("github.com/dave/web".into()),
                 paths: vec!["ui/settings".into()],
                 plan: Some("Add a theme toggle and CSS variables.".into()),
+                ..Default::default()
             },
             &[],
         );

@@ -50,6 +50,11 @@ struct PublishIntent {
     /// The plan, if there is one.
     #[serde(default)]
     plan: Option<String>,
+    /// 4 to 10 short terms naming the services, APIs, endpoints, events,
+    /// libraries, data fields and mechanisms the work builds, calls or
+    /// changes. Other machines match on these before they see the plan.
+    #[serde(default)]
+    topics: Vec<String>,
     /// Whether to wait for replies before returning, up to the project's
     /// wait window. Default true: replies come back in this tool's result.
     #[serde(default)]
@@ -192,11 +197,18 @@ impl Mesh {
     async fn send_intent(&self, p: PublishIntent) -> Out {
         let (mut conn, project, _) = self.conn().await?;
         let window = self.wait_window_secs().await;
+        let topics = if p.topics.is_empty() {
+            noosphere_client::topics::words(&p.summary, p.plan.as_deref().unwrap_or(""))
+        } else {
+            p.topics
+        };
         let intent = Intent {
             summary: p.summary,
             repo: project.repo.clone(),
             paths: p.paths,
             plan: p.plan,
+            topics,
+            ..Default::default()
         };
         let (id, n) = conn
             .publish(Recipient::Mesh, &intent, vec![], None)

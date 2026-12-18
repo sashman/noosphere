@@ -63,20 +63,34 @@ pub enum Request {
     },
     /// Lists the participants on the mesh.
     Participants,
-    /// Opens a link from another node. The first request on a link
-    /// connection, and the only one accepted until it succeeds. `key` is
-    /// the shared link key; `addr` is where the calling node listens, so
-    /// this node can link back without being told about it.
+    /// Starts a link from another node: the first request on a link
+    /// connection. The answer is a [`Response::Challenge`], which proves who
+    /// this node is and gives the nonce the caller must sign.
+    Hello { node: String, nonce: String },
+    /// Completes a link from another node, after `hello`. `key` is the
+    /// calling node's public key and `proof` its signature over this node's
+    /// nonce; `addr` is where the calling node listens, so this node can
+    /// link back without being told about it.
     Link {
         node: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         addr: Option<String>,
         key: String,
+        proof: String,
     },
-    /// Passes on an envelope a linked node accepted from one of its own
-    /// participants. This node delivers it to its own participants, by
-    /// address or by its own relevance check, and passes it on to no one.
-    Relay { envelope: Envelope },
+    /// Passes on an envelope. `origin` is the node it was published on and
+    /// `signature` that node's signature over it, so a node in between can
+    /// pass it on but not change it. The receiving node delivers it to its
+    /// own participants; an org node also passes it on to its other links.
+    Relay {
+        envelope: Envelope,
+        origin: String,
+        signature: String,
+    },
+    /// Asks for an intent's plan, after the copy that arrived withheld it
+    /// and a participant here matched. Answered by the node it was
+    /// published on, or passed on to it by an org node.
+    Fetch { id: MessageId },
     /// Lists recent envelopes for inspection, newest first.
     Messages {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,8 +182,10 @@ pub enum ErrorCode {
     NotParticipating,
     /// The client speaks a protocol version the node does not.
     UnsupportedVersion,
-    /// A link without the right key, or a request a link may not make.
+    /// A link from an untrusted node, or a request a link may not make.
     Unauthorized,
+    /// What was asked for is not known here.
+    NotFound,
     /// Something went wrong in the node.
     Internal,
 }
@@ -198,8 +214,23 @@ pub enum Response {
     Messages {
         items: Vec<Logged>,
     },
+    /// Answers `hello`: this node's name and public key, its signature
+    /// over the caller's nonce, and a nonce for the caller to sign.
+    Challenge {
+        node: String,
+        key: String,
+        proof: String,
+        nonce: String,
+    },
     Linked {
         node: String,
+    },
+    /// Answers `fetch`: the whole envelope, signed by the node it was
+    /// published on.
+    Fetched {
+        envelope: Box<Envelope>,
+        origin: String,
+        signature: String,
     },
     Relayed {
         /// The participants of this node it was delivered to.

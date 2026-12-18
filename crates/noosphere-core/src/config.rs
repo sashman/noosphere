@@ -86,6 +86,17 @@ pub enum WokenTurn {
     Full,
 }
 
+/// How much of a participant's plans leaves its machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SharePlans {
+    /// Other machines get the summary, repo, paths and topics; a machine
+    /// where a participant matches then gets the plan from the sender's node.
+    OnMatch,
+    /// Every linked machine gets the whole intent, plan included.
+    Full,
+}
+
 /// One layer's settings. Every field is optional; unset means "no opinion".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
@@ -102,6 +113,7 @@ pub struct PartialConfig {
     pub session_sends: Option<SessionSends>,
     pub wake_idle_session: Option<bool>,
     pub woken_turn: Option<WokenTurn>,
+    pub share_plans: Option<SharePlans>,
 }
 
 /// Fully resolved settings, with nothing left unset.
@@ -130,6 +142,8 @@ pub struct Config {
     pub wake_idle_session: bool,
     /// What a turn the mesh started may do.
     pub woken_turn: WokenTurn,
+    /// How much of this participant's plans leaves its machine.
+    pub share_plans: SharePlans,
 }
 
 impl Default for Config {
@@ -152,6 +166,7 @@ impl Default for Config {
             session_sends: SessionSends::Ask,
             wake_idle_session: true,
             woken_turn: WokenTurn::ReportOnly,
+            share_plans: SharePlans::OnMatch,
         }
     }
 }
@@ -275,6 +290,7 @@ impl Layers {
         pick!(session_sends, "session-sends");
         pick!(wake_idle_session, "wake-idle-session");
         pick!(woken_turn, "woken-turn");
+        pick!(share_plans, "share-plans");
         pick!(inward_channels, "inward-channels");
         pick!(may_instruct, "may-instruct");
         pick!(delivery, "delivery");
@@ -309,7 +325,8 @@ mod tests {
         assert!(r.origins.values().all(|l| *l == Layer::Default));
         assert_eq!(r.config.session_sends, SessionSends::Ask);
         assert_eq!(r.config.woken_turn, WokenTurn::ReportOnly);
-        assert_eq!(r.origins.len(), 12, "every setting has an origin");
+        assert_eq!(r.config.share_plans, SharePlans::OnMatch);
+        assert_eq!(r.origins.len(), 13, "every setting has an origin");
     }
 
     #[test]

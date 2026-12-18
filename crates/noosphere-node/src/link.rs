@@ -4,19 +4,31 @@
 //! ambassadors talk only to the node on their machine. Linked nodes pass
 //! on what their participants publish, and each delivers it to its own
 //! participants by its own relevance check, so a receiver's settings still
-//! decide what reaches it. Every node links to every other one; a relayed
-//! envelope is never passed on again.
+//! decide what reaches it.
 //!
-//! A node dials each peer it is told about, shows the shared link key, and
-//! then asks for the peer's participants every few seconds, so that it can
-//! address them and list them. A node that receives a link with an address
-//! it does not know links back, so only one side needs to be told.
+//! Nodes prove who they are when they link: each signs the other's nonce
+//! with its own key, and each key must be trusted by the other's identity
+//! source. The node an envelope is published on signs it, and every node
+//! that receives it checks that signature and that the sender's id carries
+//! that node's `person/node/` prefix, so no node can speak for another
+//! person's participants.
+//!
+//! An ordinary node passes on only what its own participants publish. An
+//! org node (a hub) also passes on what it receives to its other links,
+//! once, so people's nodes need only link to it. Envelopes are recognised by
+//! id, so one that arrives twice is delivered once.
+//!
+//! When a participant's plans are shared on a match, other nodes receive an
+//! intent without its plan. A node where a participant matches fetches the
+//! plan from the node it was published on (through the org node, when there
+//! is no direct link) before delivering it.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use noosphere_core::{Envelope, ParticipantId};
+use noosphere_core::category::defaults;
+use noosphere_core::{Envelope, Intent, MessageId, ParticipantId, Recipient, SharePlans};
 use noosphere_transport::protocol::{ErrorCode, ParticipantInfo};
 use noosphere_transport::tcp::TcpDialer;
 use noosphere_transport::{
@@ -24,7 +36,8 @@ use noosphere_transport::{
 };
 use tokio::sync::Mutex;
 
-use crate::Node;
+use crate::identity::{self, NodeIdentity};
+use crate::{Node, not_joined};
 
 /// How long to wait before dialing a peer again after a failure, at most.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
@@ -41,7 +54,8 @@ struct PeerState {
     /// The peer's name, once a link has succeeded.
     name: Option<String>,
     linked: bool,
-    /// The peer's own participants, as of its last answer.
+    /// The participants the peer lists: its own, and for an org node those
+    /// of the nodes linked to it. Ids are full (`person/node/id`).
     participants: Vec<ParticipantInfo>,
     /// Set when another link to the same node already exists.
     retired: bool,
@@ -69,11 +83,21 @@ impl Peer {
         st.linked && !st.retired
     }
 
-    pub(crate) fn has(&self, who: &ParticipantId) -> bool {
-        self.is_linked() && self.st().participants.iter().any(|p| &p.id == who)
+    /// The node `who` is on, if this peer lists them.
+    fn node_of(&self, who: &ParticipantId) -> Option<String> {
+        if !self.is_linked() {
+            return None;
+        }
+        let st = self.st();
+        st.participants.iter().find(|p| &p.id == who).map(|p| {
+            p.node
+                .clone()
+                .or_else(|| st.name.clone())
+                .unwrap_or_default()
+        })
     }
 
-    /// The peer's participants, marked with the peer's name.
+    /// The participants the peer lists, each marked with its node.
     pub(crate) fn participants(&self) -> Vec<ParticipantInfo> {
         let st = self.st();
         if !st.linked || st.retired {
@@ -83,7 +107,9 @@ impl Peer {
             .iter()
             .cloned()
             .map(|mut p| {
-                p.node = st.name.clone();
+                if p.node.is_none() {
+                    p.node = st.name.clone();
+                }
                 p
             })
             .collect()
@@ -96,13 +122,26 @@ impl Peer {
     }
 }
 
-/// Compares two keys in time that does not depend on where they differ.
-fn same_key(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 impl Node {
+    /// How this node's participants are named on other machines.
+    pub(crate) fn prefix(&self) -> String {
+        format!("{}/{}/", self.person, self.name)
+    }
+
+    /// A local participant's id as other machines see it.
+    pub(crate) fn qualify(&self, id: &ParticipantId) -> ParticipantId {
+        ParticipantId::new(format!("{}{id}", self.prefix())).unwrap_or_else(|_| id.clone())
+    }
+
+    /// An id from another machine as this node uses it: its own
+    /// participants lose the prefix, everyone else keeps it.
+    pub(crate) fn localize(&self, id: &ParticipantId) -> ParticipantId {
+        id.as_str()
+            .strip_prefix(&self.prefix())
+            .and_then(|s| ParticipantId::new(s).ok())
+            .unwrap_or_else(|| id.clone())
+    }
+
     /// Starts linking to the node at `addr` (`host:port`), unless a link to
     /// that address is already kept. Keeps retrying while the peer is down.
     pub fn link(self: &Arc<Self>, addr: &str) {
@@ -123,28 +162,90 @@ impl Node {
         self.peers.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// The linked peer that `who` is on, if any.
+    fn peer_named(&self, name: &str) -> Option<Arc<Peer>> {
+        self.linked_peers()
+            .into_iter()
+            .find(|p| p.name().as_deref() == Some(name))
+    }
+
+    /// The linked peer to send something for `who` through: the node they
+    /// are on, if linked directly, else any peer (an org node) listing them.
     pub(crate) fn peer_with(&self, who: &ParticipantId) -> Option<Arc<Peer>> {
-        self.peers().into_iter().find(|p| p.has(who))
+        let mut via = None;
+        for p in self.linked_peers() {
+            match p.node_of(who) {
+                Some(node) if p.name().as_deref() == Some(node.as_str()) => return Some(p),
+                Some(_) if via.is_none() => via = Some(p),
+                _ => {}
+            }
+        }
+        via
+    }
+
+    /// Finds the participant on another machine that `to` names: a full id,
+    /// or a short one (`alice`) that only one remote participant ends with.
+    pub(crate) fn resolve_remote(
+        &self,
+        to: &ParticipantId,
+    ) -> Result<(ParticipantId, Arc<Peer>), Response> {
+        if let Some(p) = self.peer_with(to) {
+            return Ok((to.clone(), p));
+        }
+        let suffix = format!("/{to}");
+        let matches: Vec<ParticipantId> = self
+            .remote_participants(&BTreeSet::new())
+            .into_iter()
+            .map(|p| p.id)
+            .filter(|id| id.as_str().ends_with(&suffix))
+            .collect();
+        match &matches[..] {
+            [one] => match self.peer_with(one) {
+                Some(p) => Ok((one.clone(), p)),
+                None => Err(not_joined(to)),
+            },
+            [] => Err(not_joined(to)),
+            many => Err(Response::error(
+                ErrorCode::BadRequest,
+                format!(
+                    "{to} could be any of {}; use the full id",
+                    many.iter()
+                        .map(|m| m.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )),
+        }
     }
 
     pub(crate) fn linked_peers(&self) -> Vec<Arc<Peer>> {
         self.peers().into_iter().filter(|p| p.is_linked()).collect()
     }
 
-    /// Participants on linked nodes, without any that are also local and
-    /// without repeats.
+    /// Participants on other machines, without this node's own and without
+    /// repeats. One listed by its own node comes before the same one listed
+    /// by an org node.
     pub(crate) fn remote_participants(
         &self,
         local: &BTreeSet<ParticipantId>,
     ) -> Vec<ParticipantInfo> {
+        let ours = self.prefix();
+        let mut all: Vec<(bool, ParticipantInfo)> = Vec::new();
+        for p in self.peers() {
+            let name = p.name();
+            for info in p.participants() {
+                let direct = info.node == name;
+                all.push((direct, info));
+            }
+        }
+        all.sort_by_key(|(direct, _)| !direct);
         let mut seen = local.clone();
         let mut out = Vec::new();
-        for p in self.peers() {
-            for info in p.participants() {
-                if seen.insert(info.id.clone()) {
-                    out.push(info);
-                }
+        for (_, info) in all {
+            if info.id.as_str().starts_with(&ours) {
+                continue;
+            }
+            if seen.insert(info.id.clone()) {
+                out.push(info);
             }
         }
         out
@@ -179,25 +280,49 @@ impl Node {
     }
 
     async fn open_link(&self, peer: &Peer) -> Result<(), String> {
-        let key = self.link_key.clone().ok_or("this node has no link key")?;
+        let key = self.key.as_ref().ok_or("this node has no key")?;
+        let trust = self.trust.as_ref().ok_or("this node trusts no one")?;
         let stream = TcpDialer::new(&peer.addr)
             .dial()
             .await
             .map_err(|e| e.to_string())?;
         let mut client = Client::new(Box::new(stream) as BoxStream);
+        let ours = identity::nonce();
         let reply = client
-            .request(Request::Link {
+            .request(Request::Hello {
                 node: self.name.clone(),
-                addr: self.advertise.clone(),
-                key,
+                nonce: ours.clone(),
             })
             .await
             .map_err(|e| e.to_string())?;
-        let name = match reply {
-            Response::Linked { node } => node,
+        let (name, their_key, proof, theirs) = match reply {
+            Response::Challenge {
+                node,
+                key,
+                proof,
+                nonce,
+            } => (node, key, proof, nonce),
             Response::Error { message, .. } => return Err(message),
             other => return Err(format!("unexpected answer {other:?}")),
         };
+        match trust.by_key(&their_key) {
+            Some(id) if id.node == name => {}
+            Some(id) => {
+                tracing::warn!(peer = %peer.addr, claimed = %name, key_of = %id.node, "link refused: key belongs to another node");
+                return Err(format!("{name}'s key belongs to {}", id.node));
+            }
+            None => {
+                tracing::warn!(peer = %peer.addr, node = %name, "link refused: untrusted key");
+                return Err(format!("{name}'s key is not trusted"));
+            }
+        }
+        if !identity::verify(
+            &their_key,
+            &identity::accept_message(&ours, &name, &self.name),
+            &proof,
+        ) {
+            return Err(format!("{name} did not prove it holds its key"));
+        }
         if name == self.name {
             peer.st().retired = true;
             return Err(format!("{} is this node", peer.addr));
@@ -209,6 +334,20 @@ impl Node {
             tracing::info!(peer = %peer.addr, node = %name, "already linked to this node");
             peer.st().retired = true;
             return Err("already linked".into());
+        }
+        let reply = client
+            .request(Request::Link {
+                node: self.name.clone(),
+                addr: self.advertise.clone(),
+                key: key.public(),
+                proof: key.sign(&identity::dial_message(&theirs, &self.name, &name)),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        match reply {
+            Response::Linked { .. } => {}
+            Response::Error { message, .. } => return Err(message),
+            other => return Err(format!("unexpected answer {other:?}")),
         }
         *peer.conn.lock().await = Some(client);
         {
@@ -222,9 +361,12 @@ impl Node {
 
     /// Refreshes the peer's participants. False when the link has failed.
     async fn poll(&self, peer: &Peer) -> bool {
-        match self.ask(peer, Request::Participants).await {
+        match self
+            .ask(peer, Request::Participants, self.relay_timeout)
+            .await
+        {
             Some(Response::Participants { items }) => {
-                peer.st().participants = items.into_iter().filter(|p| p.node.is_none()).collect();
+                peer.st().participants = items;
                 true
             }
             _ => false,
@@ -232,11 +374,11 @@ impl Node {
     }
 
     /// Sends one request over a peer's link. `None`, and the link dropped,
-    /// if it fails or takes longer than the relay timeout.
-    async fn ask(&self, peer: &Peer, request: Request) -> Option<Response> {
+    /// if it fails or takes longer than `within`.
+    async fn ask(&self, peer: &Peer, request: Request, within: Duration) -> Option<Response> {
         let mut conn = peer.conn.lock().await;
         let client = conn.as_mut()?;
-        match tokio::time::timeout(self.relay_timeout, client.request(request)).await {
+        match tokio::time::timeout(within, client.request(request)).await {
             Ok(Ok(r)) => Some(r),
             Ok(Err(e)) => {
                 tracing::debug!(peer = %peer.addr, error = %e, "link request failed");
@@ -251,49 +393,356 @@ impl Node {
         }
     }
 
-    /// Passes an envelope to each peer at once. Returns how many
-    /// participants it reached there.
+    /// The copy of a local participant's envelope that leaves this machine:
+    /// ids carry this node's prefix, and an intent loses its plan when the
+    /// sender shares plans only on a match.
+    pub(crate) fn outgoing(&self, envelope: &Envelope, share: SharePlans) -> Envelope {
+        let mut out = envelope.clone();
+        out.from = self.qualify(&envelope.from);
+        if share == SharePlans::OnMatch
+            && out.category.as_str() == defaults::INTENT
+            && let Ok(mut intent) = out.body_as::<Intent>()
+            && intent.plan.is_some()
+        {
+            intent.plan = None;
+            intent.plan_withheld = true;
+            out.body = serde_json::to_value(intent).expect("intents serialise");
+        }
+        out
+    }
+
+    /// Signs an outgoing envelope as its origin and passes it to each peer
+    /// at once. Returns the participants it reached there.
     pub(crate) async fn relay(
         self: &Arc<Self>,
         peers: Vec<Arc<Peer>>,
         envelope: &Envelope,
-    ) -> usize {
+    ) -> Vec<ParticipantId> {
+        let Some(key) = &self.key else {
+            return vec![];
+        };
+        let signature = key.sign_envelope(envelope);
+        self.pass_on(
+            peers,
+            envelope,
+            &self.name.clone(),
+            &signature,
+            self.relay_timeout,
+        )
+        .await
+    }
+
+    async fn pass_on(
+        self: &Arc<Self>,
+        peers: Vec<Arc<Peer>>,
+        envelope: &Envelope,
+        origin: &str,
+        signature: &str,
+        within: Duration,
+    ) -> Vec<ParticipantId> {
         let mut tasks = tokio::task::JoinSet::new();
         for peer in peers {
             let node = self.clone();
-            let envelope = envelope.clone();
+            let request = Request::Relay {
+                envelope: envelope.clone(),
+                origin: origin.to_owned(),
+                signature: signature.to_owned(),
+            };
             tasks.spawn(async move {
-                match node.ask(&peer, Request::Relay { envelope }).await {
-                    Some(Response::Relayed { delivered }) => delivered.len(),
+                match node.ask(&peer, request, within).await {
+                    Some(Response::Relayed { delivered }) => delivered,
                     Some(Response::Error { message, .. }) => {
                         tracing::warn!(peer = %peer.addr, %message, "relay refused");
-                        0
+                        vec![]
                     }
-                    _ => 0,
+                    _ => vec![],
                 }
             });
         }
-        let mut n = 0;
+        let mut all = Vec::new();
         while let Some(r) = tasks.join_next().await {
-            n += r.unwrap_or(0);
+            all.extend(r.unwrap_or_default());
         }
-        n
+        all
+    }
+
+    /// Checks that `envelope` was published on `origin`, by one of its
+    /// participants, and signed by it. The trusted identity of `origin`.
+    fn check_origin(
+        &self,
+        envelope: &Envelope,
+        origin: &str,
+        signature: &str,
+    ) -> Result<NodeIdentity, Response> {
+        let unauthorized = |m: String| Err(Response::error(ErrorCode::Unauthorized, m));
+        let Some(trust) = &self.trust else {
+            return unauthorized("this node trusts no one".into());
+        };
+        let Some((key, id)) = trust.by_name(origin) else {
+            return unauthorized(format!("{origin} is not a trusted node"));
+        };
+        if origin == self.name {
+            return unauthorized(format!("{origin} is this node"));
+        }
+        if !identity::verify_envelope(&key, envelope, signature) {
+            return unauthorized(format!("{} is not signed by {origin}", envelope.id));
+        }
+        if !envelope.from.as_str().starts_with(&id.prefix()) {
+            return unauthorized(format!(
+                "{origin} cannot speak for {}; its participants are {}…",
+                envelope.from,
+                id.prefix()
+            ));
+        }
+        Ok(id)
+    }
+
+    /// Accepts an envelope a linked node passed on: delivers it here, and
+    /// on an org node passes it on to the other links.
+    async fn accept_relay(
+        self: &Arc<Self>,
+        envelope: Envelope,
+        origin: String,
+        signature: String,
+        hop: &str,
+    ) -> Response {
+        if let Err(e) = crate::check_body(&envelope.category, &envelope.body) {
+            return Response::error(
+                ErrorCode::BadRequest,
+                format!("body does not match category {}: {e}", envelope.category),
+            );
+        }
+        if let Err(r) = self.check_origin(&envelope, &origin, &signature) {
+            tracing::warn!(node = %hop, %origin, id = %envelope.id, "relay refused");
+            return r;
+        }
+        // As this node keeps it: its own participants without the prefix.
+        let mut here = envelope.clone();
+        if let Recipient::Participant(to) = &envelope.to {
+            here.to = Recipient::Participant(self.localize(to));
+        }
+        let now = self.clock.now_ms();
+        let (deliveries, onward) = {
+            let st = self.state.lock().await;
+            if st.store.get(&envelope.id).is_some() {
+                return Response::Relayed { delivered: vec![] };
+            }
+            let onward = match &here.to {
+                Recipient::Participant(to) if !st.members.contains_key(to) => {
+                    match self.hub.then(|| self.peer_with(to)).flatten() {
+                        Some(p) if p.name().as_deref() != Some(hop) => vec![p],
+                        _ => return not_joined(to),
+                    }
+                }
+                Recipient::Participant(_) => vec![],
+                Recipient::Mesh if self.hub => self
+                    .linked_peers()
+                    .into_iter()
+                    .filter(|p| {
+                        let n = p.name();
+                        n.as_deref() != Some(hop) && n.as_deref() != Some(&origin)
+                    })
+                    .collect(),
+                Recipient::Mesh => vec![],
+            };
+            match self.plan_deliveries(&st, &here, now) {
+                Ok(d) => (d, onward),
+                Err(r) => return r,
+            }
+        };
+
+        // A participant here matched an intent whose plan was kept back:
+        // fetch it before delivering.
+        let mut deliveries = deliveries;
+        let withheld = here.category.as_str() == defaults::INTENT
+            && here.body.get("plan_withheld") == Some(&serde_json::Value::Bool(true));
+        if withheld && !deliveries.is_empty() {
+            match self.fetch_plan(&envelope.id, &origin, hop).await {
+                Some(full) => {
+                    here.body = full.body;
+                    for (_, d) in &mut deliveries {
+                        d.envelope.body = here.body.clone();
+                    }
+                }
+                None => {
+                    tracing::warn!(id = %envelope.id, %origin, "could not fetch the plan; delivering without it")
+                }
+            }
+        }
+
+        let delivered = {
+            let mut st = self.state.lock().await;
+            if st.store.get(&envelope.id).is_some() {
+                return Response::Relayed { delivered: vec![] };
+            }
+            let delivered = self.push_deliveries(&mut st, &here, deliveries, now);
+            st.store.append(here.clone());
+            delivered
+        };
+        tracing::info!(id = %envelope.id, from = %envelope.from, %origin, via = %hop, category = %envelope.category, delivered_to = delivered.len(), withheld, "relayed in");
+        if !delivered.is_empty() {
+            self.arrived.notify_waiters();
+        }
+        let mut all: Vec<ParticipantId> = delivered.iter().map(|p| self.qualify(p)).collect();
+        if !onward.is_empty() {
+            // Shorter than the sender's own wait, so its count includes ours.
+            let within = self.relay_timeout.mul_f32(0.66);
+            let further = self
+                .pass_on(onward, &envelope, &origin, &signature, within)
+                .await;
+            tracing::info!(id = %envelope.id, passed_on_to = further.len(), "passed on");
+            all.extend(further);
+        }
+        Response::Relayed { delivered: all }
+    }
+
+    /// Gets an intent's plan from the node it was published on: directly if
+    /// linked to it, else through the node it came from.
+    async fn fetch_plan(&self, id: &MessageId, origin: &str, hop: &str) -> Option<Envelope> {
+        let peer = self.peer_named(origin).or_else(|| self.peer_named(hop))?;
+        let reply = self
+            .ask(
+                &peer,
+                Request::Fetch { id: id.clone() },
+                self.relay_timeout.mul_f32(0.5),
+            )
+            .await?;
+        match reply {
+            Response::Fetched {
+                envelope,
+                origin: o,
+                signature,
+            } if &envelope.id == id && o == origin => {
+                match self.check_origin(&envelope, &o, &signature) {
+                    Ok(_) => Some(*envelope),
+                    Err(_) => None,
+                }
+            }
+            Response::Error { message, .. } => {
+                tracing::warn!(%id, %message, "fetch refused");
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Answers a fetch: the whole intent if it was published here, else, on
+    /// an org node, the answer of the node it was published on.
+    async fn answer_fetch(self: &Arc<Self>, id: MessageId, hop: &str) -> Response {
+        let stored = self.state.lock().await.store.get(&id);
+        let Some(e) = stored else {
+            return Response::error(ErrorCode::NotFound, format!("{id} is not known here"));
+        };
+        if e.category.as_str() != defaults::INTENT {
+            return Response::error(ErrorCode::BadRequest, format!("{id} is not an intent"));
+        }
+        if id.as_str().ends_with(&format!("-{}", self.id_tag)) {
+            let Some(key) = &self.key else {
+                return Response::error(ErrorCode::Internal, "this node has no key");
+            };
+            let full = self.outgoing(&e, SharePlans::Full);
+            tracing::info!(%id, to = %hop, "plan fetched");
+            return Response::Fetched {
+                signature: key.sign_envelope(&full),
+                envelope: Box::new(full),
+                origin: self.name.clone(),
+            };
+        }
+        // Published elsewhere: pass the fetch on to its node.
+        let origin = e.from.as_str().split('/').nth(1).unwrap_or_default();
+        if !self.hub || origin == hop {
+            return Response::error(ErrorCode::NotFound, format!("{id} was not published here"));
+        }
+        match self.peer_named(origin) {
+            Some(peer) => self
+                .ask(
+                    &peer,
+                    Request::Fetch { id },
+                    self.relay_timeout.mul_f32(0.4),
+                )
+                .await
+                .unwrap_or_else(|| {
+                    Response::error(ErrorCode::NotFound, format!("{origin} did not answer"))
+                }),
+            None => Response::error(ErrorCode::NotFound, format!("not linked to {origin}")),
+        }
+    }
+
+    /// The participants this node lists to a linked node: its own, with
+    /// full ids, and on an org node everyone it knows.
+    async fn link_participants(&self) -> Response {
+        let now = self.clock.now_ms();
+        let st = self.state.lock().await;
+        let mut items: Vec<ParticipantInfo> = st
+            .members
+            .iter()
+            .filter(|(_, m)| m.config.participate)
+            .map(|(id, m)| ParticipantInfo {
+                id: self.qualify(id),
+                presence: m.presence.clone(),
+                joined_at_ms: m.joined_at_ms,
+                held: m.held(),
+                ambassador: m.ambassador_present(now),
+                node: Some(self.name.clone()),
+            })
+            .collect();
+        drop(st);
+        if self.hub {
+            items.extend(self.remote_participants(&BTreeSet::new()));
+        }
+        Response::Participants { items }
     }
 
     /// Answers one request on a link connection.
-    async fn handle_link(
-        self: &Arc<Self>,
-        request: Request,
-        linked: &mut Option<String>,
-    ) -> Response {
-        match (request, linked.as_ref()) {
-            (Request::Link { node, addr, key }, None) => {
-                let Some(ours) = &self.link_key else {
+    async fn handle_link(self: &Arc<Self>, request: Request, link: &mut LinkState) -> Response {
+        match (request, &*link) {
+            (Request::Hello { node, nonce }, LinkState::New) => {
+                let (Some(key), Some(_)) = (&self.key, &self.trust) else {
                     return Response::error(ErrorCode::Unauthorized, "this node takes no links");
                 };
-                if !same_key(&key, ours) {
-                    tracing::warn!(%node, "link refused: wrong key");
-                    return Response::error(ErrorCode::Unauthorized, "wrong link key");
+                let ours = identity::nonce();
+                let proof = key.sign(&identity::accept_message(&nonce, &self.name, &node));
+                *link = LinkState::Challenged {
+                    node,
+                    nonce: ours.clone(),
+                };
+                Response::Challenge {
+                    node: self.name.clone(),
+                    key: key.public(),
+                    proof,
+                    nonce: ours,
+                }
+            }
+            (
+                Request::Link {
+                    node,
+                    addr,
+                    key,
+                    proof,
+                },
+                LinkState::Challenged {
+                    node: said,
+                    nonce: ours,
+                },
+            ) => {
+                let trust = self.trust.as_ref().expect("checked at hello");
+                let who = match trust.by_key(&key) {
+                    Some(id) if id.node == node && &node == said => id,
+                    _ => {
+                        tracing::warn!(%node, "link refused: untrusted key");
+                        return Response::error(
+                            ErrorCode::Unauthorized,
+                            format!("this node does not trust {node}'s key"),
+                        );
+                    }
+                };
+                if !identity::verify(
+                    &key,
+                    &identity::dial_message(ours, &node, &self.name),
+                    &proof,
+                ) {
+                    tracing::warn!(%node, "link refused: bad proof");
+                    return Response::error(ErrorCode::Unauthorized, "proof does not match");
                 }
                 if node == self.name {
                     return Response::error(
@@ -301,7 +750,7 @@ impl Node {
                         format!("this node is also called {node}"),
                     );
                 }
-                tracing::info!(%node, addr = addr.as_deref().unwrap_or("-"), "link accepted");
+                tracing::info!(%node, person = %who.person, addr = addr.as_deref().unwrap_or("-"), "link accepted");
                 if let Some(addr) = addr {
                     let known = self
                         .peers()
@@ -311,26 +760,48 @@ impl Node {
                         self.link(&addr);
                     }
                 }
-                *linked = Some(node);
+                *link = LinkState::Linked(node);
                 Response::Linked {
                     node: self.name.clone(),
                 }
             }
-            (_, None) => Response::error(ErrorCode::Unauthorized, "send link with the key first"),
-            (Request::Ping, Some(_)) => Response::Pong {
+            (_, LinkState::New | LinkState::Challenged { .. }) => Response::error(
+                ErrorCode::Unauthorized,
+                "send hello, then link, before anything else",
+            ),
+            (Request::Ping, LinkState::Linked(_)) => Response::Pong {
                 version: noosphere_transport::PROTOCOL_VERSION,
             },
-            (r @ Request::Participants, Some(_)) => self.handle(r).await,
-            (Request::Relay { envelope }, Some(from)) => {
+            (Request::Participants, LinkState::Linked(_)) => self.link_participants().await,
+            (
+                Request::Relay {
+                    envelope,
+                    origin,
+                    signature,
+                },
+                LinkState::Linked(from),
+            ) => {
+                let from = from.clone();
                 tracing::debug!(node = %from, id = %envelope.id, "relay");
-                self.accept_relay(envelope).await
+                self.accept_relay(envelope, origin, signature, &from).await
             }
-            (_, Some(_)) => Response::error(
+            (Request::Fetch { id }, LinkState::Linked(from)) => {
+                let from = from.clone();
+                self.answer_fetch(id, &from).await
+            }
+            (_, LinkState::Linked(_)) => Response::error(
                 ErrorCode::Unauthorized,
-                "a link may only relay and list participants",
+                "a link may only relay, fetch and list participants",
             ),
         }
     }
+}
+
+/// Where a link connection is in its handshake.
+enum LinkState {
+    New,
+    Challenged { node: String, nonce: String },
+    Linked(String),
 }
 
 /// Accepts links from other nodes until the acceptor fails. Only link
@@ -341,10 +812,10 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
         let node = node.clone();
         tokio::spawn(async move {
             let mut conn = ServerConn::new(stream);
-            let mut linked: Option<String> = None;
+            let mut link = LinkState::New;
             loop {
                 let response = match conn.recv().await {
-                    Ok(Some(request)) => node.handle_link(request, &mut linked).await,
+                    Ok(Some(request)) => node.handle_link(request, &mut link).await,
                     Ok(None) => return,
                     Err(TransportError::Decode(e)) => {
                         Response::error(ErrorCode::BadRequest, e.to_string())
@@ -354,9 +825,10 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
                         return;
                     }
                 };
-                let refused = linked.is_none();
+                // Until linked, one wrong step closes the connection.
+                let refused = matches!(response, Response::Error { .. })
+                    && !matches!(link, LinkState::Linked(_));
                 if conn.send(response).await.is_err() || refused {
-                    // A connection that has not shown the key gets one answer.
                     return;
                 }
             }

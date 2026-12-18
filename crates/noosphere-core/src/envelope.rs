@@ -118,6 +118,7 @@ mod tests {
             repo: Some("github.com/bob/api".into()),
             paths: vec!["src/http/".into()],
             plan: Some("1. Wrap send() with retries\n2. Exponential backoff".into()),
+            ..Default::default()
         }
     }
 

@@ -1,0 +1,381 @@
+//! Who a node is, and which nodes it trusts.
+//!
+//! Each node has its own Ed25519 key pair. Nodes prove who they are to each
+//! other when they link, and the node an envelope is published on signs it,
+//! so a node in between can pass it on but cannot change it or speak for
+//! someone else's participants.
+//!
+//! Which keys are trusted, and whose they are, comes from an
+//! [`IdentitySource`]. The default is a [`TrustList`]: a file listing each
+//! trusted node's public key, the person it belongs to, and its name. Other
+//! sources (Tailscale identity, SSO, a code host's organisation) can take its
+//! place.
+
+use std::path::Path;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD_NO_PAD as B64;
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use noosphere_core::Envelope;
+
+/// A node's own key pair.
+pub struct NodeKey {
+    signing: SigningKey,
+}
+
+impl std::fmt::Debug for NodeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "NodeKey({})", self.public())
+    }
+}
+
+impl NodeKey {
+    /// A new random key pair.
+    pub fn generate() -> Self {
+        let mut secret = [0u8; 32];
+        getrandom::fill(&mut secret).expect("the system has a random source");
+        Self {
+            signing: SigningKey::from_bytes(&secret),
+        }
+    }
+
+    /// Reads the key pair at `path`, or makes one and writes it there,
+    /// readable only by its owner.
+    pub fn load_or_create(path: &Path) -> std::io::Result<Self> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let bytes = B64
+                    .decode(text.trim())
+                    .ok()
+                    .and_then(|b| <[u8; 32]>::try_from(b).ok())
+                    .ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            format!("{} does not hold a node key", path.display()),
+                        )
+                    })?;
+                Ok(Self {
+                    signing: SigningKey::from_bytes(&bytes),
+                })
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let key = Self::generate();
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                write_private(path, &B64.encode(key.signing.to_bytes()))?;
+                Ok(key)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The public key, as it appears in a trust list.
+    pub fn public(&self) -> String {
+        B64.encode(self.signing.verifying_key().to_bytes())
+    }
+
+    pub fn sign(&self, message: &[u8]) -> String {
+        B64.encode(self.signing.sign(message).to_bytes())
+    }
+
+    /// Signs an envelope as the node it was published on.
+    pub fn sign_envelope(&self, envelope: &Envelope) -> String {
+        self.sign(&envelope_bytes(envelope))
+    }
+}
+
+#[cfg(unix)]
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    writeln!(f, "{text}")
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    std::fs::write(path, format!("{text}\n"))
+}
+
+/// Whether `signature` is `key`'s signature over `message`.
+pub fn verify(key: &str, message: &[u8], signature: &str) -> bool {
+    let Some(key) = B64
+        .decode(key)
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+    else {
+        return false;
+    };
+    let Some(sig) = B64
+        .decode(signature)
+        .ok()
+        .and_then(|b| <[u8; 64]>::try_from(b).ok())
+    else {
+        return false;
+    };
+    key.verify(message, &Signature::from_bytes(&sig)).is_ok()
+}
+
+/// Whether `signature` is `key`'s signature over `envelope`.
+pub fn verify_envelope(key: &str, envelope: &Envelope, signature: &str) -> bool {
+    verify(key, &envelope_bytes(envelope), signature)
+}
+
+/// The bytes a node signs for an envelope: its JSON with every object's
+/// keys sorted, so any node that reads it back gets the same bytes.
+pub fn envelope_bytes(envelope: &Envelope) -> Vec<u8> {
+    let value = serde_json::to_value(envelope).expect("envelopes serialise");
+    let mut out = String::from("noosphere-envelope-v1\n");
+    canonical(&value, &mut out);
+    out.into_bytes()
+}
+
+fn canonical(v: &serde_json::Value, out: &mut String) {
+    use serde_json::Value;
+    match v {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(k.clone()).to_string());
+                out.push(':');
+                canonical(&map[k], out);
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                canonical(item, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// Who a trusted node is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeIdentity {
+    /// The person the node belongs to, such as `sash`.
+    pub person: String,
+    /// The node's name, such as `beauty`. Unique among trusted nodes.
+    pub node: String,
+}
+
+impl NodeIdentity {
+    /// How this node's participants are named on other machines:
+    /// `person/node/`, followed by the participant's own id.
+    pub fn prefix(&self) -> String {
+        format!("{}/{}/", self.person, self.node)
+    }
+}
+
+/// Decides which nodes are trusted and who they belong to.
+pub trait IdentitySource: Send + Sync {
+    /// Who holds `key`, if it is trusted.
+    fn by_key(&self, key: &str) -> Option<NodeIdentity>;
+    /// The trusted node called `node`, and its key.
+    fn by_name(&self, node: &str) -> Option<(String, NodeIdentity)>;
+    /// One line for logs, such as "trust list ~/.config/noosphere/trusted-nodes (3 nodes)".
+    fn describe(&self) -> String;
+}
+
+/// The default identity source: a list of trusted node keys.
+///
+/// One node per line: `<public key> <person> <node name>`. Blank lines and
+/// lines starting with `#` are ignored. `noosphere identity` prints the
+/// line for the node it runs on.
+#[derive(Debug, Clone, Default)]
+pub struct TrustList {
+    entries: Vec<(String, NodeIdentity)>,
+    from: String,
+}
+
+fn valid_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 48
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
+impl TrustList {
+    pub fn parse(text: &str, from: impl Into<String>) -> Result<Self, String> {
+        let mut entries: Vec<(String, NodeIdentity)> = Vec::new();
+        for (n, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let [key, person, node] = parts[..] else {
+                return Err(format!(
+                    "line {}: expected `<public key> <person> <node name>`",
+                    n + 1
+                ));
+            };
+            if !verify_key_shape(key) {
+                return Err(format!("line {}: {key:?} is not a node public key", n + 1));
+            }
+            if !valid_name(person) || !valid_name(node) {
+                return Err(format!(
+                    "line {}: person and node names may use ASCII letters, digits, '-', '_' and '.'",
+                    n + 1
+                ));
+            }
+            if entries.iter().any(|(_, id)| id.node == node) {
+                return Err(format!("line {}: node name {node} is listed twice", n + 1));
+            }
+            entries.push((
+                key.to_owned(),
+                NodeIdentity {
+                    person: person.to_owned(),
+                    node: node.to_owned(),
+                },
+            ));
+        }
+        Ok(Self {
+            entries,
+            from: from.into(),
+        })
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Self::parse(&text, path.display().to_string())
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+fn verify_key_shape(key: &str) -> bool {
+    B64.decode(key)
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .is_some_and(|b| VerifyingKey::from_bytes(&b).is_ok())
+}
+
+impl IdentitySource for TrustList {
+    fn by_key(&self, key: &str) -> Option<NodeIdentity> {
+        self.entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, id)| id.clone())
+    }
+
+    fn by_name(&self, node: &str) -> Option<(String, NodeIdentity)> {
+        self.entries.iter().find(|(_, id)| id.node == node).cloned()
+    }
+
+    fn describe(&self) -> String {
+        format!("trust list {} ({} nodes)", self.from, self.entries.len())
+    }
+}
+
+/// A random nonce for a link handshake.
+pub fn nonce() -> String {
+    let mut b = [0u8; 18];
+    getrandom::fill(&mut b).expect("the system has a random source");
+    B64.encode(b)
+}
+
+/// What the accepting node signs in a link handshake.
+pub fn accept_message(caller_nonce: &str, accepting: &str, calling: &str) -> Vec<u8> {
+    format!("noosphere-link-v1 accept {caller_nonce} {accepting} {calling}").into_bytes()
+}
+
+/// What the calling node signs in a link handshake.
+pub fn dial_message(accepting_nonce: &str, calling: &str, accepting: &str) -> Vec<u8> {
+    format!("noosphere-link-v1 dial {accepting_nonce} {calling} {accepting}").into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use noosphere_core::{Header, Intent, MessageId, ParticipantId, Recipient};
+
+    fn envelope(plan: &str) -> Envelope {
+        Envelope::new(
+            Header {
+                id: MessageId::new("1-0-a").unwrap(),
+                from: ParticipantId::new("sash/a/bob").unwrap(),
+                to: Recipient::Mesh,
+                concerns: vec![],
+                in_reply_to: None,
+                sent_at_ms: 1,
+            },
+            &Intent {
+                summary: "x".into(),
+                plan: Some(plan.into()),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn signatures_survive_a_round_trip_and_catch_changes() {
+        let key = NodeKey::generate();
+        let e = envelope("step one");
+        let sig = key.sign_envelope(&e);
+        let back: Envelope = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert!(verify_envelope(&key.public(), &back, &sig));
+        assert!(!verify_envelope(&key.public(), &envelope("step two"), &sig));
+        assert!(!verify_envelope(&NodeKey::generate().public(), &e, &sig));
+    }
+
+    #[test]
+    fn canonical_bytes_do_not_depend_on_key_order() {
+        let mut a = envelope("p");
+        a.body = serde_json::json!({"b": 1, "a": {"y": 2, "x": [3, {"d": 4, "c": 5}]}});
+        let mut b = a.clone();
+        b.body =
+            serde_json::from_str(r#"{"a": {"x": [3, {"c": 5, "d": 4}], "y": 2}, "b": 1}"#).unwrap();
+        assert_eq!(envelope_bytes(&a), envelope_bytes(&b));
+    }
+
+    #[test]
+    fn trust_lists_are_checked() {
+        let k = NodeKey::generate().public();
+        let list = TrustList::parse(&format!("# org\n{k} sash beauty\n"), "t").unwrap();
+        assert_eq!(list.by_key(&k).unwrap().prefix(), "sash/beauty/");
+        assert_eq!(list.by_name("beauty").unwrap().0, k);
+        assert!(TrustList::parse("nonsense", "t").is_err());
+        assert!(TrustList::parse(&format!("{k} sash beauty\n{k} bea beauty"), "t").is_err());
+        assert!(TrustList::parse(&format!("{k} sa/sh beauty"), "t").is_err());
+    }
+
+    #[test]
+    fn keys_are_kept_private_and_reloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node-key");
+        let a = NodeKey::load_or_create(&path).unwrap();
+        let b = NodeKey::load_or_create(&path).unwrap();
+        assert_eq!(a.public(), b.public());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+}

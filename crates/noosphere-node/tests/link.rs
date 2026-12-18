@@ -1,15 +1,16 @@
-//! Two linked nodes, as on two machines: real TCP between the nodes, and
-//! each participant on its own node's local transport.
+//! Linked nodes, as on several people's machines: real TCP between the
+//! nodes, and each participant on its own node's local transport.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use noosphere_core::config::{Layer, Layers, PartialConfig};
+use noosphere_core::config::{Layer, Layers, PartialConfig, SharePlans};
 use noosphere_core::{
     Body, CategoryId, Envelope, Finding, FindingKind, InFlight, Intent, MessageId, ParticipantId,
     Presence, Recipient, Urgency,
 };
-use noosphere_node::{Node, serve, serve_links};
+use noosphere_node::{IdentitySource, Node, NodeKey, TrustList, serve, serve_links};
 use noosphere_transport::memory::{self, MemoryDialer};
 use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, ParticipantInfo, Seat};
 use noosphere_transport::tcp::{TcpAcceptor, TcpDialer};
@@ -17,7 +18,32 @@ use noosphere_transport::{Client, Request, Response};
 use tokio::io::DuplexStream;
 
 type C = Client<DuplexStream>;
-const KEY: &str = "a-shared-key-for-tests";
+
+/// The nodes of a test organisation: each one's key and owner, and the
+/// trust list every node shares.
+struct Org {
+    keys: HashMap<String, NodeKey>,
+    owners: HashMap<String, String>,
+    trust: Arc<TrustList>,
+}
+
+/// `nodes` as (node, person) pairs.
+fn org(nodes: &[(&str, &str)]) -> Org {
+    let mut keys = HashMap::new();
+    let mut owners = HashMap::new();
+    let mut list = String::new();
+    for (node, person) in nodes {
+        let key = NodeKey::generate();
+        list.push_str(&format!("{} {person} {node}\n", key.public()));
+        keys.insert(node.to_string(), key);
+        owners.insert(node.to_string(), person.to_string());
+    }
+    Org {
+        keys,
+        owners,
+        trust: Arc::new(TrustList::parse(&list, "test").unwrap()),
+    }
+}
 
 fn pid(s: &str) -> ParticipantId {
     ParticipantId::new(s).unwrap()
@@ -41,12 +67,19 @@ struct Started {
 }
 
 /// A node with a local transport and a link listener on localhost.
-async fn start(name: &str, peers: &[&str]) -> Started {
+async fn start(org: &mut Org, name: &str, peers: &[&str]) -> Started {
+    start_as(org, name, peers, false).await
+}
+
+async fn start_as(org: &mut Org, name: &str, peers: &[&str], hub: bool) -> Started {
     let links = TcpAcceptor::bind("127.0.0.1:0").await.unwrap();
     let link_addr = links.local_addr().unwrap().to_string();
     let node = Node::builder()
         .name(name)
-        .link_key(KEY)
+        .person(org.owners[name].clone())
+        .key(org.keys.remove(name).unwrap())
+        .trust(org.trust.clone())
+        .hub(hub)
         .advertise(link_addr.clone())
         .poll_every(Duration::from_millis(50))
         .build();
@@ -64,13 +97,22 @@ async fn start(name: &str, peers: &[&str]) -> Started {
 }
 
 async fn join(dialer: &MemoryDialer, who: &str) -> C {
+    join_with(dialer, who, None, None).await
+}
+
+async fn join_with(
+    dialer: &MemoryDialer,
+    who: &str,
+    purpose: Option<&str>,
+    share: Option<SharePlans>,
+) -> C {
     let mut c = Client::connect(dialer).await.unwrap();
     let r = c
         .request(Request::Join {
             participant: pid(who),
             presence: Presence {
                 name: format!("{who}'s session"),
-                purpose: None,
+                purpose: purpose.map(str::to_owned),
                 repos: vec![],
                 uses: vec![],
                 owner: None,
@@ -79,6 +121,7 @@ async fn join(dialer: &MemoryDialer, who: &str) -> C {
                 Layer::Instance,
                 PartialConfig {
                     participate: Some(true),
+                    share_plans: share,
                     ..Default::default()
                 },
             ),
@@ -135,16 +178,47 @@ async fn until_listed(c: &mut C, who: &str, node: &str) {
     panic!("{who} never listed on {node}");
 }
 
+async fn messages(c: &mut C) -> Vec<Envelope> {
+    match c
+        .request(Request::Messages {
+            category: None,
+            limit: None,
+        })
+        .await
+        .unwrap()
+    {
+        Response::Messages { items } => items.into_iter().map(|l| l.envelope).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn retry_intent(plan: &str) -> Intent {
+    Intent {
+        summary: "Add a retry wrapper to the HTTP client".into(),
+        repo: Some("github.com/bob/api".into()),
+        paths: vec!["src/http".into()],
+        plan: Some(plan.into()),
+        topics: vec!["HTTP client".into(), "exponential backoff".into()],
+        ..Default::default()
+    }
+}
+
+fn is_error(r: &Response, code: ErrorCode) -> bool {
+    matches!(r, Response::Error { code: c, .. } if *c == code)
+}
+
 #[tokio::test]
 async fn an_overlap_is_caught_across_two_nodes() {
+    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
     // Only beauty is told about prime; prime links back on its own.
-    let prime = start("prime", &[]).await;
-    let beauty = start("beauty", &[&prime.link_addr]).await;
+    let prime = start(&mut o, "prime", &[]).await;
+    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
 
     let mut alice = join(&prime.local, "alice").await;
     let mut bob = join(&beauty.local, "bob").await;
-    until_listed(&mut alice, "bob", "beauty").await;
-    until_listed(&mut bob, "alice", "prime").await;
+    // On other machines, participants are known by person and node.
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut bob, "sash/prime/alice", "prime").await;
 
     // Each node lists its own participant as local, once.
     let on_prime = participants(&mut alice).await;
@@ -171,18 +245,14 @@ async fn an_overlap_is_caught_across_two_nodes() {
     )
     .await;
 
-    // Bob's intent is scored on prime, against Alice's profile there.
+    // Bob's intent is scored on prime, against Alice's profile there. His
+    // plan stays on beauty until Alice matches, then prime fetches it.
     let (intent_id, n) = publish(
         &mut bob,
         draft(
             "bob",
             Recipient::Mesh,
-            &Intent {
-                summary: "Add a retry wrapper to the HTTP client".into(),
-                repo: Some("github.com/bob/api".into()),
-                paths: vec!["src/http".into()],
-                plan: Some("Wrap send() with retries and exponential backoff.".into()),
-            },
+            &retry_intent("Wrap send() with retries and exponential backoff."),
             None,
         ),
     )
@@ -193,13 +263,21 @@ async fn an_overlap_is_caught_across_two_nodes() {
     let got = inbox(&mut alice, "alice", 1_000, None).await;
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].envelope.id, intent_id);
+    assert_eq!(got[0].envelope.from.as_str(), "bea/beauty/bob");
+    let intent: Intent = got[0].envelope.body_as().unwrap();
+    assert_eq!(
+        intent.plan.as_deref(),
+        Some("Wrap send() with retries and exponential backoff.")
+    );
+    assert!(!intent.plan_withheld);
     assert!(
         got[0].reasons.iter().any(|r| r.contains("retry")),
         "{:?}",
         got[0].reasons
     );
 
-    // Alice answers Bob by name; it reaches his session's home queue.
+    // Alice answers Bob by his short name; it reaches his session's home
+    // queue as from her full id.
     let (finding_id, n) = publish(
         &mut alice,
         draft(
@@ -221,6 +299,12 @@ async fn an_overlap_is_caught_across_two_nodes() {
     let replies = inbox(&mut bob, "bob", 1_000, Some(&intent_id)).await;
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].envelope.id, finding_id);
+    assert_eq!(replies[0].envelope.from.as_str(), "sash/prime/alice");
+    assert_eq!(
+        replies[0].envelope.to,
+        Recipient::Participant(pid("bob")),
+        "bob's own node knows him by his own id"
+    );
 
     // Someone on neither node is still unknown.
     let r = alice
@@ -240,17 +324,128 @@ async fn an_overlap_is_caught_across_two_nodes() {
         })
         .await
         .unwrap();
-    assert!(
-        matches!(
-            r,
-            Response::Error {
-                code: ErrorCode::NotJoined,
-                ..
-            }
-        ),
-        "{r:?}"
-    );
+    assert!(is_error(&r, ErrorCode::NotJoined), "{r:?}");
     drop(beauty.node);
+}
+
+#[tokio::test]
+async fn a_plan_stays_home_unless_someone_matches() {
+    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
+    let prime = start(&mut o, "prime", &[]).await;
+    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
+    let mut carol = join_with(
+        &prime.local,
+        "carol",
+        Some("Dark mode for the iOS app"),
+        None,
+    )
+    .await;
+    let mut bob = join(&beauty.local, "bob").await;
+    let mut dan = join_with(&beauty.local, "dan", None, Some(SharePlans::Full)).await;
+    until_listed(&mut carol, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut carol, "bea/beauty/dan", "beauty").await;
+
+    // Nobody on prime matches: prime keeps the intent without its plan.
+    let (id, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &retry_intent("Secret steps."), None),
+    )
+    .await;
+    assert_eq!(n, 0);
+    let kept = messages(&mut carol)
+        .await
+        .into_iter()
+        .find(|e| e.id == id)
+        .expect("prime records the intent");
+    let kept: Intent = kept.body_as().unwrap();
+    assert_eq!(kept.plan, None);
+    assert!(kept.plan_withheld);
+    assert_eq!(kept.topics.len(), 2, "the interests travel");
+
+    // Someone who shares plans in full sends them to every node.
+    let (id, _) = publish(
+        &mut dan,
+        draft("dan", Recipient::Mesh, &retry_intent("Open steps."), None),
+    )
+    .await;
+    let kept = messages(&mut carol)
+        .await
+        .into_iter()
+        .find(|e| e.id == id)
+        .unwrap();
+    let kept: Intent = kept.body_as().unwrap();
+    assert_eq!(kept.plan.as_deref(), Some("Open steps."));
+    assert!(!kept.plan_withheld);
+}
+
+#[tokio::test]
+async fn an_org_node_connects_people_who_only_link_to_it() {
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let mut bob = join(&beauty.local, "bob").await;
+    // Each learns of the other through the org node, on the right node.
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+
+    let (intent_id, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 1, "counted through the org node");
+    let got = inbox(&mut alice, "alice", 1_000, None).await;
+    assert_eq!(got.len(), 1);
+    let intent: Intent = got[0].envelope.body_as().unwrap();
+    assert!(
+        intent.plan.is_some(),
+        "the plan is fetched through the org node"
+    );
+
+    // An answer by short name goes back through the org node.
+    let (_, n) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Participant(pid("bob")),
+            &Finding {
+                kind: FindingKind::Reuse,
+                summary: "Use retry-kit.".into(),
+                recommendation: None,
+                about: vec![intent_id.clone()],
+                urgency: Urgency::Interrupt,
+            },
+            Some(&intent_id),
+        ),
+    )
+    .await;
+    assert_eq!(n, 1);
+    let replies = inbox(&mut bob, "bob", 1_000, Some(&intent_id)).await;
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].envelope.from.as_str(), "sash/prime/alice");
+
+    // The org node keeps no plan it did not need.
+    let mut admin = Client::connect(&hub.local).await.unwrap();
+    let on_hub = messages(&mut admin)
+        .await
+        .into_iter()
+        .find(|e| e.id == intent_id)
+        .unwrap();
+    assert_eq!(on_hub.body_as::<Intent>().unwrap().plan, None);
 }
 
 async fn link_client(addr: &str) -> Client<tokio::net::TcpStream> {
@@ -258,55 +453,77 @@ async fn link_client(addr: &str) -> Client<tokio::net::TcpStream> {
     Client::new(TcpDialer::new(addr).dial().await.unwrap())
 }
 
+/// Links to `addr` as `node`, holding `key`. The answer to `link`.
+async fn link_as(
+    c: &mut Client<tokio::net::TcpStream>,
+    node: &str,
+    key: &NodeKey,
+    to: &str,
+) -> Response {
+    let r = c
+        .request(Request::Hello {
+            node: node.into(),
+            nonce: "n0nce".into(),
+        })
+        .await
+        .unwrap();
+    let Response::Challenge { nonce, .. } = r else {
+        return r;
+    };
+    c.request(Request::Link {
+        node: node.into(),
+        addr: None,
+        key: key.public(),
+        proof: key.sign(&noosphere_node::identity::dial_message(&nonce, node, to)),
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
-async fn links_need_the_key_and_can_only_relay() {
-    let prime = start("prime", &[]).await;
+async fn links_need_a_trusted_key_and_can_only_relay() {
+    let mut o = org(&[("prime", "sash"), ("other", "otto")]);
+    let other_key = o.keys.remove("other").unwrap();
+    let prime_key_public = o.trust.by_name("prime").unwrap().0;
+    let prime = start(&mut o, "prime", &[]).await;
     let mut alice = join(&prime.local, "alice").await;
 
-    // Nothing before the key, and a wrong key gets nowhere.
+    // Nothing before hello and link.
     let mut c = link_client(&prime.link_addr).await;
     let r = c.request(Request::Participants).await.unwrap();
-    assert!(
-        matches!(
-            r,
-            Response::Error {
-                code: ErrorCode::Unauthorized,
-                ..
-            }
-        ),
-        "{r:?}"
-    );
-    let mut c = link_client(&prime.link_addr).await;
-    let r = c
-        .request(Request::Link {
-            node: "mallory".into(),
-            addr: None,
-            key: "not-the-key-at-all".into(),
-        })
-        .await
-        .unwrap();
-    assert!(
-        matches!(
-            r,
-            Response::Error {
-                code: ErrorCode::Unauthorized,
-                ..
-            }
-        ),
-        "{r:?}"
-    );
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
 
-    // With the key: participants and relays, but no client requests, and
-    // no speaking for prime's own participants.
+    // The challenge proves prime holds its key.
     let mut c = link_client(&prime.link_addr).await;
     let r = c
-        .request(Request::Link {
+        .request(Request::Hello {
             node: "other".into(),
-            addr: None,
-            key: KEY.into(),
+            nonce: "abc".into(),
         })
         .await
         .unwrap();
+    let Response::Challenge { key, proof, .. } = r else {
+        panic!("{r:?}")
+    };
+    assert_eq!(key, prime_key_public);
+    assert!(noosphere_node::identity::verify(
+        &key,
+        &noosphere_node::identity::accept_message("abc", "prime", "other"),
+        &proof
+    ));
+
+    // An untrusted key, or a trusted node's name with another key, gets
+    // nowhere.
+    let mallory = NodeKey::generate();
+    for name in ["mallory", "other"] {
+        let mut c = link_client(&prime.link_addr).await;
+        let r = link_as(&mut c, name, &mallory, "prime").await;
+        assert!(is_error(&r, ErrorCode::Unauthorized), "{name}: {r:?}");
+    }
+
+    // Trusted: participants and relays, but no client requests.
+    let mut c = link_client(&prime.link_addr).await;
+    let r = link_as(&mut c, "other", &other_key, "prime").await;
     assert_eq!(
         r,
         Response::Linked {
@@ -323,66 +540,75 @@ async fn links_need_the_key_and_can_only_relay() {
         })
         .await
         .unwrap();
-    assert!(
-        matches!(
-            r,
-            Response::Error {
-                code: ErrorCode::Unauthorized,
-                ..
-            }
-        ),
-        "{r:?}"
-    );
-    let spoof = Envelope {
-        id: MessageId::new("1-0-other").unwrap(),
-        from: pid("alice"),
-        to: Recipient::Mesh,
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
+    let r = c.request(Request::Participants).await.unwrap();
+    match r {
+        Response::Participants { items } => {
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].id.as_str(), "sash/prime/alice");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let envelope = |id: &str, from: &str, to: Recipient| Envelope {
+        id: MessageId::new(id).unwrap(),
+        from: pid(from),
+        to,
         category: CategoryId::new("intent").unwrap(),
         concerns: vec![],
         in_reply_to: None,
         sent_at_ms: 1,
         body: serde_json::to_value(Intent {
-            summary: "x".into(),
-            repo: None,
-            paths: vec![],
-            plan: None,
-        })
-        .unwrap(),
-    };
-    let r = c.request(Request::Relay { envelope: spoof }).await.unwrap();
-    assert!(
-        matches!(
-            r,
-            Response::Error {
-                code: ErrorCode::Unauthorized,
-                ..
-            }
-        ),
-        "{r:?}"
-    );
-
-    // An addressed relay is delivered once, however often it arrives.
-    let to_alice = Envelope {
-        id: MessageId::new("2-0-other").unwrap(),
-        from: pid("zed"),
-        to: Recipient::Participant(pid("alice")),
-        category: CategoryId::new("intent").unwrap(),
-        concerns: vec![],
-        in_reply_to: None,
-        sent_at_ms: 2,
-        body: serde_json::to_value(Intent {
             summary: "hello".into(),
-            repo: None,
-            paths: vec![],
-            plan: None,
+            ..Default::default()
         })
         .unwrap(),
     };
+    let relay = |e: &Envelope, origin: &str, signature: String| Request::Relay {
+        envelope: e.clone(),
+        origin: origin.into(),
+        signature,
+    };
+
+    // Other cannot speak for prime's participants, or for anyone else's,
+    // even with its own signature; nor sign as another node.
+    let spoof = envelope("1-0-other", "sash/prime/alice", Recipient::Mesh);
+    let r = c
+        .request(relay(&spoof, "other", other_key.sign_envelope(&spoof)))
+        .await
+        .unwrap();
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
+    let to_alice = envelope(
+        "2-0-other",
+        "otto/other/zed",
+        Recipient::Participant(pid("sash/prime/alice")),
+    );
+    let r = c
+        .request(relay(
+            &to_alice,
+            "prime",
+            other_key.sign_envelope(&to_alice),
+        ))
+        .await
+        .unwrap();
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
+    let mut changed = to_alice.clone();
+    changed.sent_at_ms = 2;
+    let r = c
+        .request(relay(&changed, "other", other_key.sign_envelope(&to_alice)))
+        .await
+        .unwrap();
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
+
+    // Signed by its origin, an addressed relay is delivered once, however
+    // often it arrives.
     for expected in [1, 0] {
         let r = c
-            .request(Request::Relay {
-                envelope: to_alice.clone(),
-            })
+            .request(relay(
+                &to_alice,
+                "other",
+                other_key.sign_envelope(&to_alice),
+            ))
             .await
             .unwrap();
         match r {
@@ -390,23 +616,16 @@ async fn links_need_the_key_and_can_only_relay() {
             other => panic!("{other:?}"),
         }
     }
-    assert_eq!(inbox(&mut alice, "alice", 0, None).await.len(), 1);
+    let got = inbox(&mut alice, "alice", 0, None).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].envelope.from.as_str(), "otto/other/zed");
 
     // The local socket takes no link requests.
     let r = alice
-        .request(Request::Relay { envelope: to_alice })
+        .request(relay(&to_alice, "other", String::new()))
         .await
         .unwrap();
-    assert!(
-        matches!(
-            r,
-            Response::Error {
-                code: ErrorCode::Unauthorized,
-                ..
-            }
-        ),
-        "{r:?}"
-    );
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
 }
 
 #[tokio::test]
@@ -415,7 +634,8 @@ async fn an_unreachable_peer_does_not_hold_up_publishing() {
     let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead_addr = dead.local_addr().unwrap().to_string();
     drop(dead);
-    let prime = start("prime", &[&dead_addr]).await;
+    let mut o = org(&[("prime", "sash")]);
+    let prime = start(&mut o, "prime", &[&dead_addr]).await;
     let mut alice = join(&prime.local, "alice").await;
     let started = std::time::Instant::now();
     let (_, n) = publish(
@@ -428,6 +648,7 @@ async fn an_unreachable_peer_does_not_hold_up_publishing() {
                 repo: None,
                 paths: vec![],
                 plan: None,
+                ..Default::default()
             },
             None,
         ),

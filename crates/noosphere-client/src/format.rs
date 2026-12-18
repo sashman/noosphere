@@ -120,8 +120,16 @@ fn one(d: &Delivered, out: &mut String) {
                 if !i.paths.is_empty() {
                     let _ = writeln!(body, "Paths: {}", i.paths.join(", "));
                 }
+                if !i.topics.is_empty() {
+                    let _ = writeln!(body, "Topics: {}", i.topics.join(", "));
+                }
                 if let Some(p) = &i.plan {
                     let _ = writeln!(body, "Plan:\n{}", cut(p, PLAN_CHARS));
+                } else if i.plan_withheld {
+                    let _ = writeln!(
+                        body,
+                        "Plan: kept back by the sender's node, and could not be fetched. Ask the sender for it if you need it."
+                    );
                 }
             }
             Err(_) => body.push_str(&e.body.to_string()),
@@ -335,6 +343,7 @@ mod tests {
                 repo: None,
                 paths: vec![],
                 plan: Some("y".repeat(3_000)),
+                ..Default::default()
             },
         );
         let text = for_session(&[Delivered {

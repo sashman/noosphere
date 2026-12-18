@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use noosphere_client::{Connection, ProjectConfig, format};
-use noosphere_core::{Intent, Recipient, WokenTurn};
+use noosphere_core::{Intent, Recipient, SharePlans, WokenTurn};
 use noosphere_transport::protocol::Delivered;
 use serde_json::{Value, json};
 
@@ -669,11 +669,20 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path) -> Result
     if !resolved.config.participate {
         return Ok(());
     }
+    let summary = summary_of(&plan);
+    // Other machines match on the topics while the plan stays here.
+    let topics = if resolved.config.share_plans == SharePlans::OnMatch {
+        noosphere_client::topics::topics_for(project.topics, &summary, &plan).await
+    } else {
+        vec![]
+    };
     let intent = Intent {
-        summary: summary_of(&plan),
+        summary,
         repo: project.repo.clone(),
         paths: paths_in(&plan, root),
         plan: Some(plan.clone()),
+        topics,
+        ..Default::default()
     };
     let (id, delivered_to) = conn.publish(Recipient::Mesh, &intent, vec![], None).await?;
     remember_held(session, &hash);

@@ -4,6 +4,7 @@
 
 pub mod format;
 pub mod project;
+pub mod topics;
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use noosphere_client::{Connection, ProjectConfig, call, connect_anon, format, socket_for};
 use noosphere_core::{CategoryId, Intent, MessageId, PartialConfig, Recipient};
-use noosphere_node::{Node, serve, serve_links};
+use noosphere_node::{IdentitySource, Node, NodeKey, TrustList, serve, serve_links};
 use noosphere_transport::tcp::TcpAcceptor;
 use noosphere_transport::unix::UnixAcceptor;
 use noosphere_transport::{Request, Response};
@@ -50,10 +50,47 @@ struct LinkArgs {
     /// A node to link to, as host:port. Repeat for more.
     #[arg(long = "peer")]
     peers: Vec<String>,
-    /// File holding the key every linked node shares (at least 16
-    /// characters). Required with --listen or --peer.
+    /// The person this node belongs to. Its participants are known on
+    /// other machines as person/node/participant. Defaults to $USER.
     #[arg(long)]
-    link_key_file: Option<PathBuf>,
+    person: Option<String>,
+    /// This node's key pair, made on first use. Defaults to
+    /// ~/.config/noosphere/node-key.
+    #[arg(long)]
+    key_file: Option<PathBuf>,
+    /// The trusted nodes: one `<public key> <person> <node name>` per line,
+    /// as `noosphere identity` prints them. Required with --listen or
+    /// --peer. Defaults to ~/.config/noosphere/trusted-nodes.
+    #[arg(long)]
+    trust: Option<PathBuf>,
+    /// Run as an org node: pass on what linked nodes send to the other
+    /// linked nodes, so each person's node need only link here.
+    #[arg(long)]
+    hub: bool,
+}
+
+fn config_dir() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("noosphere")
+}
+
+impl LinkArgs {
+    fn node_name(&self) -> String {
+        self.name.clone().unwrap_or_else(noosphere_node::host_name)
+    }
+    fn person(&self) -> String {
+        self.person
+            .clone()
+            .unwrap_or_else(noosphere_node::user_name)
+    }
+    fn key_path(&self) -> PathBuf {
+        self.key_file
+            .clone()
+            .unwrap_or_else(|| config_dir().join("node-key"))
+    }
 }
 
 #[derive(Subcommand)]
@@ -63,6 +100,12 @@ enum Command {
         /// JSON file with the organisation layer of settings.
         #[arg(long)]
         org: Option<PathBuf>,
+        #[command(flatten)]
+        links: LinkArgs,
+    },
+    /// Prints this node's line for other nodes' trust lists, making its
+    /// key pair if it has none yet.
+    Identity {
         #[command(flatten)]
         links: LinkArgs,
     },
@@ -93,6 +136,10 @@ enum Command {
         /// File holding the plan text.
         #[arg(long)]
         plan_file: Option<PathBuf>,
+        /// A term naming what the plan builds, calls or changes; repeat for
+        /// more. Made from the plan when none are given.
+        #[arg(long = "topic")]
+        topics: Vec<String>,
     },
     /// Collects messages held for this project's participant.
     Inbox {
@@ -157,6 +204,13 @@ async fn main() -> Result<()> {
             return run_node(cli.socket(), org.as_deref(), links.clone()).await;
         }
         Command::Ambassador => return run_ambassador(&cli).await,
+        Command::Identity { links } => {
+            let path = links.key_path();
+            let key = NodeKey::load_or_create(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            println!("{} {} {}", key.public(), links.person(), links.node_name());
+            return Ok(());
+        }
         _ => {}
     }
 
@@ -265,6 +319,7 @@ async fn main() -> Result<()> {
             summary,
             paths,
             plan_file,
+            topics,
         } => {
             let project = cli.project()?;
             let plan = plan_file
@@ -274,11 +329,19 @@ async fn main() -> Result<()> {
                 .context("reading the plan file")?;
             let mut conn = Connection::open(&project).await?;
             conn.join(&project).await?;
+            let topics = match (&plan, topics.is_empty()) {
+                (Some(p), true) => {
+                    noosphere_client::topics::topics_for(project.topics, summary, p).await
+                }
+                _ => topics.clone(),
+            };
             let intent = Intent {
                 summary: summary.clone(),
                 repo: project.repo.clone(),
                 paths: paths.clone(),
                 plan,
+                topics,
+                ..Default::default()
             };
             let (id, n) = conn.publish(Recipient::Mesh, &intent, vec![], None).await?;
             println!("Published intent {id}; delivered to {n} participant(s).");
@@ -300,7 +363,10 @@ async fn main() -> Result<()> {
                 print!("{}", format::for_session(&items));
             }
         }
-        Command::Node { .. } | Command::Hook { .. } | Command::Ambassador => unreachable!(),
+        Command::Node { .. }
+        | Command::Identity { .. }
+        | Command::Hook { .. }
+        | Command::Ambassador => unreachable!(),
     }
     Ok(())
 }
@@ -371,29 +437,25 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
         None => PartialConfig::default(),
     };
     let linking = links.listen.is_some() || !links.peers.is_empty();
-    let key = match &links.link_key_file {
-        Some(p) => {
-            let key = std::fs::read_to_string(p)
-                .with_context(|| format!("reading {}", p.display()))?
-                .trim()
-                .to_owned();
-            if key.len() < 16 {
-                bail!(
-                    "the link key in {} is shorter than 16 characters",
-                    p.display()
-                );
-            }
-            Some(key)
+    let mut builder = Node::builder()
+        .org_layer(org_layer)
+        .name(links.node_name())
+        .person(links.person())
+        .hub(links.hub);
+    if linking {
+        let key_path = links.key_path();
+        let key = NodeKey::load_or_create(&key_path)
+            .with_context(|| format!("reading {}", key_path.display()))?;
+        let trust_path = links
+            .trust
+            .clone()
+            .unwrap_or_else(|| config_dir().join("trusted-nodes"));
+        let trust = TrustList::load(&trust_path).map_err(anyhow::Error::msg)?;
+        if trust.is_empty() {
+            bail!("{} lists no trusted nodes", trust_path.display());
         }
-        None if linking => bail!("--listen and --peer need --link-key-file"),
-        None => None,
-    };
-    let mut builder = Node::builder().org_layer(org_layer);
-    if let Some(name) = &links.name {
-        builder = builder.name(name.clone());
-    }
-    if let Some(key) = key {
-        builder = builder.link_key(key);
+        tracing::info!(key = %key.public(), trust = %trust.describe(), "identity");
+        builder = builder.key(key).trust(std::sync::Arc::new(trust));
     }
     if let Some(addr) = links.advertise.as_ref().or(links.listen.as_ref()) {
         builder = builder.advertise(addr.clone());
@@ -403,7 +465,7 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
     let acceptor = UnixAcceptor::bind(&socket)
         .await
         .with_context(|| format!("binding {}", socket.display()))?;
-    tracing::info!(socket = %socket.display(), node = node.name(), "node listening");
+    tracing::info!(socket = %socket.display(), node = node.name(), person = %node.identity().person, hub = links.hub, "node listening");
     let link_listener = match &links.listen {
         Some(addr) => {
             let a = TcpAcceptor::bind(addr)

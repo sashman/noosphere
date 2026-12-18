@@ -42,8 +42,10 @@ impl Body for Presence {
 /// What a participant is about to build and what that touches.
 ///
 /// Decided 16 December 2026: a one-line summary, the repo, the paths touched,
-/// and the plan text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// and the plan text. Topics added 18 December 2026, after the disclosure
+/// evaluation: other machines get the interests first and the plan only on
+/// a match.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Intent {
     pub summary: String,
     #[serde(default)]
@@ -54,6 +56,15 @@ pub struct Intent {
     /// The plan as the agent wrote it.
     #[serde(default)]
     pub plan: Option<String>,
+    /// Short terms naming what the plan builds, calls or changes: services,
+    /// APIs, events, libraries, fields, mechanisms. What other machines
+    /// match on when the plan itself is withheld.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
+    /// Set on the copy another machine receives when the sender's node keeps
+    /// the plan back until a participant there matches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_withheld: bool,
 }
 
 impl Body for Intent {

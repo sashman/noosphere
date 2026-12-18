@@ -37,6 +37,10 @@ pub struct ProjectConfig {
     /// How `noosphere ambassador` runs for this project, if it is started.
     #[serde(default)]
     pub ambassador: AmbassadorConfig,
+    /// How this project's intents get their topics, which other machines
+    /// match on while the plan stays here.
+    #[serde(default)]
+    pub topics: crate::topics::TopicsFrom,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

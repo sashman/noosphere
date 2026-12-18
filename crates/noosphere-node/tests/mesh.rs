@@ -155,6 +155,7 @@ async fn alice_and_bob() {
                 repo: Some("github.com/bob/api".into()),
                 paths: vec!["src/http".into()],
                 plan: Some("Wrap send() with retries and exponential backoff.".into()),
+                ..Default::default()
             },
             None,
         ),
@@ -291,6 +292,7 @@ async fn refusals_explain_themselves() {
         repo: None,
         paths: vec![],
         plan: None,
+        ..Default::default()
     };
 
     let err = |r: Response| match r {
@@ -354,6 +356,7 @@ async fn hourly_budget_caps_checked_deliveries() {
         repo: Some("github.com/x/y".into()),
         paths: vec!["src/retry".into()],
         plan: None,
+        ..Default::default()
     };
     publish(
         &mut a,
@@ -485,6 +488,7 @@ async fn ambassador_takes_the_front_door() {
                 repo: None,
                 paths: vec![],
                 plan: None,
+                ..Default::default()
             },
             None,
         ),
