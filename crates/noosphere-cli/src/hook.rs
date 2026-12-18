@@ -574,7 +574,9 @@ fn summary_of(plan: &str) -> String {
 }
 
 /// Path-like words in the plan: they contain a '/' or end in a file
-/// extension. Kept if they exist in the project or contain a '/'.
+/// extension. Kept if they exist in the project, or if they name a file
+/// or folder to be made: a '/' and an extension, or a trailing '/'.
+/// Words like `4xx/5xx` or `GET/PUT` are not paths.
 fn paths_in(plan: &str, root: &Path) -> Vec<String> {
     let mut out = BTreeSet::new();
     for raw in plan.split(|c: char| c.is_whitespace() || "`'\"()[]<>,;".contains(c)) {
@@ -593,7 +595,8 @@ fn paths_in(plan: &str, root: &Path) -> Vec<String> {
         if !(has_ext || has_slash) {
             continue;
         }
-        if has_slash || root.join(t).exists() {
+        let new_path = has_slash && (has_ext || t.ends_with('/'));
+        if new_path || root.join(t).exists() {
             out.insert(t.to_owned());
         }
         if out.len() >= 20 {
@@ -753,9 +756,13 @@ mod tests {
         let plan = "# Add a retry wrapper to the HTTP client\n\n\
             1. Create `src/http/retry.rs` (new).\n\
             2. Update Cargo.toml and README.\n\
-            3. See https://example.com/docs, version 1.2 and e.g. this.\n";
+            3. See https://example.com/docs, version 1.2 and e.g. this.\n\
+            4. Retry 4xx/5xx on GET/HEAD/PUT and/or in src/ and new `src/net/`.\n";
         assert_eq!(summary_of(plan), "Add a retry wrapper to the HTTP client");
-        assert_eq!(paths_in(plan, &dir), ["Cargo.toml", "src/http/retry.rs"]);
+        assert_eq!(
+            paths_in(plan, &dir),
+            ["Cargo.toml", "src/", "src/http/retry.rs", "src/net/"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

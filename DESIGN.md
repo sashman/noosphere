@@ -354,7 +354,15 @@ What run 7 showed: nothing in the sessions, hooks or ambassadors had to change f
 - **Quiet but related (logging in `send()`).** Both matched on topics, fetched the plan, and answered "nothing" in 3.4 and 3.9 seconds.
 - **Unrelated (dark mode for an admin page).** Nobody matched: prime and cybox kept the topics only, and the plan never left beauty.
 
-What run 8 showed: the topology, identity and plans-on-match worked across a container boundary with no change to sessions, hooks or ambassadors, and plan text reached only the machines where someone matched. A plan's own words decide where it is fetched, so a plan that is related but harmless still travels to the matches (here, both). Holding for nodes that are away, and a live session through the org node, are still to test.
+What run 8 showed: the topology, identity and plans-on-match worked across a container boundary with no change to sessions, hooks or ambassadors, and plan text reached only the machines where someone matched. A plan's own words decide where it is fetched, so a plan that is related but harmless still travels to the matches (here, both). Holding for nodes that are away is still to test.
+
+*Live, the same evening.* `herdr-up.sh --remote beauty --org` runs field test 7's panes with an org node on prime; Alice's and Bob's nodes link only to it. Carol shared Bob's node on beauty this time. Bob was a real Claude Code session on beauty in plan mode, asked to plan retries with backoff in `send()`:
+
+- The hook made ten topics with Haiku and published the intent with the plan held back. Alice's node fetched the plan (2,610 characters) through the org node; the org node kept the intent without it, and Alice's finding to Bob, which it routed.
+- Alice's ambassador sent a reuse finding 6.1 seconds after the intent; Carol's (Codex, on Bob's node, so no fetch) sent the `Idempotency-Key` finding at 6.5 seconds, and noted it for Carol.
+- Bob's session stopped the plan and asked its human whether to reuse retry-kit or write the loop in `send()`, citing what retry-kit lacks.
+- Bob's Claude Code asked tool permission for `recent` before planning, as in run 7.
+- The intent's paths included `4xx/5xx` and `GET/HEAD/PUT/DELETE`: any word with a slash counted. A word with a slash now counts only if it exists in the project, has a file extension, or ends in `/`.
 
 ## First build
 
