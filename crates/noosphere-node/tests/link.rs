@@ -34,7 +34,9 @@ fn org(nodes: &[(&str, &str)]) -> Org {
     let mut list = String::new();
     for (node, person) in nodes {
         let key = NodeKey::generate();
-        list.push_str(&format!("{} {person} {node}\n", key.public()));
+        // The node called "org" is the org node.
+        let mark = if *node == "org" { " org" } else { "" };
+        list.push_str(&format!("{} {person} {node}{mark}\n", key.public()));
         keys.insert(node.to_string(), key);
         owners.insert(node.to_string(), person.to_string());
     }
@@ -657,4 +659,137 @@ async fn an_unreachable_peer_does_not_hold_up_publishing() {
     assert_eq!(n, 0);
     assert!(started.elapsed() < Duration::from_millis(500));
     assert_eq!(participants(&mut alice).await.len(), 1);
+}
+
+/// Reads `who`'s inbox until `n` items have arrived or `ms` have passed.
+async fn inbox_until(c: &mut C, who: &str, n: usize, ms: u64) -> Vec<Delivered> {
+    let mut got = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
+    while got.len() < n && tokio::time::Instant::now() < deadline {
+        got.extend(inbox(c, who, 200, None).await);
+    }
+    got
+}
+
+fn finding_for(intent: &MessageId, summary: &str) -> Finding {
+    Finding {
+        kind: FindingKind::Reuse,
+        summary: summary.into(),
+        recommendation: None,
+        about: vec![intent.clone()],
+        urgency: Urgency::Interrupt,
+    }
+}
+
+#[tokio::test]
+async fn a_node_that_was_away_gets_what_it_missed() {
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let mut bob = join(&beauty.local, "bob").await;
+
+    // Prime is away: Bob publishes an intent, and a finding for Alice by
+    // her full id, which the org node holds for her node.
+    let (intent_id, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 0, "nobody else is here yet");
+    let (_, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Participant(pid("sash/prime/alice")),
+            &finding_for(&intent_id, "Is retry-kit ready for this?"),
+            Some(&intent_id),
+        ),
+    )
+    .await;
+    assert_eq!(n, 0, "held, not delivered");
+    // Someone on a node nobody trusts is still unknown.
+    let r = bob
+        .request(Request::Publish {
+            draft: draft(
+                "bob",
+                Recipient::Participant(pid("eve/ghost/eve")),
+                &finding_for(&intent_id, "Hello"),
+                None,
+            ),
+        })
+        .await
+        .unwrap();
+    assert!(is_error(&r, ErrorCode::NotJoined), "{r:?}");
+
+    // Prime comes back, with Alice joined, and links to the org node.
+    let prime = start(&mut o, "prime", &[]).await;
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    prime.node.link(&hub.link_addr);
+
+    let got = inbox_until(&mut alice, "alice", 2, 3_000).await;
+    assert_eq!(got.len(), 2, "{got:?}");
+    let intent = got
+        .iter()
+        .find(|d| d.envelope.id == intent_id)
+        .expect("the intent she missed");
+    assert!(
+        intent.envelope.body_as::<Intent>().unwrap().plan.is_some(),
+        "its plan is fetched from beauty, which is up"
+    );
+    let finding = got.iter().find(|d| d.envelope.id != intent_id).unwrap();
+    assert_eq!(finding.envelope.from.as_str(), "bea/beauty/bob");
+    assert_eq!(finding.envelope.to, Recipient::Participant(pid("alice")));
+
+    // Catching up again at every poll delivers nothing twice.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
+}
+
+#[tokio::test]
+async fn what_is_published_while_unlinked_goes_out_when_linked() {
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let mut bob = join_with(
+        &beauty.local,
+        "bob",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+
+    // Prime's link is down when Alice publishes.
+    let prime = start(&mut o, "prime", &[]).await;
+    let mut alice = join(&prime.local, "alice").await;
+    let (intent_id, n) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 0);
+
+    // Once linked, the org node gets it from prime and passes it on; the
+    // plan is fetched from prime through the org node.
+    prime.node.link(&hub.link_addr);
+    let got = inbox_until(&mut bob, "bob", 1, 3_000).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].envelope.id, intent_id);
+    assert_eq!(got[0].envelope.from.as_str(), "sash/prime/alice");
+    assert!(got[0].envelope.body_as::<Intent>().unwrap().plan.is_some());
 }

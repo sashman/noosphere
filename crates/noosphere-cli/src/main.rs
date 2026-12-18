@@ -67,6 +67,10 @@ struct LinkArgs {
     /// linked nodes, so each person's node need only link here.
     #[arg(long)]
     hub: bool,
+    /// How long to keep what this node passes on, in hours, so linked
+    /// nodes that were away get it when they link again.
+    #[arg(long, default_value_t = 24)]
+    hold_hours: u64,
 }
 
 fn config_dir() -> PathBuf {
@@ -208,7 +212,13 @@ async fn main() -> Result<()> {
             let path = links.key_path();
             let key = NodeKey::load_or_create(&path)
                 .with_context(|| format!("reading {}", path.display()))?;
-            println!("{} {} {}", key.public(), links.person(), links.node_name());
+            let org = if links.hub { " org" } else { "" };
+            println!(
+                "{} {} {}{org}",
+                key.public(),
+                links.person(),
+                links.node_name()
+            );
             return Ok(());
         }
         _ => {}
@@ -452,7 +462,8 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
         .org_layer(org_layer)
         .name(links.node_name())
         .person(links.person())
-        .hub(links.hub);
+        .hub(links.hub)
+        .hold(std::time::Duration::from_secs(links.hold_hours * 3600));
     if linking {
         let key_path = links.key_path();
         let key = NodeKey::load_or_create(&key_path)
@@ -466,7 +477,22 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
             bail!("{} lists no trusted nodes", trust_path.display());
         }
         tracing::info!(key = %key.public(), trust = %trust.describe(), "identity");
-        builder = builder.key(key).trust(std::sync::Arc::new(trust));
+        let marked = trust
+            .by_name(&links.node_name())
+            .is_some_and(|(_, id)| id.org);
+        if links.hub && !marked {
+            tracing::warn!(
+                "{} is not marked `org` in {}; other nodes will not give it what is addressed to others' participants",
+                links.node_name(),
+                trust_path.display()
+            );
+        }
+        // Next to the key: how far this node got in each linked node's log.
+        let cursors = key_path.with_extension("cursors.json");
+        builder = builder
+            .key(key)
+            .trust(std::sync::Arc::new(trust))
+            .cursor_file(cursors);
     }
     if let Some(addr) = links.advertise.as_ref().or(links.listen.as_ref()) {
         builder = builder.advertise(addr.clone());

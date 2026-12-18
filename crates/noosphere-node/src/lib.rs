@@ -128,7 +128,13 @@ pub struct NodeBuilder {
     advertise: Option<String>,
     poll_every: Duration,
     relay_timeout: Duration,
+    hold: Duration,
+    cursor_file: Option<std::path::PathBuf>,
 }
+
+/// How long a node keeps what it passes on, for linked nodes that were
+/// away, unless told otherwise.
+pub const DEFAULT_HOLD: Duration = Duration::from_secs(24 * 3600);
 
 /// The person running this process, for a node that is not told.
 pub fn user_name() -> String {
@@ -170,6 +176,8 @@ impl Default for NodeBuilder {
             advertise: None,
             poll_every: Duration::from_secs(5),
             relay_timeout: Duration::from_secs(3),
+            hold: DEFAULT_HOLD,
+            cursor_file: None,
         }
     }
 }
@@ -235,6 +243,19 @@ impl NodeBuilder {
         self.advertise = Some(addr.into());
         self
     }
+    /// How long to keep what this node passes on, so linked nodes that were
+    /// away get it when they link again. Also the most a node that links
+    /// for the first time gets.
+    pub fn hold(mut self, hold: Duration) -> Self {
+        self.hold = hold;
+        self
+    }
+    /// Where to remember how far this node got in each linked node's log,
+    /// so a restart does not deliver the same envelopes again.
+    pub fn cursor_file(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.cursor_file = Some(path.into());
+        self
+    }
     /// How often to refresh each peer's participants.
     pub fn poll_every(mut self, every: Duration) -> Self {
         self.poll_every = every;
@@ -263,6 +284,15 @@ impl NodeBuilder {
             advertise: self.advertise,
             poll_every: self.poll_every,
             relay_timeout: self.relay_timeout,
+            hold: self.hold,
+            relay_log: std::sync::Mutex::new(link::RelayLog::new()),
+            cursors: std::sync::Mutex::new(
+                self.cursor_file
+                    .as_deref()
+                    .map(link::load_cursors)
+                    .unwrap_or_default(),
+            ),
+            cursor_file: self.cursor_file,
             peers: std::sync::Mutex::new(Vec::new()),
             org: self.org,
             registry: self.registry,
@@ -290,6 +320,12 @@ pub struct Node {
     advertise: Option<String>,
     poll_every: Duration,
     relay_timeout: Duration,
+    hold: Duration,
+    /// What this node passes on to other nodes, for those that were away.
+    relay_log: std::sync::Mutex<link::RelayLog>,
+    /// How far this node got in each linked node's log, by node name.
+    cursors: std::sync::Mutex<BTreeMap<String, noosphere_transport::protocol::Cursor>>,
+    cursor_file: Option<std::path::PathBuf>,
     peers: std::sync::Mutex<Vec<Arc<link::Peer>>>,
     org: PartialConfig,
     registry: CategoryRegistry,
@@ -338,6 +374,7 @@ impl Node {
         NodeIdentity {
             person: self.person.clone(),
             node: self.name.clone(),
+            org: self.hub,
         }
     }
 
@@ -401,7 +438,8 @@ impl Node {
             Request::Hello { .. }
             | Request::Link { .. }
             | Request::Relay { .. }
-            | Request::Fetch { .. } => Response::error(
+            | Request::Fetch { .. }
+            | Request::CatchUp { .. } => Response::error(
                 ErrorCode::Unauthorized,
                 "links between nodes use the link listener, not the local socket",
             ),
@@ -486,15 +524,22 @@ impl Node {
         // Who beyond this node gets it: the peer an addressed participant
         // is reached through, or every linked peer for the mesh. A short id
         // for someone on another machine becomes their full id.
-        let (to, peers) = match draft.to {
+        // Someone on a trusted node that is away (named by full id) is
+        // still reachable: every linked node is offered it, an org node
+        // holds it, and the node itself gets it when it links again.
+        let (to, peers, remote_bound) = match draft.to {
             Recipient::Participant(to) if !st.members.contains_key(&to) => {
                 match self.resolve_remote(&to) {
-                    Ok((full, p)) => (Recipient::Participant(full), vec![p]),
+                    Ok((full, p)) => (Recipient::Participant(full), vec![p], true),
+                    Err(_) if self.on_trusted_node(&to, None) => {
+                        let peers = self.linked_peers();
+                        (Recipient::Participant(to), peers, true)
+                    }
                     Err(r) => return r,
                 }
             }
-            to @ Recipient::Participant(_) => (to, vec![]),
-            Recipient::Mesh => (Recipient::Mesh, self.linked_peers()),
+            to @ Recipient::Participant(_) => (to, vec![], false),
+            Recipient::Mesh => (Recipient::Mesh, self.linked_peers(), true),
         };
         let envelope = Envelope {
             id: self.next_id(now),
@@ -517,12 +562,12 @@ impl Node {
         if local > 0 {
             self.arrived.notify_waiters();
         }
-        let remote = if peers.is_empty() {
-            0
-        } else {
+        let remote = if remote_bound {
             self.relay(peers, &self.outgoing(&envelope, share))
                 .await
                 .len()
+        } else {
+            0
         };
         tracing::info!(id = %envelope.id, from = %envelope.from, category = %envelope.category, delivered_to = local + remote, remote, "published");
         Response::Published {

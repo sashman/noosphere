@@ -22,14 +22,22 @@
 //! intent without its plan. A node where a participant matches fetches the
 //! plan from the node it was published on (through the org node, when there
 //! is no direct link) before delivering it.
+//!
+//! Each node keeps a log of what it passes on, for as long as it holds
+//! (a day by default). A node asks each linked node for what it missed,
+//! from where it got to, when the link opens and at every poll, so a node
+//! that was away gets what was published meanwhile. An org node also holds
+//! what is addressed to someone on a trusted node that is away. A plan
+//! kept back can only be fetched while its node is up.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use noosphere_core::category::defaults;
 use noosphere_core::{Envelope, Intent, MessageId, ParticipantId, Recipient, SharePlans};
-use noosphere_transport::protocol::{ErrorCode, ParticipantInfo};
+use noosphere_transport::protocol::{Cursor, ErrorCode, ParticipantInfo, Signed};
 use noosphere_transport::tcp::TcpDialer;
 use noosphere_transport::{
     Acceptor, BoxStream, Client, Dialer, Request, Response, ServerConn, TransportError,
@@ -41,6 +49,85 @@ use crate::{Node, not_joined};
 
 /// How long to wait before dialing a peer again after a failure, at most.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// Most entries a relay log keeps, however recent.
+const MAX_LOGGED: usize = 10_000;
+/// Most envelopes in one catch-up answer.
+const CATCH_UP_BATCH: usize = 100;
+
+/// What a node passes on to other nodes, kept for those that were away.
+pub(crate) struct RelayLog {
+    /// Names this log: a restarted node starts a new one.
+    id: String,
+    next: u64,
+    /// (sequence number, when logged, what).
+    items: VecDeque<(u64, u64, Signed)>,
+}
+
+impl RelayLog {
+    pub(crate) fn new() -> Self {
+        Self {
+            id: identity::nonce(),
+            next: 1,
+            items: VecDeque::new(),
+        }
+    }
+
+    fn prune(&mut self, now_ms: u64, hold_ms: u64) {
+        while let Some((_, at, _)) = self.items.front() {
+            if self.items.len() > MAX_LOGGED || at + hold_ms < now_ms {
+                self.items.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn push(&mut self, signed: Signed, now_ms: u64, hold_ms: u64) {
+        self.items.push_back((self.next, now_ms, signed));
+        self.next += 1;
+        self.prune(now_ms, hold_ms);
+    }
+
+    /// What `wanted` selects after `after`, at most `limit`, with the cursor
+    /// to ask from next and whether there is more.
+    fn since(
+        &mut self,
+        after: Option<&Cursor>,
+        now_ms: u64,
+        hold_ms: u64,
+        limit: usize,
+        wanted: impl Fn(&Signed) -> bool,
+    ) -> (Vec<Signed>, Cursor, bool) {
+        self.prune(now_ms, hold_ms);
+        let start = after.filter(|c| c.log == self.id).map_or(0, |c| c.seq);
+        let mut out = Vec::new();
+        let mut last = self.next - 1;
+        for (seq, _, s) in self.items.iter().filter(|(seq, _, _)| *seq > start) {
+            if out.len() == limit {
+                last = seq - 1;
+                break;
+            }
+            if wanted(s) {
+                out.push(s.clone());
+            }
+        }
+        let more = last < self.next - 1;
+        let cursor = Cursor {
+            log: self.id.clone(),
+            seq: last,
+        };
+        (out, cursor, more)
+    }
+}
+
+/// Reads the cursors a node saved; none if the file is missing or unreadable.
+pub(crate) fn load_cursors(path: &Path) -> BTreeMap<String, Cursor> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
 
 /// One linked node, as this node sees it.
 pub(crate) struct Peer {
@@ -217,6 +304,32 @@ impl Node {
         }
     }
 
+    /// Whether `who` is a full id (`person/node/id`) of a participant on
+    /// another trusted node, other than `except`.
+    pub(crate) fn on_trusted_node(&self, who: &ParticipantId, except: Option<&str>) -> bool {
+        let mut parts = who.as_str().splitn(3, '/');
+        let (Some(person), Some(node), Some(rest)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return false;
+        };
+        if rest.is_empty() || node == self.name || except == Some(node) {
+            return false;
+        }
+        self.trust
+            .as_ref()
+            .and_then(|t| t.by_name(node))
+            .is_some_and(|(_, id)| id.person == person)
+    }
+
+    fn log_relay(&self, signed: Signed) {
+        let now = self.clock.now_ms();
+        let hold = self.hold.as_millis() as u64;
+        self.relay_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(signed, now, hold);
+    }
+
     pub(crate) fn linked_peers(&self) -> Vec<Arc<Peer>> {
         self.peers().into_iter().filter(|p| p.is_linked()).collect()
     }
@@ -260,8 +373,9 @@ impl Node {
             match self.open_link(&peer).await {
                 Ok(()) => {
                     backoff = Duration::from_secs(1);
-                    // Ask for its participants until the link fails.
-                    while self.poll(&peer).await {
+                    // Ask for its participants, and for what this node
+                    // missed, until the link fails.
+                    while self.poll(&peer).await && self.catch_up(&peer).await {
                         tokio::time::sleep(self.poll_every).await;
                     }
                     peer.down();
@@ -373,6 +487,100 @@ impl Node {
         }
     }
 
+    /// Asks the peer for what this node missed since it last asked, and
+    /// takes it in as if it had been relayed. False when the link has failed.
+    async fn catch_up(self: &Arc<Self>, peer: &Peer) -> bool {
+        let Some(name) = peer.name() else {
+            return true;
+        };
+        loop {
+            let after = self
+                .cursors
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&name)
+                .cloned();
+            let (items, cursor, more) = match self
+                .ask(peer, Request::CatchUp { after }, self.relay_timeout)
+                .await
+            {
+                Some(Response::CaughtUp {
+                    items,
+                    cursor,
+                    more,
+                }) => (items, cursor, more),
+                // A node that does not catch up yet: nothing to take in.
+                Some(Response::Error { .. }) => return true,
+                _ => return false,
+            };
+            let n = items.len();
+            let mut taken = 0;
+            for s in items {
+                match self
+                    .accept_relay(s.envelope, s.origin, s.signature, &name)
+                    .await
+                {
+                    Response::Relayed { .. } => taken += 1,
+                    Response::Error { message, .. } => {
+                        tracing::debug!(peer = %name, %message, "missed envelope not taken")
+                    }
+                    _ => {}
+                }
+            }
+            if n > 0 {
+                tracing::debug!(peer = %name, offered = n, taken, "caught up");
+            }
+            self.set_cursor(&name, cursor);
+            if !more {
+                return true;
+            }
+        }
+    }
+
+    fn set_cursor(&self, peer: &str, cursor: Cursor) {
+        let mut cursors = self.cursors.lock().unwrap_or_else(|e| e.into_inner());
+        if cursors.get(peer) == Some(&cursor) {
+            return;
+        }
+        cursors.insert(peer.to_owned(), cursor);
+        if let Some(path) = &self.cursor_file {
+            let json = serde_json::to_string_pretty(&*cursors).expect("cursors serialise");
+            let tmp = path.with_extension("tmp");
+            if let Err(e) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, path)) {
+                tracing::warn!(path = %path.display(), error = %e, "could not save link cursors");
+            }
+        }
+    }
+
+    /// Answers a catch-up from `node`: what this node passed on since
+    /// `after` that is for it, by mesh or addressed to its participants,
+    /// and that did not come from it. An org node, as the trust list marks
+    /// it, also gets what is addressed to others, to hold or pass on.
+    fn answer_catch_up(&self, after: Option<Cursor>, node: &str) -> Response {
+        let Some((_, id)) = self.trust.as_ref().and_then(|t| t.by_name(node)) else {
+            return Response::error(ErrorCode::Unauthorized, format!("{node} is not trusted"));
+        };
+        let theirs = id.prefix();
+        let now = self.clock.now_ms();
+        let hold = self.hold.as_millis() as u64;
+        let (items, cursor, more) = self
+            .relay_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .since(after.as_ref(), now, hold, CATCH_UP_BATCH, |s| {
+                s.origin != node
+                    && match &s.envelope.to {
+                        Recipient::Mesh => true,
+                        Recipient::Participant(p) => id.org || p.as_str().starts_with(&theirs),
+                    }
+            });
+        Response::CaughtUp {
+            items,
+            cursor,
+            more,
+        }
+    }
+
     /// Sends one request over a peer's link. `None`, and the link dropped,
     /// if it fails or takes longer than `within`.
     async fn ask(&self, peer: &Peer, request: Request, within: Duration) -> Option<Response> {
@@ -411,8 +619,9 @@ impl Node {
         out
     }
 
-    /// Signs an outgoing envelope as its origin and passes it to each peer
-    /// at once. Returns the participants it reached there.
+    /// Signs an outgoing envelope as its origin, logs it for nodes that are
+    /// away, and passes it to each peer at once. Returns the participants
+    /// it reached there.
     pub(crate) async fn relay(
         self: &Arc<Self>,
         peers: Vec<Arc<Peer>>,
@@ -422,14 +631,26 @@ impl Node {
             return vec![];
         };
         let signature = key.sign_envelope(envelope);
-        self.pass_on(
-            peers,
-            envelope,
-            &self.name.clone(),
-            &signature,
-            self.relay_timeout,
-        )
-        .await
+        let reached = if peers.is_empty() {
+            vec![]
+        } else {
+            self.pass_on(
+                peers,
+                envelope,
+                &self.name.clone(),
+                &signature,
+                self.relay_timeout,
+            )
+            .await
+        };
+        // Logged after the push, so a peer's catch-up does not take it
+        // while the push is on its way.
+        self.log_relay(Signed {
+            envelope: envelope.clone(),
+            origin: self.name.clone(),
+            signature,
+        });
+        reached
     }
 
     async fn pass_on(
@@ -451,6 +672,13 @@ impl Node {
             tasks.spawn(async move {
                 match node.ask(&peer, request, within).await {
                     Some(Response::Relayed { delivered }) => delivered,
+                    Some(Response::Error {
+                        code: ErrorCode::NotJoined,
+                        message,
+                    }) => {
+                        tracing::debug!(peer = %peer.addr, %message, "not for that node");
+                        vec![]
+                    }
                     Some(Response::Error { message, .. }) => {
                         tracing::warn!(peer = %peer.addr, %message, "relay refused");
                         vec![]
@@ -531,6 +759,8 @@ impl Node {
                 Recipient::Participant(to) if !st.members.contains_key(to) => {
                     match self.hub.then(|| self.peer_with(to)).flatten() {
                         Some(p) if p.name().as_deref() != Some(hop) => vec![p],
+                        // Its node is away: hold it, for when it links again.
+                        _ if self.hub && self.on_trusted_node(to, Some(hop)) => vec![],
                         _ => return not_joined(to),
                     }
                 }
@@ -592,6 +822,13 @@ impl Node {
                 .await;
             tracing::info!(id = %envelope.id, passed_on_to = further.len(), "passed on");
             all.extend(further);
+        }
+        if self.hub {
+            self.log_relay(Signed {
+                envelope,
+                origin,
+                signature,
+            });
         }
         Response::Relayed { delivered: all }
     }
@@ -789,9 +1026,12 @@ impl Node {
                 let from = from.clone();
                 self.answer_fetch(id, &from).await
             }
+            (Request::CatchUp { after }, LinkState::Linked(from)) => {
+                self.answer_catch_up(after, from)
+            }
             (_, LinkState::Linked(_)) => Response::error(
                 ErrorCode::Unauthorized,
-                "a link may only relay, fetch and list participants",
+                "a link may only relay, fetch, catch up and list participants",
             ),
         }
     }
@@ -833,5 +1073,64 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use noosphere_core::Recipient;
+
+    fn signed(n: u64, origin: &str) -> Signed {
+        let envelope: Envelope = serde_json::from_value(serde_json::json!({
+            "id": format!("{n:011x}-0-{origin}"),
+            "from": format!("p/{origin}/x"),
+            "to": {"kind": "mesh"},
+            "category": "intent",
+            "sent_at_ms": n,
+            "body": {"summary": "s"}
+        }))
+        .unwrap();
+        assert_eq!(envelope.to, Recipient::Mesh);
+        Signed {
+            envelope,
+            origin: origin.into(),
+            signature: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_relay_log_answers_from_a_cursor_in_batches() {
+        let mut log = RelayLog::new();
+        for n in 1..=5 {
+            log.push(signed(n, if n == 3 { "b" } else { "a" }), 1_000, 10_000);
+        }
+        let not_b = |s: &Signed| s.origin != "b";
+
+        // From the start, in batches of two, skipping what is not wanted.
+        let (got, c, more) = log.since(None, 1_000, 10_000, 2, not_b);
+        assert_eq!(got.len(), 2);
+        assert!(more);
+        assert_eq!(c.seq, 2);
+        let (got, c, more) = log.since(Some(&c), 1_000, 10_000, 2, not_b);
+        assert_eq!(got.len(), 2, "3 is skipped, 4 and 5 come");
+        assert!(!more);
+        assert_eq!(c.seq, 5);
+        let (got, c2, _) = log.since(Some(&c), 1_000, 10_000, 2, not_b);
+        assert!(got.is_empty());
+        assert_eq!(c2, c);
+
+        // A cursor from another log (a restarted node) starts over.
+        let other = Cursor {
+            log: "elsewhere".into(),
+            seq: 5,
+        };
+        assert_eq!(log.since(Some(&other), 1_000, 10_000, 10, not_b).0.len(), 4);
+
+        // What is older than the hold is gone.
+        log.push(signed(6, "a"), 20_000, 10_000);
+        let (got, c, _) = log.since(None, 20_000, 10_000, 10, not_b);
+        assert_eq!(got.len(), 1);
+        assert_eq!(c.seq, 6);
     }
 }

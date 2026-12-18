@@ -28,14 +28,14 @@ cargo test --workspace
 
 The field tests in DESIGN.md used a local demo (not in this repo): Alice and Bob on Claude Code, and Carol on Codex. To wire up another project, write its `.noosphere.json` and run `integrations/claude-code/setup-project.sh <project>` for Claude Code or `integrations/codex/setup-project.sh <project>` for Codex. List the repos the project depends on under `uses`, so changes announced there reach it.
 
-To link machines, give each node an identity and a shared list of trusted nodes. `noosphere identity --name NODE --person PERSON` makes the node's key pair (in `~/.config/noosphere/node-key`) and prints its line; collect every node's line in `~/.config/noosphere/trusted-nodes` on each machine. Then run an org node and link each person's node to it:
+To link machines, give each node an identity and a shared list of trusted nodes. `noosphere identity --name NODE --person PERSON` makes the node's key pair (in `~/.config/noosphere/node-key`) and prints its line; collect every node's line in `~/.config/noosphere/trusted-nodes` on each machine (`noosphere identity --hub …` adds `org` to an org node's line). Then run an org node and link each person's node to it:
 
 ```sh
 noosphere node --hub --name org --person platform --key-file ~/.config/noosphere/org/node-key --listen 100.64.0.1:7477  # org node
 noosphere node --name laptop --listen 100.64.0.2:7476 --peer 100.64.0.1:7477                                          # each person's node
 ```
 
-Nodes can also link to each other directly with `--peer`. Listen only on an address trusted machines reach, such as a Tailscale address. Participants on other machines are named `person/node/participant`. By default another machine gets an intent's topics, not its plan, until a participant there matches (`"share-plans": "full"` sends the whole plan). See "Linked nodes" and "Many users" in DESIGN.md.
+Nodes can also link to each other directly with `--peer`. Listen only on an address trusted machines reach, such as a Tailscale address. Participants on other machines are named `person/node/participant`. By default another machine gets an intent's topics, not its plan, until a participant there matches (`"share-plans": "full"` sends the whole plan). A node that was away catches up on what it missed in the last day (`--hold-hours`). See "Linked nodes" and "Many users" in DESIGN.md.
 
 To have a project answer the mesh without waiting for its human, run `noosphere ambassador` in it. Each intent or ask that reaches the project is judged by a short headless Claude Code run (Sonnet by default, about 3 to 4 US cents a message), or a Codex run with `"ambassador": {"engine": "codex"}`. The ambassador sends any reply itself and leaves its human a note. See "Headless ambassador" in DESIGN.md.
 

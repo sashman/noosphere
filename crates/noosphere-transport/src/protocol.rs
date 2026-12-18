@@ -12,6 +12,23 @@ use serde::{Deserialize, Serialize};
 /// build has been used for real.
 pub const PROTOCOL_VERSION: u32 = 0;
 
+/// Where a node got to in a linked node's log of what it passes on. `log`
+/// names that log, which starts afresh when the node restarts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub log: String,
+    pub seq: u64,
+}
+
+/// An envelope as it passes between nodes: with the node it was published
+/// on and that node's signature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Signed {
+    pub envelope: Envelope,
+    pub origin: String,
+    pub signature: String,
+}
+
 /// An envelope before the node gives it an id and a time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
@@ -91,6 +108,14 @@ pub enum Request {
     /// and a participant here matched. Answered by the node it was
     /// published on, or passed on to it by an org node.
     Fetch { id: MessageId },
+    /// Asks a linked node for what it has to pass on to the asking node
+    /// since `after`: what its participants published and, on an org node,
+    /// what it passed on or holds for others. Without `after`, everything
+    /// it still holds. Answered with [`Response::CaughtUp`].
+    CatchUp {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<Cursor>,
+    },
     /// Lists recent envelopes for inspection, newest first.
     Messages {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,6 +256,14 @@ pub enum Response {
         envelope: Box<Envelope>,
         origin: String,
         signature: String,
+    },
+    /// Answers `catch-up`: what was missed, oldest first, and where to ask
+    /// from next. `more` when there is more than one answer holds.
+    CaughtUp {
+        items: Vec<Signed>,
+        cursor: Cursor,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
     },
     Relayed {
         /// The participants of this node it was delivered to.

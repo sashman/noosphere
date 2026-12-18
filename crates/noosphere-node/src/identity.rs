@@ -174,6 +174,9 @@ pub struct NodeIdentity {
     pub person: String,
     /// The node's name, such as `beauty`. Unique among trusted nodes.
     pub node: String,
+    /// An org node: it may hold and pass on what is addressed to other
+    /// people's participants.
+    pub org: bool,
 }
 
 impl NodeIdentity {
@@ -196,7 +199,8 @@ pub trait IdentitySource: Send + Sync {
 
 /// The default identity source: a list of trusted node keys.
 ///
-/// One node per line: `<public key> <person> <node name>`. Blank lines and
+/// One node per line: `<public key> <person> <node name>`, followed by
+/// `org` for an org node. Blank lines and
 /// lines starting with `#` are ignored. `noosphere identity` prints the
 /// line for the node it runs on.
 #[derive(Debug, Clone, Default)]
@@ -221,11 +225,15 @@ impl TrustList {
                 continue;
             }
             let parts: Vec<&str> = line.split_whitespace().collect();
-            let [key, person, node] = parts[..] else {
-                return Err(format!(
-                    "line {}: expected `<public key> <person> <node name>`",
-                    n + 1
-                ));
+            let (key, person, node, org) = match parts[..] {
+                [key, person, node] => (key, person, node, false),
+                [key, person, node, "org"] => (key, person, node, true),
+                _ => {
+                    return Err(format!(
+                        "line {}: expected `<public key> <person> <node name> [org]`",
+                        n + 1
+                    ));
+                }
             };
             if !verify_key_shape(key) {
                 return Err(format!("line {}: {key:?} is not a node public key", n + 1));
@@ -244,6 +252,7 @@ impl TrustList {
                 NodeIdentity {
                     person: person.to_owned(),
                     node: node.to_owned(),
+                    org,
                 },
             ));
         }
@@ -362,6 +371,10 @@ mod tests {
         assert!(TrustList::parse("nonsense", "t").is_err());
         assert!(TrustList::parse(&format!("{k} sash beauty\n{k} bea beauty"), "t").is_err());
         assert!(TrustList::parse(&format!("{k} sa/sh beauty"), "t").is_err());
+        assert!(!list.by_name("beauty").unwrap().1.org);
+        let hub = TrustList::parse(&format!("{k} platform org org"), "t").unwrap();
+        assert!(hub.by_name("org").unwrap().1.org);
+        assert!(TrustList::parse(&format!("{k} platform org hub"), "t").is_err());
     }
 
     #[test]
