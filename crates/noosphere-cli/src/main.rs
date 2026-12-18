@@ -232,10 +232,21 @@ async fn main() -> Result<()> {
                 } else if items.is_empty() {
                     println!("No participants.");
                 } else {
+                    let id_w = items.iter().map(|p| p.id.as_str().len()).max().unwrap_or(0);
+                    let name_w = items
+                        .iter()
+                        .map(|p| p.presence.name.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let node_w = items
+                        .iter()
+                        .map(|p| p.node.as_deref().unwrap_or("here").len())
+                        .max()
+                        .unwrap_or(0);
                     for p in items {
                         println!(
-                            "{:<24} {:<28} {:<10} joined {:<9} {} held",
-                            p.id,
+                            "{:<id_w$}  {:<name_w$}  {:<node_w$}  joined {:<9} {} held",
+                            p.id.as_str(),
                             p.presence.name,
                             p.node.as_deref().unwrap_or("here"),
                             ago(p.joined_at_ms),
