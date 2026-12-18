@@ -508,9 +508,10 @@ impl Mesh {
         if let Ok(Response::Participants { items }) = call(&mut c, Request::Participants).await {
             for p in items {
                 out.push_str(&format!(
-                    "- `{}` ({}){}\n",
+                    "- `{}` ({}){}{}\n",
                     p.id,
                     p.presence.name,
+                    p.node.map(|n| format!(", on node {n}")).unwrap_or_default(),
                     p.presence
                         .purpose
                         .map(|s| format!(": {s}"))

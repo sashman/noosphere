@@ -63,6 +63,20 @@ pub enum Request {
     },
     /// Lists the participants on the mesh.
     Participants,
+    /// Opens a link from another node. The first request on a link
+    /// connection, and the only one accepted until it succeeds. `key` is
+    /// the shared link key; `addr` is where the calling node listens, so
+    /// this node can link back without being told about it.
+    Link {
+        node: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        addr: Option<String>,
+        key: String,
+    },
+    /// Passes on an envelope a linked node accepted from one of its own
+    /// participants. This node delivers it to its own participants, by
+    /// address or by its own relevance check, and passes it on to no one.
+    Relay { envelope: Envelope },
     /// Lists recent envelopes for inspection, newest first.
     Messages {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -137,6 +151,9 @@ pub struct ParticipantInfo {
     /// Whether a headless ambassador is collecting for it.
     #[serde(default)]
     pub ambassador: bool,
+    /// The linked node it is on; `None` when it is on the node answering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// Why a request failed.
@@ -151,6 +168,8 @@ pub enum ErrorCode {
     NotParticipating,
     /// The client speaks a protocol version the node does not.
     UnsupportedVersion,
+    /// A link without the right key, or a request a link may not make.
+    Unauthorized,
     /// Something went wrong in the node.
     Internal,
 }
@@ -178,6 +197,13 @@ pub enum Response {
     },
     Messages {
         items: Vec<Logged>,
+    },
+    Linked {
+        node: String,
+    },
+    Relayed {
+        /// The participants of this node it was delivered to.
+        delivered: Vec<ParticipantId>,
     },
     Error {
         code: ErrorCode,

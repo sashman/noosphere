@@ -10,7 +10,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use noosphere_client::{Connection, ProjectConfig, call, connect_anon, format, socket_for};
 use noosphere_core::{CategoryId, Intent, MessageId, PartialConfig, Recipient};
-use noosphere_node::{Node, serve};
+use noosphere_node::{Node, serve, serve_links};
+use noosphere_transport::tcp::TcpAcceptor;
 use noosphere_transport::unix::UnixAcceptor;
 use noosphere_transport::{Request, Response};
 
@@ -33,6 +34,28 @@ struct Cli {
     command: Command,
 }
 
+/// Linking this node to nodes on other machines.
+#[derive(clap::Args, Clone, Debug)]
+struct LinkArgs {
+    /// This node's name among linked nodes. Defaults to the host name.
+    #[arg(long)]
+    name: Option<String>,
+    /// Where to listen for links from other nodes, as host:port. Use an
+    /// address only trusted machines reach, such as a Tailscale address.
+    #[arg(long)]
+    listen: Option<String>,
+    /// Where other nodes can reach the link listener, if not --listen.
+    #[arg(long)]
+    advertise: Option<String>,
+    /// A node to link to, as host:port. Repeat for more.
+    #[arg(long = "peer")]
+    peers: Vec<String>,
+    /// File holding the key every linked node shares (at least 16
+    /// characters). Required with --listen or --peer.
+    #[arg(long)]
+    link_key_file: Option<PathBuf>,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Runs the node in the foreground.
@@ -40,6 +63,8 @@ enum Command {
         /// JSON file with the organisation layer of settings.
         #[arg(long)]
         org: Option<PathBuf>,
+        #[command(flatten)]
+        links: LinkArgs,
     },
     /// Checks the node is running.
     Ping,
@@ -128,7 +153,9 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match &cli.command {
         Command::Hook { event, agent } => return hook::run(*event, *agent).await,
-        Command::Node { org } => return run_node(cli.socket(), org.as_deref()).await,
+        Command::Node { org, links } => {
+            return run_node(cli.socket(), org.as_deref(), links.clone()).await;
+        }
         Command::Ambassador => return run_ambassador(&cli).await,
         _ => {}
     }
@@ -153,9 +180,10 @@ async fn main() -> Result<()> {
                 } else {
                     for p in items {
                         println!(
-                            "{:<24} {:<28} joined {:<9} {} held",
+                            "{:<24} {:<28} {:<10} joined {:<9} {} held",
                             p.id,
                             p.presence.name,
+                            p.node.as_deref().unwrap_or("here"),
                             ago(p.joined_at_ms),
                             p.held
                         );
@@ -327,7 +355,7 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
     }
 }
 
-async fn run_node(socket: PathBuf, org: Option<&std::path::Path>) -> Result<()> {
+async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArgs) -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
@@ -342,13 +370,62 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>) -> Result<()> 
         .with_context(|| format!("{} is not a valid settings layer", p.display()))?,
         None => PartialConfig::default(),
     };
+    let linking = links.listen.is_some() || !links.peers.is_empty();
+    let key = match &links.link_key_file {
+        Some(p) => {
+            let key = std::fs::read_to_string(p)
+                .with_context(|| format!("reading {}", p.display()))?
+                .trim()
+                .to_owned();
+            if key.len() < 16 {
+                bail!(
+                    "the link key in {} is shorter than 16 characters",
+                    p.display()
+                );
+            }
+            Some(key)
+        }
+        None if linking => bail!("--listen and --peer need --link-key-file"),
+        None => None,
+    };
+    let mut builder = Node::builder().org_layer(org_layer);
+    if let Some(name) = &links.name {
+        builder = builder.name(name.clone());
+    }
+    if let Some(key) = key {
+        builder = builder.link_key(key);
+    }
+    if let Some(addr) = links.advertise.as_ref().or(links.listen.as_ref()) {
+        builder = builder.advertise(addr.clone());
+    }
+    let node = builder.build();
+
     let acceptor = UnixAcceptor::bind(&socket)
         .await
         .with_context(|| format!("binding {}", socket.display()))?;
-    tracing::info!(socket = %socket.display(), "node listening");
-    let node = Node::builder().org_layer(org_layer).build();
+    tracing::info!(socket = %socket.display(), node = node.name(), "node listening");
+    let link_listener = match &links.listen {
+        Some(addr) => {
+            let a = TcpAcceptor::bind(addr)
+                .await
+                .with_context(|| format!("listening for links on {addr}"))?;
+            tracing::info!(addr = %a.local_addr()?, "listening for links");
+            Some(a)
+        }
+        None => None,
+    };
+    for peer in &links.peers {
+        node.link(peer);
+    }
+    let links_served = async {
+        match link_listener {
+            Some(a) => serve_links(node.clone(), a).await,
+            None => std::future::pending().await,
+        }
+    };
     tokio::select! {
-        r = serve(node, acceptor) => { r?; bail!("node stopped accepting connections") }
+        r = serve(node.clone(), acceptor) => { r?; bail!("node stopped accepting connections") }
+        r = links_served => { r?; bail!("node stopped accepting links") }
         _ = stopped()? => {}
     }
     // Returning drops the acceptor, which removes the socket file.

@@ -9,6 +9,7 @@
 
 pub mod memory;
 pub mod protocol;
+pub mod tcp;
 pub mod unix;
 
 mod frame;
@@ -24,6 +25,9 @@ pub use protocol::{PROTOCOL_VERSION, Request, RequestFrame, Response, ResponseFr
 /// A byte stream a transport can carry frames over.
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Stream for T {}
+
+/// A stream of any transport, for code that picks the transport at run time.
+pub type BoxStream = Box<dyn Stream>;
 
 /// Opens connections to a node.
 pub trait Dialer: Send + Sync {

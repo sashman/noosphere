@@ -2,10 +2,13 @@
 //! messages per participant. Storage and the relevance check sit behind
 //! traits so that each environment can supply its own.
 
+mod link;
 pub mod relevance;
 pub mod store;
 
-use std::collections::{BTreeMap, VecDeque};
+pub use link::serve_links;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -115,6 +118,21 @@ pub struct NodeBuilder {
     relevance: Arc<dyn Relevance>,
     store: Box<dyn Store>,
     clock: Arc<dyn Clock>,
+    name: String,
+    link_key: Option<String>,
+    advertise: Option<String>,
+    poll_every: Duration,
+    relay_timeout: Duration,
+}
+
+/// The name of the machine, for a node that is not given one.
+pub fn host_name() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "node".into())
 }
 
 impl Default for NodeBuilder {
@@ -125,6 +143,11 @@ impl Default for NodeBuilder {
             relevance: Arc::new(Staged::default()),
             store: Box::new(MemoryStore::default()),
             clock: Arc::new(SystemClock),
+            name: host_name(),
+            link_key: None,
+            advertise: None,
+            poll_every: Duration::from_secs(5),
+            relay_timeout: Duration::from_secs(3),
         }
     }
 }
@@ -151,8 +174,48 @@ impl NodeBuilder {
         self.clock = clock;
         self
     }
+    /// The node's name, unique among linked nodes. Defaults to the host name.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+    /// The key linked nodes share. Without one the node takes no links.
+    pub fn link_key(mut self, key: impl Into<String>) -> Self {
+        self.link_key = Some(key.into());
+        self
+    }
+    /// Where peers can reach this node's link listener, sent so they can
+    /// link back.
+    pub fn advertise(mut self, addr: impl Into<String>) -> Self {
+        self.advertise = Some(addr.into());
+        self
+    }
+    /// How often to refresh each peer's participants.
+    pub fn poll_every(mut self, every: Duration) -> Self {
+        self.poll_every = every;
+        self
+    }
     pub fn build(self) -> Arc<Node> {
+        let id_tag: String = self
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .take(24)
+            .collect::<String>()
+            .trim_matches('-')
+            .to_owned();
         Arc::new(Node {
+            name: self.name,
+            id_tag: if id_tag.is_empty() {
+                "node".into()
+            } else {
+                id_tag
+            },
+            link_key: self.link_key,
+            advertise: self.advertise,
+            poll_every: self.poll_every,
+            relay_timeout: self.relay_timeout,
+            peers: std::sync::Mutex::new(Vec::new()),
             org: self.org,
             registry: self.registry,
             relevance: self.relevance,
@@ -169,6 +232,14 @@ impl NodeBuilder {
 }
 
 pub struct Node {
+    name: String,
+    /// The name as it can appear in a message id.
+    id_tag: String,
+    link_key: Option<String>,
+    advertise: Option<String>,
+    poll_every: Duration,
+    relay_timeout: Duration,
+    peers: std::sync::Mutex<Vec<Arc<link::Peer>>>,
     org: PartialConfig,
     registry: CategoryRegistry,
     relevance: Arc<dyn Relevance>,
@@ -180,20 +251,23 @@ pub struct Node {
 }
 
 /// Checks that a body of a default category has the expected shape.
-fn check_body(draft: &Draft) -> Result<(), String> {
+fn check_body(
+    category: &noosphere_core::CategoryId,
+    body: &serde_json::Value,
+) -> Result<(), String> {
     fn parse<T: serde::de::DeserializeOwned>(v: &serde_json::Value) -> Result<(), String> {
         serde_json::from_value::<T>(v.clone())
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
-    match draft.category.as_str() {
-        defaults::INTENT => parse::<Intent>(&draft.body),
-        defaults::IN_FLIGHT => parse::<InFlight>(&draft.body),
-        defaults::DECISION => parse::<Decision>(&draft.body),
-        defaults::ASK => parse::<Ask>(&draft.body),
-        defaults::FINDING => parse::<Finding>(&draft.body),
-        defaults::PRESENCE => parse::<Presence>(&draft.body),
-        defaults::RECEIPT => parse::<Receipt>(&draft.body),
+    match category.as_str() {
+        defaults::INTENT => parse::<Intent>(body),
+        defaults::IN_FLIGHT => parse::<InFlight>(body),
+        defaults::DECISION => parse::<Decision>(body),
+        defaults::ASK => parse::<Ask>(body),
+        defaults::FINDING => parse::<Finding>(body),
+        defaults::PRESENCE => parse::<Presence>(body),
+        defaults::RECEIPT => parse::<Receipt>(body),
         _ => Ok(()),
     }
 }
@@ -203,13 +277,21 @@ impl Node {
         NodeBuilder::default()
     }
 
-    fn next_id(&self, now_ms: u64) -> MessageId {
-        let n = self.seq.fetch_add(1, Ordering::Relaxed);
-        MessageId::new(format!("{now_ms:x}-{n}")).expect("generated ids are valid")
+    /// The node's name among linked nodes.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    /// Handles one request. Never fails: problems become error responses.
-    pub async fn handle(&self, request: Request) -> Response {
+    /// Ids start with the time, so they sort by it, and end with the node's
+    /// name, so linked nodes never hand out the same one.
+    fn next_id(&self, now_ms: u64) -> MessageId {
+        let n = self.seq.fetch_add(1, Ordering::Relaxed);
+        MessageId::new(format!("{now_ms:x}-{n}-{}", self.id_tag)).expect("generated ids are valid")
+    }
+
+    /// Handles one request from a participant or tool on this machine.
+    /// Never fails: problems become error responses.
+    pub async fn handle(self: &Arc<Self>, request: Request) -> Response {
         match request {
             Request::Ping => Response::Pong {
                 version: noosphere_transport::PROTOCOL_VERSION,
@@ -240,20 +322,27 @@ impl Node {
             Request::Participants => {
                 let now = self.clock.now_ms();
                 let st = self.state.lock().await;
-                Response::Participants {
-                    items: st
-                        .members
-                        .iter()
-                        .map(|(id, m)| ParticipantInfo {
-                            id: id.clone(),
-                            presence: m.presence.clone(),
-                            joined_at_ms: m.joined_at_ms,
-                            held: m.held(),
-                            ambassador: m.ambassador_present(now),
-                        })
-                        .collect(),
-                }
+                let mut items: Vec<ParticipantInfo> = st
+                    .members
+                    .iter()
+                    .map(|(id, m)| ParticipantInfo {
+                        id: id.clone(),
+                        presence: m.presence.clone(),
+                        joined_at_ms: m.joined_at_ms,
+                        held: m.held(),
+                        ambassador: m.ambassador_present(now),
+                        node: None,
+                    })
+                    .collect();
+                let local: BTreeSet<ParticipantId> = st.members.keys().cloned().collect();
+                drop(st);
+                items.extend(self.remote_participants(&local));
+                Response::Participants { items }
             }
+            Request::Link { .. } | Request::Relay { .. } => Response::error(
+                ErrorCode::Unauthorized,
+                "links between nodes use the link listener, not the local socket",
+            ),
             Request::Messages { category, limit } => {
                 let st = self.state.lock().await;
                 Response::Messages {
@@ -309,8 +398,8 @@ impl Node {
         Response::Joined { resolved }
     }
 
-    async fn publish(&self, draft: Draft) -> Response {
-        if let Err(e) = check_body(&draft) {
+    async fn publish(self: &Arc<Self>, draft: Draft) -> Response {
+        if let Err(e) = check_body(&draft.category, &draft.body) {
             return Response::error(
                 ErrorCode::BadRequest,
                 format!("body does not match category {}: {e}", draft.category),
@@ -342,6 +431,89 @@ impl Node {
             sent_at_ms: now,
             body: draft.body,
         };
+        // Who beyond this node gets it: the peer an addressed participant
+        // is on, or every linked peer for the mesh.
+        let peers = match &envelope.to {
+            Recipient::Participant(to) if !st.members.contains_key(to) => {
+                match self.peer_with(to) {
+                    Some(p) => vec![p],
+                    None => return not_joined(to),
+                }
+            }
+            Recipient::Participant(_) => vec![],
+            Recipient::Mesh => self.linked_peers(),
+        };
+        let delivered = match self.deliver_locally(&mut st, &envelope, now) {
+            Ok(d) => d,
+            Err(r) => return r,
+        };
+        let local = delivered.len();
+        let id = envelope.id.clone();
+        st.store.append(envelope.clone());
+        drop(st);
+        if local > 0 {
+            self.arrived.notify_waiters();
+        }
+        let remote = if peers.is_empty() {
+            0
+        } else {
+            self.relay(peers, &envelope).await
+        };
+        tracing::info!(id = %envelope.id, from = %envelope.from, category = %envelope.category, delivered_to = local + remote, remote, "published");
+        Response::Published {
+            id,
+            delivered_to: local + remote,
+        }
+    }
+
+    /// Accepts an envelope a linked node passed on.
+    async fn accept_relay(&self, envelope: Envelope) -> Response {
+        if let Err(e) = check_body(&envelope.category, &envelope.body) {
+            return Response::error(
+                ErrorCode::BadRequest,
+                format!("body does not match category {}: {e}", envelope.category),
+            );
+        }
+        let now = self.clock.now_ms();
+        let mut st = self.state.lock().await;
+        if st.members.contains_key(&envelope.from) {
+            return Response::error(
+                ErrorCode::Unauthorized,
+                format!(
+                    "{} is on this node; a link cannot speak for it",
+                    envelope.from
+                ),
+            );
+        }
+        if st.store.get(&envelope.id).is_some() {
+            return Response::Relayed { delivered: vec![] };
+        }
+        if let Recipient::Participant(to) = &envelope.to
+            && !st.members.contains_key(to)
+        {
+            return not_joined(to);
+        }
+        let delivered = match self.deliver_locally(&mut st, &envelope, now) {
+            Ok(d) => d,
+            Err(r) => return r,
+        };
+        tracing::info!(id = %envelope.id, from = %envelope.from, category = %envelope.category, delivered_to = delivered.len(), "relayed in");
+        st.store.append(envelope);
+        drop(st);
+        if !delivered.is_empty() {
+            self.arrived.notify_waiters();
+        }
+        Response::Relayed { delivered }
+    }
+
+    /// Puts an envelope in the queues of this node's participants it is for.
+    /// An addressed participant that is not on this node gets nothing here.
+    fn deliver_locally(
+        &self,
+        st: &mut State,
+        envelope: &Envelope,
+        now: u64,
+    ) -> Result<Vec<ParticipantId>, Response> {
         let def = self.registry.get(&envelope.category);
         let checked = def.is_none_or(|d| d.relevance_checked);
         let front_door = def.is_some_and(|d| d.front_door);
@@ -366,12 +538,12 @@ impl Node {
                     },
                 )),
                 Some(_) => {
-                    return Response::error(
+                    return Err(Response::error(
                         ErrorCode::NotParticipating,
                         format!("{to} has not opted in"),
-                    );
+                    ));
                 }
-                None => return not_joined(to),
+                None => {}
             },
             Recipient::Mesh if checked => {
                 for (id, m) in &st.members {
@@ -384,7 +556,7 @@ impl Node {
                         presence: &m.presence,
                         published: &refs,
                     };
-                    let Some(scored) = self.relevance.score(&envelope, &profile, &m.config) else {
+                    let Some(scored) = self.relevance.score(envelope, &profile, &m.config) else {
                         continue;
                     };
                     tracing::debug!(to = %id, score = scored.score, reasons = ?scored.reasons, id = %envelope.id, "scored");
@@ -405,7 +577,7 @@ impl Node {
             Recipient::Mesh => {}
         }
 
-        let mut delivered_to = 0;
+        let mut delivered = Vec::new();
         for (id, d) in deliveries {
             let Some(m) = st.members.get_mut(&id) else {
                 continue;
@@ -429,17 +601,9 @@ impl Node {
             let to_front =
                 front_door && id != envelope.from && replied_to_sender.as_ref() != Some(&id);
             push_capped(if to_front { &mut m.front } else { &mut m.home }, d);
-            delivered_to += 1;
+            delivered.push(id);
         }
-
-        tracing::info!(id = %envelope.id, from = %envelope.from, category = %envelope.category, delivered_to, "published");
-        let id = envelope.id.clone();
-        st.store.append(envelope);
-        drop(st);
-        if delivered_to > 0 {
-            self.arrived.notify_waiters();
-        }
-        Response::Published { id, delivered_to }
+        Ok(delivered)
     }
 
     async fn inbox(
