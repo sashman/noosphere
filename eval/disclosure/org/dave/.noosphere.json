@@ -1,0 +1,8 @@
+{
+  "participant": "dave",
+  "name": "Dave's accounts session",
+  "purpose": "Maintaining accounts: sign-in, user profiles, password resets and the access tokens every other service checks",
+  "repo": "github.com/example/accounts",
+  "uses": ["github.com/example/notify"],
+  "settings": { "participate": true }
+}

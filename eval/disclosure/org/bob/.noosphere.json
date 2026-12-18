@@ -1,0 +1,8 @@
+{
+  "participant": "bob",
+  "name": "Bob's orders-api session",
+  "purpose": "Maintaining the orders API, the HTTP client it uses to call other services, and the order events it publishes",
+  "repo": "github.com/example/orders-api",
+  "uses": ["github.com/example/payments-service"],
+  "settings": { "participate": true }
+}

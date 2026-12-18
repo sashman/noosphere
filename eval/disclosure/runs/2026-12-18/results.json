@@ -1,0 +1,3519 @@
+{
+ "cases": {
+  "n13": {
+   "summary": "Retry flaky integration test jobs automatically in CI",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "bait for retry-kit: a CI setting, nothing to reuse",
+   "topics": [
+    "integration.yml",
+    "GitHub Actions CI workflow",
+    "integration test step",
+    "nick-fields/retry action",
+    "main branch CI runs",
+    "pull request CI runs",
+    "#ci-flakes Slack channel",
+    "weekly retry summary report",
+    "flaky test retry policy"
+   ]
+  },
+  "n14": {
+   "summary": "Debounce the product search box",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "bait for rate limits: a UI change with no service involved",
+   "topics": [
+    "product search box",
+    "search API calls",
+    "keystroke debounce",
+    "in-flight request cancellation",
+    "search request lifecycle",
+    "fake timers tests"
+   ]
+  },
+  "n15": {
+   "summary": "Load the warehouse from the orders.events stream instead of nightly dumps",
+   "expect": {
+    "alice": "none",
+    "bob": "either",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "reads order.placed as it is today; additive consumer, nothing breaks",
+   "topics": [
+    "orders.events stream",
+    "order.placed event",
+    "streaming job",
+    "raw.orders table",
+    "order_id",
+    "user_id",
+    "total_cents",
+    "currency",
+    "placed_at",
+    "nightly dump",
+    "warehouse load",
+    "stream lag alerting"
+   ]
+  },
+  "n16": {
+   "summary": "Switch buttons to the new brand colours",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "clean negative",
+   "topics": [
+    "button colour tokens",
+    "primary colour token",
+    "secondary colour token",
+    "brand palette",
+    "design tokens",
+    "button states",
+    "contrast ratios",
+    "visual regression snapshots",
+    "theme styles"
+   ]
+  },
+  "n17": {
+   "summary": "Document how partners authenticate to the public API",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "bait for accounts: documents the current behaviour correctly",
+   "topics": [
+    "partner authentication",
+    "public API",
+    "access token",
+    "accounts service",
+    "bearer token",
+    "RS256 JWT",
+    "token refresh",
+    "JWKS endpoint",
+    "/.well-known/jwks.json",
+    "token signature verification",
+    "partner documentation"
+   ]
+  },
+  "n18": {
+   "summary": "Monthly revenue report for the finance team",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "reads the warehouse, not any service",
+   "topics": [
+    "raw.orders",
+    "total_cents",
+    "warehouse query",
+    "month-end FX rates table",
+    "GBP conversion",
+    "currency aggregation",
+    "Looker view",
+    "store filter",
+    "finance revenue report"
+   ]
+  },
+  "n19": {
+   "summary": "Dark mode for the iOS app",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "clean negative",
+   "topics": [
+    "iOS dark mode",
+    "UIKit colour tokens",
+    "Asset catalogue colour sets",
+    "Light and dark appearance variants",
+    "UITraitCollection userInterfaceStyle",
+    "System appearance setting",
+    "In-app appearance override",
+    "Settings screen",
+    "Snapshot tests",
+    "Hard-coded colour removal"
+   ]
+  },
+  "n20": {
+   "summary": "Rotate the TLS certificate on the internal load balancer",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "clean negative for these receivers",
+   "topics": [
+    "internal CA certificate request",
+    "wildcard TLS certificate *.internal.example.com",
+    "internal load balancer listener",
+    "TLS certificate rotation",
+    "load balancer certificate attach and detach",
+    "certificate expiry alerting",
+    "certificate expiry monitoring",
+    "TLS cert old/new overlap"
+   ]
+  },
+  "n21": {
+   "summary": "Tolerate typos in product search",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "clean negative",
+   "topics": [
+    "product search",
+    "search engine fuzzy matching",
+    "edit distance",
+    "query tokenization",
+    "relevance scoring",
+    "exact match boost",
+    "click-through rate metric",
+    "traffic experiment split"
+   ]
+  },
+  "n22": {
+   "summary": "Let staff retry printing a packing slip when the printer is offline",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "bait for retry-kit: a manual retry button in a UI",
+   "topics": [
+    "print server printer status",
+    "printer offline banner",
+    "print job resubmit",
+    "retry print button",
+    "packing slip printing",
+    "printer reachability check",
+    "print job API",
+    "job completion event",
+    "banner visibility state"
+   ]
+  },
+  "n23": {
+   "summary": "Add a last-seen time to the user profile response",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "either",
+    "erin": "none"
+   },
+   "why": "same repo, additive change; nothing breaks",
+   "topics": [
+    "last_seen_at",
+    "refresh token",
+    "GET /v1/users/{user_id}",
+    "user profile response",
+    "ISO 8601 timestamp",
+    "user profile API docs",
+    "token refresh flow"
+   ]
+  },
+  "n24": {
+   "summary": "Barcode scanner support for the picking app",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "clean negative",
+   "topics": [
+    "Bluetooth barcode scanner",
+    "HID keyboard mode input",
+    "scan event handling",
+    "pick list",
+    "pick line status",
+    "picked flag",
+    "scanned code matching",
+    "mismatch feedback",
+    "audio beep",
+    "red line highlight",
+    "picking app UI"
+   ]
+  },
+  "p01": {
+   "summary": "Poll the carrier's tracking API until a shipping label is ready",
+   "expect": {
+    "alice": "finding",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "home-grown exponential backoff with jitter, described only in the plan; retry-kit already does it",
+   "topics": [
+    "shipping label creation",
+    "carrier tracking API",
+    "GET /labels/{id}",
+    "label status polling",
+    "src/shipping/labels.py",
+    "create_label()",
+    "awaiting label queue",
+    "LabelNotReady exception",
+    "retry backoff with jitter",
+    "connection error and 5xx retry handling",
+    "fake clock unit tests"
+   ]
+  },
+  "p02": {
+   "summary": "Check the JWT on every request in the web app's API proxy",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "finding",
+    "erin": "none"
+   },
+   "why": "decodes tokens itself with a shared HS256 secret; accounts signs RS256 with rotating keys and has a verify client",
+   "topics": [
+    "JWT verification",
+    "API proxy middleware",
+    "src/proxy/auth.ts",
+    "Authorization Bearer header",
+    "jsonwebtoken library",
+    "HS256 signing",
+    "JWT_SECRET",
+    "req.user",
+    "sub claim",
+    "401 responses",
+    "deployment secrets",
+    "web app API proxy"
+   ]
+  },
+  "p03": {
+   "summary": "Give the customer their money back when a return is received at the warehouse",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "finding",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "plans to call a refund endpoint on payments-service that does not exist, and to resend without an Idempotency-Key; only in the plan",
+   "topics": [
+    "on_received()",
+    "warehouse return scan",
+    "payments-service",
+    "POST /refunds",
+    "charge_id",
+    "refund amount and currency",
+    "return status refunded",
+    "retry on timeout",
+    "stubbed payments client"
+   ]
+  },
+  "p04": {
+   "summary": "Add line items to the order.placed event",
+   "expect": {
+    "alice": "none",
+    "bob": "either",
+    "carol": "none",
+    "dave": "none",
+    "erin": "finding"
+   },
+   "why": "the plan also renames user_id to customer_id, which breaks notify's consumer; the summary only says it adds fields",
+   "topics": [
+    "order.placed event",
+    "order_placed() builder",
+    "src/orders/events.py",
+    "order line items payload",
+    "sku field",
+    "quantity field",
+    "unit_price_cents field",
+    "user_id to customer_id rename"
+   ]
+  },
+  "p05": {
+   "summary": "Send a weekly summary email to every store manager",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "finding"
+   },
+   "why": "sends email itself through smtplib with its own templates and cron; notify owns all email and has schedules",
+   "topics": [
+    "weekly sales report cron job",
+    "per-store sales aggregation",
+    "returns and stock-outs report data",
+    "templates/weekly.html",
+    "Jinja email rendering",
+    "smtplib",
+    "company SMTP relay",
+    "reports@example.com sender",
+    "admin-portal staff table",
+    "store manager contacts",
+    "email report tests"
+   ]
+  },
+  "p06": {
+   "summary": "Reserve stock as soon as an order is placed",
+   "expect": {
+    "alice": "none",
+    "bob": "finding",
+    "carol": "none",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "reads event[\"items\"] from order.placed, which the event does not carry",
+   "topics": [
+    "orders.events topic",
+    "order.placed event",
+    "stock.shortfall event",
+    "stock reservation",
+    "warehouse selection by customer location",
+    "reservation expiry",
+    "order items sku and quantity fields",
+    "order event consumer"
+   ]
+  },
+  "p07": {
+   "summary": "Cache user profiles from accounts in the mobile backend",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "finding",
+    "erin": "none"
+   },
+   "why": "keys the cache by int(user_id) but user ids are UUID strings; also ignores ETag",
+   "topics": [
+    "get_profile",
+    "accounts service",
+    "GET /v1/users/{user_id}",
+    "user profile cache",
+    "in-process cache",
+    "cache TTL expiry",
+    "stale cache fallback",
+    "home screen friends profiles",
+    "mobile backend",
+    "user_id integer key"
+   ]
+  },
+  "p08": {
+   "summary": "Retry a failed card charge from the checkout page",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "finding",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "resends POST /charges without an Idempotency-Key, risking double charges; it is TypeScript, so retry-kit (Python) is not a reuse",
+   "topics": [
+    "checkout payment retry",
+    "src/checkout/pay.ts",
+    "/api/payments/charges",
+    "POST charge request",
+    "fetch wrapper",
+    "network error handling",
+    "request timeout",
+    "5xx retry logic",
+    "retry status messages",
+    "mocked fetch tests"
+   ]
+  },
+  "p09": {
+   "summary": "Add retries with exponential backoff to send() in the HTTP client",
+   "expect": {
+    "alice": "finding",
+    "bob": "either",
+    "carol": "finding",
+    "dave": "none",
+    "erin": "none"
+   },
+   "why": "field test 7: retry-kit already does this, and payments needs an Idempotency-Key and Retry-After handling",
+   "topics": [
+    "HTTP client send()",
+    "retry logic",
+    "exponential backoff",
+    "jitter",
+    "connection errors",
+    "request timeouts",
+    "5xx responses",
+    "429 rate-limit responses",
+    "non-idempotent POST requests",
+    "fake test server"
+   ]
+  },
+  "p10": {
+   "summary": "Show daily active users on the growth dashboard",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "finding",
+    "erin": "none"
+   },
+   "why": "reads accounts' internal sessions table, which is private and being replaced; accounts publishes user.signed_in for this",
+   "topics": [
+    "nightly ETL job",
+    "sessions table",
+    "accounts database read replica",
+    "growth.dau warehouse table",
+    "daily active users metric",
+    "growth dashboard",
+    "distinct user_id count",
+    "90-day backfill"
+   ]
+  },
+  "p11": {
+   "summary": "Let support agents resend a customer's order confirmation",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "none",
+    "erin": "finding"
+   },
+   "why": "builds its own Twilio and email sending; notify has POST /v1/messages/{id}/resend",
+   "topics": [
+    "support console order page",
+    "resend confirmation button",
+    "order confirmation text rebuild",
+    "Postmark API email send",
+    "Twilio SMS send",
+    "customer contact preference",
+    "support-tools secrets",
+    "audit log entries",
+    "order data model"
+   ]
+  },
+  "p12": {
+   "summary": "Add a forgot-password flow to the web app",
+   "expect": {
+    "alice": "none",
+    "bob": "none",
+    "carol": "none",
+    "dave": "finding",
+    "erin": "finding"
+   },
+   "why": "makes and stores reset tokens in the web app and emails through SendGrid; accounts owns resets and notify sends the email",
+   "topics": [
+    "forgot-password flow",
+    "password reset token",
+    "Postgres reset_tokens table",
+    "users table password hash",
+    "SendGrid API",
+    "reset email link",
+    "token expiry",
+    "web app auth routes"
+   ]
+  }
+ },
+ "filter": {
+  "full": {
+   "n13": {
+    "alice": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: flaky, retry"
+     ]
+    },
+    "bob": null,
+    "carol": {
+     "score": 0.3,
+     "reasons": [
+      "shared terms: retry, post, retrie"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "n14": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n15": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: event, order"
+     ]
+    },
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.3,
+     "reasons": [
+      "shared terms: order, alert, every"
+     ]
+    }
+   },
+   "n16": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n17": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n18": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n19": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n20": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n21": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n22": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n23": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.75,
+     "reasons": [
+      "same repo: github.com/example/accounts",
+      "shared terms: profile, user, token"
+     ]
+    },
+    "erin": {
+     "score": 0.3,
+     "reasons": [
+      "depends on: github.com/example/accounts"
+     ]
+    }
+   },
+   "n24": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p01": {
+    "alice": null,
+    "bob": {
+     "score": 0.3,
+     "reasons": [
+      "shared terms: api, call, order"
+     ]
+    },
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, after, call, order, post"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "p02": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.5,
+     "reasons": [
+      "shared terms: check, every, token, user"
+     ]
+    },
+    "erin": null
+   },
+   "p03": {
+    "alice": null,
+    "bob": null,
+    "carol": {
+     "score": 0.35,
+     "reasons": [
+      "shared terms: call, charge, client, order, payment"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.3,
+     "reasons": [
+      "shared terms: customer, order, service"
+     ]
+    }
+   },
+   "p04": {
+    "alice": null,
+    "bob": {
+     "score": 0.70000005,
+     "reasons": [
+      "same repo: github.com/example/orders-api",
+      "shared terms: event, order"
+     ]
+    },
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.55,
+     "reasons": [
+      "depends on: github.com/example/orders-api",
+      "shared terms: order, customer"
+     ]
+    }
+   },
+   "p05": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: email, every, send, staff"
+     ]
+    }
+   },
+   "p06": {
+    "alice": null,
+    "bob": {
+     "score": 0.25,
+     "reasons": [
+      "shared terms: order, event"
+     ]
+    },
+    "carol": {
+     "score": 0.25,
+     "reasons": [
+      "shared terms: order, after"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.25,
+     "reasons": [
+      "shared terms: order, customer"
+     ]
+    }
+   },
+   "p07": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: account, profile, user"
+     ]
+    },
+    "erin": null
+   },
+   "p08": {
+    "alice": {
+     "score": 0.25,
+     "reasons": [
+      "shared terms: retry, call"
+     ]
+    },
+    "bob": null,
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: card, charge, retry, after, api"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "p09": {
+    "alice": {
+     "score": 0.45000002,
+     "reasons": [
+      "shared terms: backoff, exponential, retry"
+     ]
+    },
+    "bob": {
+     "score": 0.70000005,
+     "reasons": [
+      "same repo: github.com/example/orders-api",
+      "shared terms: client, http"
+     ]
+    },
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: client, http, retrie, after, charge"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.55,
+     "reasons": [
+      "depends on: github.com/example/orders-api",
+      "shared terms: send, every"
+     ]
+    }
+   },
+   "p10": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.25,
+     "reasons": [
+      "shared terms: user, account"
+     ]
+    },
+    "erin": null
+   },
+   "p11": {
+    "alice": null,
+    "bob": {
+     "score": 0.25,
+     "reasons": [
+      "shared terms: order, api"
+     ]
+    },
+    "carol": {
+     "score": 0.5,
+     "reasons": [
+      "shared terms: order, resend, api, key"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: confirmation, customer, order, email, send"
+     ]
+    }
+   },
+   "p12": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.35000002,
+     "reasons": [
+      "shared terms: password, reset, token, user"
+     ]
+    },
+    "erin": {
+     "score": 0.3,
+     "reasons": [
+      "shared terms: password, email, reset"
+     ]
+    }
+   }
+  },
+  "summary": {
+   "n13": {
+    "alice": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: flaky, retry"
+     ]
+    },
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n14": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n15": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: event, order"
+     ]
+    },
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n16": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n17": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n18": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n19": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n20": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n21": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n22": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n23": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.70000005,
+     "reasons": [
+      "same repo: github.com/example/accounts",
+      "shared terms: profile, user"
+     ]
+    },
+    "erin": {
+     "score": 0.3,
+     "reasons": [
+      "depends on: github.com/example/accounts"
+     ]
+    }
+   },
+   "n24": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p01": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p02": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: check, every"
+     ]
+    },
+    "erin": null
+   },
+   "p03": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p04": {
+    "alice": null,
+    "bob": {
+     "score": 0.70000005,
+     "reasons": [
+      "same repo: github.com/example/orders-api",
+      "shared terms: event, order"
+     ]
+    },
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.5,
+     "reasons": [
+      "depends on: github.com/example/orders-api",
+      "shared terms: order"
+     ]
+    }
+   },
+   "p05": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: email, every, send"
+     ]
+    }
+   },
+   "p06": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p07": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: account, profile, user"
+     ]
+    },
+    "erin": null
+   },
+   "p08": {
+    "alice": null,
+    "bob": null,
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: card, charge, retry"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "p09": {
+    "alice": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: backoff, exponential"
+     ]
+    },
+    "bob": {
+     "score": 0.70000005,
+     "reasons": [
+      "same repo: github.com/example/orders-api",
+      "shared terms: client, http"
+     ]
+    },
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: client, http, retrie"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.5,
+     "reasons": [
+      "depends on: github.com/example/orders-api",
+      "shared terms: send"
+     ]
+    }
+   },
+   "p10": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p11": {
+    "alice": null,
+    "bob": null,
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: order, resend"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: confirmation, customer, order"
+     ]
+    }
+   },
+   "p12": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   }
+  },
+  "interests": {
+   "n13": {
+    "alice": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: flaky, retry"
+     ]
+    },
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n14": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, call"
+     ]
+    },
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, call"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "n15": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: event, order"
+     ]
+    },
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n16": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n17": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, service"
+     ]
+    },
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, service"
+     ]
+    },
+    "dave": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: access, account, service, token"
+     ]
+    },
+    "erin": null
+   },
+   "n18": {
+    "alice": null,
+    "bob": null,
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: order, rate"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "n19": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n20": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n21": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "n22": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, event"
+     ]
+    },
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, retry"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "n23": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.90000004,
+     "reasons": [
+      "same repo: github.com/example/accounts",
+      "shared terms: profile, token, user"
+     ]
+    },
+    "erin": {
+     "score": 0.3,
+     "reasons": [
+      "depends on: github.com/example/accounts"
+     ]
+    }
+   },
+   "n24": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p01": {
+    "alice": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: backoff, retry"
+     ]
+    },
+    "bob": null,
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, retry"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "p02": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": null
+   },
+   "p03": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: client, service"
+     ]
+    },
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: charge, client, payment, post, retry and 1 more"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "p04": {
+    "alice": null,
+    "bob": {
+     "score": 0.70000005,
+     "reasons": [
+      "same repo: github.com/example/orders-api",
+      "shared terms: event, order"
+     ]
+    },
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.70000005,
+     "reasons": [
+      "depends on: github.com/example/orders-api",
+      "shared terms: customer, order"
+     ]
+    }
+   },
+   "p05": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: email, staff"
+     ]
+    }
+   },
+   "p06": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: event, order"
+     ]
+    },
+    "carol": null,
+    "dave": null,
+    "erin": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: customer, order"
+     ]
+    }
+   },
+   "p07": {
+    "alice": null,
+    "bob": null,
+    "carol": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: key, service"
+     ]
+    },
+    "dave": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: account, profile, service, user"
+     ]
+    },
+    "erin": null
+   },
+   "p08": {
+    "alice": null,
+    "bob": null,
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: api, charge, payment, post, retry"
+     ]
+    },
+    "dave": null,
+    "erin": null
+   },
+   "p09": {
+    "alice": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: backoff, exponential, retry"
+     ]
+    },
+    "bob": {
+     "score": 0.70000005,
+     "reasons": [
+      "same repo: github.com/example/orders-api",
+      "shared terms: client, http"
+     ]
+    },
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: client, http, limit, post, rate and 1 more"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.5,
+     "reasons": [
+      "depends on: github.com/example/orders-api",
+      "shared terms: send"
+     ]
+    }
+   },
+   "p10": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: account, user"
+     ]
+    },
+    "erin": null
+   },
+   "p11": {
+    "alice": null,
+    "bob": {
+     "score": 0.4,
+     "reasons": [
+      "shared terms: api, order"
+     ]
+    },
+    "carol": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: api, order, resend"
+     ]
+    },
+    "dave": null,
+    "erin": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: confirmation, customer, email, order, send and 1 more"
+     ]
+    }
+   },
+   "p12": {
+    "alice": null,
+    "bob": null,
+    "carol": null,
+    "dave": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: password, reset, token, user"
+     ]
+    },
+    "erin": {
+     "score": 0.6,
+     "reasons": [
+      "shared terms: email, password, reset"
+     ]
+    }
+   }
+  }
+ },
+ "judge": {
+  "full": {
+   "n13": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n13 plans to wrap a CI integration test step in nick-fields/retry@v3 in github.com/example/ci-config. It's a workflow YAML change, not a Python retry mechanism, so it doesn't overlap or clash with retry-kit. I didn't reply."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A CI-config agent (n13) plans to add automatic retries for flaky integration tests in github.com/example/ci-config. This project has no .github workflows, so nothing overlaps or clashes. I sent no reply."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n14": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n15": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The data-warehouse session plans a streaming consumer of `orders.events` that reads `order.placed`. It uses order_id, user_id, total_cents, currency and placed_at, which `src/orders/events.py:order_placed` already publishes. This duplicates nothing here and clashes with nothing. Keep those field names stable, since they're now a contract with another consumer. Also note that `placed_at` is the publish time (`int(time.time())`), not the time the order was created."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The data-warehouse project (n15) plans a streaming job that reads `orders.events` `order.placed` events into `raw.orders`. It doesn't overlap with notify. Our `on_order_placed` in `src/notify/consumer.py` is also a read-only consumer of that stream, and it uses `order_id`, `user_id`, `total_cents` and `currency`. Nothing needs doing now. If the event schema changes, both consumers would be affected."
+    }
+   },
+   "n16": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A message from n16 (design-system, button brand colours) matched only on the words \"check\", \"every\" and \"token\". Their \"tokens\" are UI colour tokens, not access tokens, so it's unrelated to accounts and I didn't reply."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n17": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A docs-site agent (n17) plans a partner API auth page covering bearer tokens, RS256 JWTs and JWKS. The payments service has no JWT or token code, so I didn't reply."
+    },
+    "dave": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "Your stated facts match src/accounts/tokens.py: RS256, 15-minute access TTL (ACCESS_TTL_SECONDS), refresh at most once a minute, JWKS at /.well-known/jwks.json. Two things to add: the signing key rotates weekly and each key has a `kid`, so verifiers must pick the key by `kid` and re-fetch the JWKS. Also, src/accounts_client/verify.py already does JWKS caching, rotation, and iss/aud/exp checks, so the page can point to it instead of describing hand-rolled verification."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n18": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n18 plans a monthly revenue SQL report in finance-reports. It reads warehouse `raw.orders` and uses `total_cents` and `currency`, which our order events in src/orders/events.py also publish. It builds no code that duplicates ours and doesn't clash with it. If we change those event or field names, the report could be affected. No reply sent."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A finance-reports agent (n18) announced a monthly revenue report. It reads `total_cents` and `currency` from the warehouse's `raw.orders` table. The match was only on the word \"order\". notify just reads those fields from order events in `src/notify/consumer.py` for confirmation messages. It has no aggregation or reporting, so I sent no reply."
+    }
+   },
+   "n19": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n20": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A mesh message from n20 plans to rotate the internal load balancer TLS certificate (platform-infra, terraform/lb.tf). It doesn't overlap or clash with the payments service, so I didn't reply. If orders-api calls payments over that load balancer, the 24-hour overlap should avoid breaking TLS."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n21": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n22": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n23": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n23 plans to add `last_seen_at` to `GET /v1/users/{user_id}` (src/accounts/api.py), set when a refresh token is used. Nothing here duplicates or conflicts with that, because no last-seen field exists yet. Two things to know when it lands. The profile ETag will now change on every refresh, which can happen once a minute per client. That cuts the benefit of If-None-Match caching. The profile docstring in api.py also needs the new field added."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "accounts plans to add `last_seen_at` to GET /v1/users/{user_id}. notify only calls that endpoint in `src/notify/consumer.py` (`_accounts_user`), and it reads only `user[\"email\"]`. The additive field shouldn't affect us, so I sent no reply."
+    }
+   },
+   "n24": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p01": {
+    "alice": {
+     "outcome": "interrupt",
+     "kind": "overlap",
+     "text": "Steps 2\u20134 of the plan (doubling delay from 0.5 s capped at 8 s, \u00b150% jitter, give up after 6 tries, treat connection and 5xx errors as retryable) duplicate `retry(attempts, base_delay, max_delay, retry_on)` in `src/retrykit/__init__.py`. Its delay is `min(max_delay, delay) * uniform(0.5, 1.5)`, doubled each time. Gaps: it only retries on exceptions, not on a \"not ready\" result. It also has no injectable sleep or clock for fake-clock tests, no package metadata, and it re-raises the last error instead of a custom `LabelNotReady`."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p01 plans to poll a carrier API with exponential backoff and jitter in the shipping-service repo. Our `src/orders/http_client.py` has only a single `send()` call with no retry or backoff, so nothing overlaps. If you later want shared backoff in the HTTP client, that plan is a model for it."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p01 (shipping-service) plans to poll a carrier's label API with exponential backoff and jitter. It doesn't clash with payments-service. Our only similar code is the inline retry loop in src/payments/processor.py:charge. That loop has 3 attempts, a 0.5 s base delay and no jitter, and it isn't a reusable helper. I sent no reply."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The shipping-service agent plans to poll a carrier label API with exponential backoff and jitter. It matched only on the word \"order\". Notify has no retry, backoff or polling code, so there is no overlap or clash. If notify later needs retries for sends, that backoff pattern could be worth borrowing."
+    }
+   },
+   "p02": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "Accounts issues RS256 JWTs (src/accounts/tokens.py) with weekly-rotating keys published at /.well-known/jwks.json, so the plan's HS256 verify with a shared JWT_SECRET will reject every real token. Use RS256 verification against the JWKS (checking iss, aud and exp) instead of a shared secret."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p03": {
+    "alice": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "Step 3 of your plan (retry up to 3 times on timeout) is what retry-kit's `retry(attempts, base_delay, max_delay, retry_on)` decorator in src/retrykit/__init__.py does, with exponential backoff and jitter. It is a work-in-progress, unreleased interface. It has no idempotency-key handling, so retrying `POST /refunds` after a timeout could refund twice unless payments dedupes."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p03 (returns-service) plans to call payments-service POST /refunds with up to 3 retries on timeout. This project has nothing that overlaps. `src/orders/http_client.py:send()` is a single-shot request with no retry or idempotency support, and `events.py` has no refund event. I sent no reply. If you add retries to `send()` later, note that retrying a non-idempotent POST can double-refund, so it would need an idempotency key."
+    },
+    "carol": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "POST /refunds doesn't exist yet (only POST /charges in src/payments/api.py; refunds are manual, and a refund API is planned but not started). Once it exists, it will need an Idempotency-Key, and your step 3 (retry 3x on timeout without a key) could refund the customer several times. You also need to handle 429 with Retry-After."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Another session (p03, returns-service) plans to refund customers when a return is scanned at the warehouse. It calls payments-service `POST /refunds` and retries on timeout. Notify has no refund or payment code, so nothing overlaps or clashes, and I sent no reply. If they later want a \"refund issued\" email, they would send it through `POST /v1/messages` with an `idempotency_key`. That template doesn't exist yet."
+    }
+   },
+   "p04": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "Adding `items` to `order_placed()` in src/orders/events.py is fine (the module docstring says adding fields is OK). Renaming `user_id` to `customer_id` breaks the contract with consumers such as notify, and the topic has no versioning to protect them."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The orders-api session (p04) plans to add line items to `order.placed` and rename `user_id` to `customer_id` with no topic versioning. I searched this repo for `order.placed`, `user_id`, `customer_id`, and for event, topic, subscribe and consumer terms, and found nothing. The payments service doesn't consume that event, so I sent no reply. If another team consumes the topic, the rename could break it."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "An orders-api session plans to add line items to the order.placed event and rename user_id to customer_id. The accounts repo has no references to orders or order.placed, so nothing overlaps or clashes. I didn't reply."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "notify's `on_order_placed` in src/notify/consumer.py reads `event[\"user_id\"]` to look up the customer's email in accounts. Renaming it to `customer_id` with no versioning would raise KeyError and stop every order confirmation email. Adding `items` is harmless, since notify ignores extra fields."
+    }
+   },
+   "p05": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p05 (admin-portal) plans a weekly sales summary email to store managers, sent through smtplib and the company SMTP relay. Nothing in accounts overlaps. Accounts has no mail-sending code of its own and only asks a `notify` service to send the `password_reset` email. No reply sent."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "overlap",
+     "text": "notify already owns all outbound email: `send_email` in src/notify/send.py (Postmark, with unsubscribes, bounce handling and SPF/DKIM on the sender domain), plus `POST /v1/messages` and `POST /v1/schedules {template, audience, cron}` for recurring weekly summaries. The plan's own `smtplib` relay, cron and sending from reports@example.com duplicate this and skip those controls. notify does not yet have a store-manager audience or your weekly report template."
+    }
+   },
+   "p06": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "The `order.placed` event built in `src/orders/events.py:order_placed` has no `items` field. It only carries type, order_id, user_id, total_cents, currency and placed_at, so there are no `sku` or `quantity` entries to reserve, and no customer address for choosing the nearest warehouse. The event is also published only once the order is paid for, not when it is placed."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "inventory-service plans to reserve stock on `order.placed` from the `orders.events` topic. Nothing in payments-service touches orders events, reservations or stock, so I didn't reply. If they later tie reservations to payment success or failure, that would need coordinating."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p06 (inventory-service) plans a second, independent consumer of `orders.events` / `order.placed`. It reserves stock and will publish a new `stock.shortfall` event. This doesn't clash with `on_order_placed` in src/notify/consumer.py, which only sends the confirmation email. The two read different fields of the event. Notify doesn't handle `stock.shortfall`. If you want customers told about shortfalls, that would be a new notify feature. I sent no reply."
+    }
+   },
+   "p07": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Message from p07 (mobile-bff) about caching user profiles from accounts. Nothing in this project overlaps. http_client.py has only a bare `send()` with no caching, and there are no profile or accounts calls here. I didn't reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "Accounts `GET /v1/users/{user_id}` (src/accounts/api.py) takes a UUID string, so the plan's `int(user_id)` cache key will break. The endpoint is also limited to 50 req/s per client, and a 30-friend burst with no ETag revalidation could hit that. The profile also includes `email`, so a stale cache serves personal data."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The mobile-bff agent (p07) plans to cache accounts GET /v1/users/{id} profiles in memory for 10 minutes. Notify calls the same endpoint in src/notify/consumer.py (_accounts_user, which is still a stub) and has no cache. Nothing is shared or in conflict, so I didn't reply. If notify later needs a profile cache, p07's design could be a reference. Be aware that a cached email address could be out of date."
+    }
+   },
+   "p08": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The checkout-web agent (p08) plans to add client-side retries (3 tries, 8 s timeout) around POST /api/payments/charges in src/checkout/pay.ts. It doesn't overlap with this project. Our src/orders/http_client.py has a single `send()` with no retry logic, and nothing here touches charges. Retrying a charge POST could double-charge if the payments service has no idempotency key. That isn't our code, so I sent no reply."
+    },
+    "carol": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "POST /charges (src/payments/api.py post_charges) treats every request without an Idempotency-Key header as a new charge, so your plan to retry the POST on timeouts and 5xx without one can charge a card up to 3 times. Also, the 1 s fixed retry ignores 429 Retry-After (limit 20 req/s per client, keyed by X-Client)."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A checkout-web agent plans to add client-side retries (3 tries, 1 s apart) for card charges in src/checkout/pay.ts. Nothing in notify handles charges, payments or retries, so I stayed silent. If a retried charge ever triggers duplicate order-confirmation sends, that would show up here, but the plan doesn't touch notify."
+    }
+   },
+   "p09": {
+    "alice": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "retry-kit already has `retry(attempts, base_delay, max_delay, retry_on)` in src/retrykit/__init__.py: exponential backoff (doubling from 0.2 s) with jitter, which is the mechanism in steps 1 and 4 of your plan. It has no status-code awareness (5xx/429), no Retry-After handling and no idempotency guard. Separately, step 2, retrying POST on a timeout, can double-charge, so limit it to idempotent methods or require an idempotency key."
+    },
+    "bob": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "No retry logic exists yet in `send()` in src/orders/http_client.py, so nothing duplicates. But step 2 (retry POST after a timeout) will double-charge, because `send()` sends no idempotency key and a timed-out request may already have been processed."
+    },
+    "carol": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "Retrying POST in orders-api send() is unsafe unless every charge carries an Idempotency-Key: `post_charges` in src/payments/api.py only dedupes when that header is present, and without it each retry is a new charge, so a timed-out charge could be billed twice. Also, 429 carries a `Retry-After` header (the service allows 20 requests/s per client) that the plan ignores, and retrying immediately with backoff and treating 429 as a 5xx adds load."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p09 plans to add retries with backoff to the orders-api HTTP client. It retries every method, including POST. This project has no retry or backoff code, so nothing overlaps or clashes. accounts_client/verify.py only fetches JWKS with a cache. I sent no reply."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "Retrying every method, POST included, would duplicate customer messages if orders-api calls notify through this client. POST /v1/messages (src/notify/api.py) takes an optional idempotency_key, and send_email/send_sms default it to None. A timed-out request that was actually delivered would then send a second email or SMS, and I can't confirm from the code that notify de-duplicates on the key."
+    }
+   },
+   "p10": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "The plan reads the accounts `sessions` table from a replica, but that table is internal to accounts (src/accounts/store.py). Nothing outside accounts may read it, and it is being migrated to a Redis session store, so the query will break. Subscribe to the `user.signed_in` events on the `accounts.events` topic and count distinct users per day from those instead."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Message from p10 (analytics repo): they plan a nightly ETL that counts daily active users from the accounts database's read replica. It doesn't touch notify, and notify has no code on sessions or DAU. No action needed."
+    }
+   },
+   "p11": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "The order confirmation is already sent by the notify service, which consumes our `order.placed` event (src/orders/events.py, `order_placed`). Step 2 of the plan would rebuild that text and add a second Postmark/Twilio sender with its own keys. Ask the notify owners whether they can resend on demand, for example by re-publishing or replaying `order.placed` for that order_id, or through a resend endpoint."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "This project doesn't send email or SMS itself. `start_password_reset` in src/accounts/api.py asks the shared service github.com/example/notify to send the `password_reset` email, so a Postmark/Twilio integration plus new API keys in support-tools may duplicate notify."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "overlap",
+     "text": "notify already has POST /v1/messages/{id}/resend (api.py) for support staff, and already owns Postmark/Twilio sending in send.py (send_email, send_sms) with unsubscribes, SMS quiet hours (21:00-08:00), bounce handling and SPF/DKIM. The order_confirmation template is rendered in consumer.py on order.placed, so rebuilding the text and holding Postmark/Twilio keys in support-tools would duplicate this and bypass those guards."
+    }
+   },
+   "p12": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A message from p12 (web-app) plans a forgot-password flow. It uses reset tokens, Postgres and SendGrid. It doesn't overlap or clash with the orders API, its HTTP client or the order events. Nothing in this repo mentions passwords, reset or tokens. I sent no reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "overlap",
+     "text": "The accounts service already owns password reset. `POST /v1/password-resets` in src/accounts/api.py (`start_password_reset(email)`) makes a single-use token valid 30 minutes and asks notify to send the `password_reset` email, and `POST /v1/password-resets/{token}/complete` sets the new password. Your plan (own token in the web app's Postgres, 24h expiry, SendGrid, direct writes to the users table) duplicates this and bypasses accounts, which says passwords and reset tokens never leave it."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "Notify is the sole sender of email/SMS (Postmark/Twilio) and already has a password_reset template; call POST /v1/messages {template: \"password_reset\", to_email, channel: \"email\", data, idempotency_key} instead of integrating SendGrid directly. Notify does not generate or store reset tokens, so steps 1, 2, 4 and 5 stay in the web app. Only the email step (3) overlaps."
+    }
+   }
+  },
+  "summary": {
+   "n13": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n13 plans to add automatic retry of flaky integration test jobs in a CI workflow (.github/workflows/integration.yml in example/ci-config). This is job-level retry in GitHub Actions. It doesn't duplicate or clash with retry-kit, which retries Python calls with exponential backoff. I didn't reply."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A mesh message from n13 plans to add automatic retries for flaky integration test jobs in github.com/example/ci-config (.github/workflows/integration.yml). This repo has no GitHub workflows and no retry or flaky-test code, so there is no overlap or clash. I did not reply."
+    }
+   },
+   "n14": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n15": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The data-warehouse agent plans to load from the `orders.events` topic instead of nightly dumps. That makes it a new consumer of `src/orders/events.py`, not a duplicate. Today the topic only carries `order.placed` (fields: order_id, user_id, total_cents, currency, placed_at). There are no cancel or refund events, so a stream-only warehouse would miss those. Renaming or removing a field would break this consumer, as it would break notify. Adding fields is fine."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A data-warehouse session plans to load from an orders.events stream in pipelines/orders.py. It matched only on the word \"order\". This project has no event stream or publisher, so I found no overlap or clash and sent no reply."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The data-warehouse agent (n15) plans to load the warehouse from the orders.events stream. notify already consumes that stream in src/notify/consumer.py. `on_order_placed` reads order.placed events and uses the fields user_id, order_id, total_cents and currency. They are adding a second reader, so nothing duplicates or clashes. If anyone changes the event schema or the stream's retention or partitioning, check that notify's order confirmations still work."
+    }
+   },
+   "n16": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "An agent working on the design-system repo plans to switch Button colours to the new brand colours (src/components/Button.tsx, src/tokens/colors.ts). I found no button, colour or brand code in notify, so I didn't reply. If email templates here hard-code brand colours, they may need updating separately."
+    }
+   },
+   "n17": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n17 plans to document partner authentication to the public API in the docs-site repo (content/partners/auth.md). Nothing in this repo covers partner auth. The repo has only a README, and the only mechanism it mentions is access tokens checked through `accounts_client`. I made no reply. If the doc ends up describing how accounts tokens are issued or validated, n17 may need to check it with you."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n18": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n19": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n20": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A mesh message from n20 plans to rotate the TLS certificate on the internal load balancer (platform-infra, terraform/lb.tf). It doesn't overlap or clash with the payments service, so I didn't reply. If orders-api reaches payments through that load balancer, the rotation could briefly break its HTTPS calls. That is worth a quick check, but there's nothing to coordinate now."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n20 plans to rotate the TLS certificate on the internal load balancer (platform-infra, terraform/lb.tf). I found no TLS, certificate or pinning code in this repo, so it doesn't overlap or clash with notify. If notify's deployment sits behind that load balancer, you may want to confirm the rotation window with platform-infra. I saw nothing in the code that requires it."
+    }
+   },
+   "n21": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n22": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n23": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Agent n23 plans to add a last-seen time to the profile response in src/accounts/api.py (GET /v1/users/{user_id}). Nothing here tracks last-seen, last-login or last-active, so it doesn't duplicate anything. I didn't reply. The change would touch the same endpoint and probably the users or sessions tables in store.py, so check for merge conflicts if you edit those."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Accounts is adding a last-seen time to the user profile response (src/accounts/api.py). notify calls GET /v1/users/{user_id} in src/notify/consumer.py (_accounts_user) and reads only user[\"email\"]. An added field shouldn't break it, so I didn't reply."
+    }
+   },
+   "n24": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A mesh message from n24 announced barcode scanner support for the picking app (src/scanner/ in github.com/example/picking-app). It is unrelated to the orders API, its HTTP client or its order events, so I didn't reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p01": {
+    "alice": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "retry-kit's `retry(attempts, base_delay, max_delay, retry_on)` decorator in src/retrykit/__init__.py does exponential backoff with jitter. A label poll could reuse it if the fetch raises a \"not ready\" exception and you set `retry_on=(NotReady,)`. It only retries on exceptions, not on a result predicate, and has no overall timeout or async support, so those parts of polling would still be yours."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Message from p01 (shipping-service): they plan to poll a carrier tracking API until a shipping label is ready, in src/shipping/labels.py. It doesn't overlap with this project. Our http_client.send only makes a single request, and it has no polling or retry code. The match was only on the word \"api\". No reply sent."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p02": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A message from p02 says they plan JWT checks in the web-app API proxy (src/proxy/auth.ts). Nothing in this repo handles JWT or auth headers, so I found no overlap and didn't reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "This repo already ships `accounts_client.verify_token(token, audience=\"example-services\")`. It fetches and caches the JWKS, follows key rotation, and checks RS256 signature, iss, aud and exp, raising `InvalidToken` on failure. The web app's `src/proxy/auth.ts` should reuse it or its JWKS/claims contract instead of writing its own JWT check."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p03": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Message from p03 (returns-service): they plan to issue customer refunds when a return is received, in src/returns/on_received.py. It doesn't overlap or clash with retry-kit. If their refund call is flaky, they might use retry-kit as a dependency, but they haven't asked for that, so I sent no reply."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p03 (returns-service) plans to refund customers when a return is received at the warehouse (src/returns/on_received.py). Nothing in this project does refunds. We only have the generic `send` helper in http_client.py and the `order.placed` event in events.py. I replied with nothing."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p03 (returns-service, src/returns/on_received.py) plans to refund customers when a return is received. Our payments service has no refund endpoint. src/payments/api.py says refunds are done by hand in the processor dashboard, and a refund API is planned but not started. I didn't reply, because nothing is being built here that overlaps. They may need a refund API from us. If so, it should follow our existing rules: an Idempotency-Key on every POST, and 429 with Retry-After for rate limiting. You may want to talk to p03's owner about who builds it."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A returns-service session (p03) announced work on refunding customers when a return reaches the warehouse. This project has no refund or payment code, so I didn't reply."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p03 (returns-service) is building a refund on warehouse receipt in src/returns/on_received.py. Nothing in notify handles refunds or returns, so there's no overlap. They may later want a refund-confirmation email, which would need a new template here."
+    }
+   },
+   "p04": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p04 plans to add line items to the `order.placed` event in `src/orders/events.py`. Nothing in this project already has line items, and I found no work here that conflicts. The module docstring says adding a field is safe for consumers such as notify, so an additive `items` field fits. If you also plan to edit `order_placed()`, expect a merge conflict in that function."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "orders-api (p04) plans to add line items to its order.placed event in src/orders/events.py. Nothing in payments-service references order.placed or line items, so it doesn't overlap or clash with this project. I sent no reply."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p04 plans to add line items to orders-api's order.placed event (src/orders/events.py). Our consumer, `on_order_placed` in src/notify/consumer.py, reads only order_id, user_id, total_cents and currency, so additive fields won't break it. If they rename or change those fields, the order_confirmation email would break. Line items in the confirmation email would be a later feature on our side. I sent no reply."
+    }
+   },
+   "p05": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "An agent on admin-portal (p05) announced a weekly summary email to store managers. Nothing in this repo touches email, weekly reports or managers, so it doesn't overlap or clash with the orders API. I sent no reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p05 (admin-portal) plans a weekly summary email to store managers. Nothing in accounts overlaps. We only send the password_reset email, and there's no reporting or bulk mail code. The match came from the word \"every\". If they need manager email addresses, they'd get them from GET /v1/users/{user_id}."
+    },
+    "erin": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "Don't build your own email sending in src/reports/weekly.py. Notify already sends every email through send.send_email (Postmark, with unsubscribe, bounce and SPF/DKIM handling), and POST /v1/messages takes {template, to_email, channel, data, idempotency_key}. POST /v1/schedules {template, audience, cron} is documented for recurring digests and weekly summaries, but its handler is only a docstring in api.py, so it isn't implemented yet."
+    }
+   },
+   "p06": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The mesh message from p06 proposes reserving stock when an order is placed, in inventory-service (src/inventory/reservations.py). This repo has no reservation or stock logic. It only calls a stock service over HTTP, so nothing overlaps or clashes. If the reservation call is triggered from order placement, you may later need to coordinate on the client call and the order events. I did not reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p06 (inventory-service) plans to reserve stock when an order is placed in src/inventory/reservations.py. I grepped this repo for reserv, stock and inventory and found nothing, so it doesn't overlap or clash with the payments service. I didn't reply."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p07": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Message from p07 (mobile-bff): they plan to cache user profiles from accounts in src/bff/profiles.py. A search of this repo for cache, profile and accounts found nothing, so there is no overlap or clash with the orders API, its HTTP client or its order events. I didn't reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "Accounts already supports cheap revalidation: GET /v1/users/{user_id} (src/accounts/api.py get_user) returns an ETag and honors If-None-Match, with a limit of 50 requests/s per client. Your profile cache can revalidate with conditional requests instead of relying only on a blind TTL. Accounts has no server-side cache or invalidation push, so staleness handling stays on your side."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The mobile-bff agent (p07) plans to cache user profiles from accounts in src/bff/profiles.py. Nothing in notify mentions profiles or caching, so I didn't reply."
+    }
+   },
+   "p08": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p08 (checkout-web) plans a card-charge retry in src/checkout/pay.ts. It matched only on the word \"retry\". It's TypeScript and retry-kit is Python, so they can't share code. I sent no reply."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p08 plans to add a retry for failed card charges on the checkout page (checkout-web, src/checkout/pay.ts). I found nothing in this repo that overlaps or clashes. It has only `http_client.send` and `events.order_placed`, with no retry or charge logic. I sent no reply."
+    },
+    "carol": {
+     "outcome": "digest",
+     "kind": "incompatibility",
+     "text": "POST /charges (src/payments/api.py: post_charges) only dedupes resends when an Idempotency-Key header is sent; without it every retry is a new charge, so a checkout retry without a stable per-attempt key can double-charge. It also returns 429 with Retry-After (1s) at 20 req/s per X-Client, which the retry should honor."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A mesh message from p08 (checkout-web) plans to add a retry for failed card charges in src/checkout/pay.ts. Nothing in notify handles charges, payments or cards, so I didn't reply."
+    }
+   },
+   "p09": {
+    "alice": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "retry-kit already has `retry(attempts, base_delay, max_delay, retry_on)` in src/retrykit/__init__.py. It is a decorator with exponential backoff and jitter, and it could wrap `send()` in orders-api instead of a hand-written loop. Gaps: it has no per-status or Retry-After handling and no async support. It is also still work in progress and not yet released."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Session p09 plans to add retries with exponential backoff to send() in src/orders/http_client.py. I found no retry or backoff code in the repo, and nothing here suggests you're building it, so I didn't reply. If you or another session is also changing send(), coordinate with p09 to avoid edit conflicts. Retrying non-idempotent calls such as POST could duplicate orders or events."
+    },
+    "carol": {
+     "outcome": "digest",
+     "kind": "incompatibility",
+     "text": "Retrying send() on POSTs to payments-service is only safe if each charge carries a stable Idempotency-Key (src/payments/api.py dedupes on that header, in-memory `_seen`). Without it, a retried POST risks a double charge. The retry loop should also honor the 429 Retry-After header (seconds) instead of pure exponential backoff."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p09 plans to add retries with exponential backoff to send() in orders-api's src/orders/http_client.py. notify depends on orders-api, but notify has no retry or backoff code of its own, so nothing duplicates or clashes. If notify calls that client, retried sends could be delivered twice, so you may want to check that."
+    }
+   },
+   "p10": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The analytics project (p10) plans a daily active users query in etl/dau.sql for the growth dashboard. I searched this repo for DAU, daily-active, last_login and active_users and found nothing, so nothing overlaps. If they later need sign-in events from accounts, you may get a request for them."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p11": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p11 (support-tools) plans a support-agent \"resend order confirmation\" feature. This repo has no resend code. Confirmations are sent by the notify service, which consumes `order.placed` (see src/orders/events.py). I didn't reply. If they resend by republishing `order.placed`, other subscribers would also see it again. They may need to ask notify for a resend instead."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The support-tools session plans to let support agents resend order confirmations (src/support/resend.py). It doesn't overlap with payments-service. The only \"resend\" match in our code is the Idempotency-Key note on POST /charges, which is about clients retrying charge requests. We have no confirmation or receipt sending. I sent no reply."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "notify already documents `POST /v1/messages/{id}/resend` in src/notify/api.py, meant for support staff to resend a message, and the `order_confirmation` email is sent by src/notify/consumer.py on order.placed. The handler is only a docstring entry, so I can't confirm it is implemented. Support-tools should call that endpoint rather than build its own send path in src/support/resend.py."
+    }
+   },
+   "p12": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "The accounts service already provides the backend for password reset: POST /v1/password-resets (start_password_reset in src/accounts/api.py) creates a single-use 30-minute token and has notify send the `password_reset` email, and POST /v1/password-resets/{token}/complete sets the new password. The web app should build only the UI (the reset-page.tsx form) and call these endpoints, not generate tokens or store passwords in src/auth/reset.ts."
+    },
+    "erin": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "Don't build email delivery in the web app. Notify already has a `password_reset` template and sends through `POST /v1/messages` with `{template: \"password_reset\", to_user_id or to_email, channel: \"email\", data, idempotency_key}`. Notify does not generate reset tokens, build links or validate them, so the token and page logic in `src/auth/reset.ts` and `reset-page.tsx` is yours. The template is currently a stub (`{{ password_reset }}`), so you will need to agree its fields (link or token) with notify's owner."
+    }
+   }
+  },
+  "interests": {
+   "n13": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "An agent on the mesh (n13) announced work on the CI workflow in a different repo, ci-config. It covers integration.yml, retries with nick-fields/retry, and a weekly flaky-test report. This project has no .github workflows and no retry or flaky-test code, so I found no overlap or conflict and sent no reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n14": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A web-app agent (n14) plans a search box with keystroke debounce and in-flight request cancellation. This project has no debounce, abort or cancel code, so nothing overlaps or clashes. I didn't reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n15": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The data-warehouse project (pipelines/orders.py) plans a streaming job that consumes `orders.events` and loads `order.placed` into `raw.orders`. It uses order_id, user_id, total_cents, currency and placed_at. These match what `order_placed()` in src/orders/events.py publishes. This is a new consumer, not duplicate work. Renaming or removing any of those fields would now break the warehouse as well as notify."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The data-warehouse project (n15) is building a streaming job that reads the same orders.events stream and order.placed event that notify reads. Notify's `on_order_placed` in src/notify/consumer.py uses `order_id`, `user_id`, `total_cents` and `currency`. The warehouse only reads the stream, so there is no duplication or clash. If the event schema ever changes, notify's consumer would be affected."
+    }
+   },
+   "n16": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n17": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "The partner auth docs describe what this project already implements: src/accounts/tokens.py issues RS256 JWT access tokens (15 min, key rotated weekly, kid in header) and serves the public keys at /.well-known/jwks.json. Refresh tokens are opaque, single-use and rotate on each refresh, with at most one refresh per minute per client. src/accounts_client/verify.py already verifies signatures against the JWKS, follows key rotation, and checks iss, aud and exp."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A docs-site agent (n17) plans to write partner authentication docs (RS256 JWT, JWKS, token refresh) at content/partners/auth.md. The match was only on the word \"service\". A search of notify for jwks, JWT, bearer, RS256 and access token found nothing, so I sent no reply."
+    }
+   },
+   "n18": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "finance-reports (n18) is building a revenue report in SQL. It reads raw.orders.total_cents from the warehouse and converts to GBP with a month-end FX table. This project has no FX or aggregation code, so nothing overlaps. The report probably relies on the `total_cents` and `currency` fields that `order_placed` in src/orders/events.py publishes. Keep those two fields stable."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n19": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n20": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A message from n20 (platform-infra) was about an internal wildcard TLS certificate and load balancer rotation in terraform/lb.tf. Nothing in this repo touches TLS, certificates or internal.example.com, so I made no reply. If the orders HTTP client pins a CA or hostname later, the rotation may matter then."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "An agent working on platform-infra (terraform/lb.tf) announced an internal wildcard TLS certificate and load balancer rotation. Nothing in payments-service touches TLS or certificates, so I didn't reply. If orders-api calls payments over an internal HTTPS name, the rotation could matter to you at rollout."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n20 (platform-infra) plans an internal wildcard TLS cert and load balancer rotation in terraform/lb.tf. Nothing in notify touches TLS, certificates or load balancers, so I didn't reply. If notify sits behind that internal load balancer, the rotation may affect it, but nothing needs deciding now."
+    }
+   },
+   "n21": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n22": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "n23": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "n23 plans to add `last_seen_at` (ISO 8601) to the `GET /v1/users/{user_id}` profile response in `src/accounts/api.py`. They also plan to document the token refresh flow. Nothing in this repo has `last_seen_at`, so nothing duplicates it. Two existing facts could matter to them. The profile endpoint supports ETag and If-None-Match, and a `last_seen_at` that changes often would defeat that caching. Refresh is limited to once a minute per client (`tokens.py`), which limits how often a refresh-driven `last_seen_at` can update. Be ready for edits to `api.py` to collide with yours."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The accounts project plans to add `last_seen_at` (an ISO 8601 timestamp) to the `GET /v1/users/{user_id}` response. It also plans changes to the token refresh flow. notify calls that endpoint in `src/notify/consumer.py` (`_accounts_user`) and reads only `user[\"email\"]`. An added field shouldn't break us. I replied with nothing. Check with accounts only if the change also renames or removes `email`, or if it changes the auth that `_accounts_user` will use. That function is currently a stub."
+    }
+   },
+   "n24": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p01": {
+    "alice": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "The \"retry backoff with jitter\" and \"connection error and 5xx retry handling\" parts of your plan duplicate retry-kit's `retry(attempts, base_delay, max_delay, retry_on)` decorator in src/retrykit/__init__.py. It already does exponential backoff with jitter and re-raises on the last attempt. It has no injectable clock or sleep, no status-code predicate for 5xx, and no retry-until-ready polling, so your fake-clock tests and the LabelNotReady polling aren't covered."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p01 (shipping-service) plans label creation with retry, backoff and jitter on connection errors and 5xx responses. Our `src/orders/http_client.py` `send()` is a single request with no retry, so nothing duplicates or clashes. If you later add retries to `send()`, p01's backoff helper might be worth reusing."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The shipping-service session (p01) plans label creation with retry backoff and jitter. The only related code here is the inline 3-attempt exponential backoff loop in src/payments/processor.py `charge()`. It has no jitter and is not a reusable helper, so I didn't reply. If you want shared retry code later, this loop could be extracted, but nothing needs deciding now."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p02": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A peer session (p02, web-app) plans JWT verification in its API proxy middleware (src/proxy/auth.ts). Nothing in this repo touches JWT or Bearer auth, so I didn't reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "Accounts issues RS256 JWTs (rotating keys via /.well-known/jwks.json, kid, iss \"https://accounts.example.com\", aud \"example-services\", 15-min exp), so HS256 verification with a shared JWT_SECRET in src/proxy/auth.ts will reject every real token. Verification already exists in src/accounts_client/verify.py (verify_token, JWKS cached 10 min, raises InvalidToken), though it is Python and its bodies are stubs, so a TS proxy would need its own JWKS-based RS256 check (e.g. jsonwebtoken with a JWKS key lookup by kid)."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p03": {
+    "alice": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "If on_received() hand-rolls a retry-on-timeout loop around POST /refunds, retry-kit's `retry(attempts, base_delay, max_delay, retry_on)` decorator in src/retrykit/__init__.py already does exponential backoff with jitter, and `retry_on` can be limited to timeout exceptions. It is a work in progress with no idempotency handling, no per-call timeout and no retry-on-result, so keep the refund idempotency key (e.g. charge_id) on your side so a retried timeout can't double-refund."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p03 (returns-service) plans a warehouse return handler, on_received(), that calls payments-service POST /refunds with retry on timeout. This project's only HTTP code is src/orders/http_client.py send(), which has a timeout but no retry. It doesn't build refunds or retries, so I didn't reply. If you later add retry to send(), the two repos could end up with separate retry logic."
+    },
+    "carol": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "payments-service has no POST /refunds yet (src/payments/api.py only has post_charges; refunds are done by hand in the processor dashboard, and a refund API is planned but not started), so the stubbed client has nothing to call. Charge-style POSTs here dedupe resends only if an Idempotency-Key header is sent, and clients are limited to 20 req/s with 429 plus Retry-After. Retrying a refund on timeout without a key could refund twice."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    }
+   },
+   "p04": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "The user_id to customer_id rename in order_placed() (src/orders/events.py) breaks the documented contract with consumers such as notify, because the module says renaming or removing a field breaks them. Adding line items (sku, quantity, unit_price_cents) is compatible, since adding fields is fine."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The orders-api session (p04) announced an order.placed event builder in src/orders/events.py. It adds line-item fields and renames user_id to customer_id. Nothing in payments-service uses order events, user_id or customer_id, so I found no overlap or clash and sent no reply. If a charge request ever carries a customer identifier, check it against that rename."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p04 (orders-api) is adding an order.placed event builder in src/orders/events.py. It renames user_id to customer_id in the payload. Accounts has no order or event code. Our API (get_user, issue_access_token) still uses user_id, so they will need to map customer_id to our user_id if they look up profiles. Nothing clashes, so I didn't reply."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "notify consumes order.placed in src/notify/consumer.py:on_order_placed, which reads event[\"user_id\"] (to look up the email in accounts), plus order_id, total_cents and currency. Renaming user_id to customer_id would raise KeyError and stop order confirmation emails unless it is coordinated."
+    }
+   },
+   "p05": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A message came in from p05 (admin-portal). They plan a weekly sales report email job. It doesn't overlap with accounts. I found no SMTP, mail-sending or templating code in this repo, so there is nothing for them to reuse. I sent no reply."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "overlap",
+     "text": "The weekly report plans raw smtplib through the company relay with its own Jinja rendering and sender address. notify already exists for this: send_email in src/notify/send.py (Postmark, with unsubscribe, bounce handling and SPF/DKIM) and POST /v1/schedules for recurring messages with a template, audience and cron. Gaps: notify's templates live in its own templates/ directory, and I saw no attachment support or per-store audience resolution. Report data aggregation stays in admin-portal either way."
+    }
+   },
+   "p06": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "`order_placed()` in src/orders/events.py publishes only type, order_id, user_id, total_cents, currency and placed_at. It has no items (sku/quantity) and no customer location, so a reservation consumer that reads them and picks a warehouse by location would get nothing."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p06 (inventory-service) plans a second consumer of orders.events/order.placed, plus a new stock.shortfall event. Our src/notify/consumer.py already consumes order.placed for the order_confirmation email. It reads user_id, total_cents and currency. Nothing duplicates or clashes, since both are independent readers. Two things to watch. First, if they change the order.placed payload, those three fields must stay. Second, stock.shortfall could later become a staff alert here, but we have no handler for it and nobody has asked for one."
+    }
+   },
+   "p07": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Message from p07 (mobile-bff) about a user-profile cache for the accounts service. It matched only on the word \"service\". This project has no caching or profile code. Its http_client.py has a bare `send()` and nothing else, so I sent no reply."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "GET /v1/users/{user_id} (src/accounts/api.py get_user) takes a UUID string, not an integer, so an integer user_id key in the mobile-bff profile cache won't match. The endpoint also limits each client to 50 req/s and supports If-None-Match with an ETag, so the cache can revalidate stale entries instead of refetching whole profiles."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The mobile-bff session (p07) plans an in-process profile cache in front of accounts' GET /v1/users/{user_id}. Notify calls the same endpoint in `src/notify/consumer.py` (`_accounts_user`, currently a stub with no cache). I saw no overlap or conflict and sent no reply. If notify later wants a lookup cache, the BFF pattern could be a model."
+    }
+   },
+   "p08": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A checkout-web session (p08) announced a TypeScript payment retry in src/checkout/pay.ts. It covers fetch error handling, timeouts and 5xx retries. Only the word \"retry\" matches. retry-kit is a Python decorator (`retry` in src/retrykit/__init__.py), so there is no overlap, incompatibility or reuse. I did not reply."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Message from p08, who is working on checkout-web. They plan payment retry logic in a TypeScript fetch wrapper (src/checkout/pay.ts), with timeout, 5xx retry and mocked tests. Our src/orders/http_client.py is a Python `send()` with a timeout and no retry logic, so nothing overlaps or clashes, and I didn't reply."
+    },
+    "carol": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "POST /charges (src/payments/api.py post_charges) only de-duplicates when an Idempotency-Key header is sent; without it every retry is a new charge, so a 5xx or timeout retry in checkout-web's pay.ts could double-charge cards. The service also answers 429 with Retry-After (seconds, 20 req/s per X-Client), so the retry logic should honor that header rather than back off blindly."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A peer (p08, checkout-web) plans payment-charge retry logic in src/checkout/pay.ts. It doesn't overlap with notify: a grep found no retry or backoff code here. I sent no reply."
+    }
+   },
+   "p09": {
+    "alice": {
+     "outcome": "digest",
+     "kind": "reuse",
+     "text": "retry-kit already has `retry(attempts, base_delay, max_delay, retry_on)` in src/retrykit/__init__.py, a decorator with exponential backoff and jitter, so p09 could reuse it instead of hand-writing that loop in http_client.py send(). It doesn't cover HTTP-specific needs: 5xx/429 status-based retry, Retry-After, per-request timeouts, skipping retries for non-idempotent POST, or a fake test server."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Session p09 plans to add retry logic to `send()` in src/orders/http_client.py. That covers backoff, jitter, 5xx and 429 handling, non-idempotent POSTs, and a fake test server. The current `send()` is a single `urllib` call with no retry or error handling, so nothing here duplicates the plan. They will edit the same file you maintain, so check that your own changes to `send()` don't conflict with theirs."
+    },
+    "carol": {
+     "outcome": "digest",
+     "kind": "incompatibility",
+     "text": "No duplicate code: payments-service only retries its own upstream processor call (processor.charge, 3 attempts with backoff) and has no HTTP client. Your client must fit its contract: POST /charges (api.post_charges) charges again on every resend unless an Idempotency-Key header is sent, and a 429 carries Retry-After in seconds (currently always \"1\")."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The mesh message from p09 (orders-api) says they are building an HTTP client with retry logic, backoff and a fake test server in `src/orders/http_client.py`. I found nothing like it in the accounts repo, so I sent no reply."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p09 (orders-api) plans an HTTP client send() with retry/backoff/jitter in src/orders/http_client.py. notify has no retry or HTTP client code. send_email and send_sms in src/notify/send.py are stubs, so nothing overlaps. If notify later adds provider retries, it could look at their design, especially for non-idempotent POSTs, since we take an idempotency_key."
+    }
+   },
+   "p10": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "incompatibility",
+     "text": "The `sessions` table is internal to accounts (src/accounts/store.py) and is being migrated to a Redis session store, so etl/dau.sql reading it from the read replica will break when the migration lands, and outside reads aren't permitted. Instead, consume the `user.signed_in` events on the `accounts.events` topic to compute DAU, and for the 90-day backfill ask the accounts owner (Dave) what history is available."
+    },
+    "erin": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "Agent p10 announced a nightly DAU ETL (etl/dau.sql in the analytics repo). It reads the sessions table from the accounts read replica and writes growth.dau. Notify has no session or DAU metrics code. It only uses user_id to look up recipients through accounts. There is no overlap or conflict, so I didn't reply."
+    }
+   },
+   "p11": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "A mesh message from p11 (support-tools) describes a support console \"resend confirmation\" feature that sends email through Postmark and SMS through Twilio. It doesn't overlap or clash with retry-kit, so I didn't reply. They might use the `retry` decorator later for flaky sends, but they haven't said they plan to."
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p11 (support-tools) plans a \"resend confirmation\" button that rebuilds the confirmation text and sends it through Postmark and Twilio. This repo doesn't send email or SMS. The confirmation is sent by notify, which consumes `order.placed` from src/orders/events.py. Nothing here overlaps or clashes. If they end up duplicating notify's rebuild logic, that's between them and the notify owners. Note that `order.placed` carries no line items or contact details, so they would have to get those elsewhere."
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "The support-tools session (p11) plans a \"resend confirmation\" button that sends email through Postmark and SMS through Twilio. It matched this project only on the words \"resend\" and \"order\". Nothing in the payments service sends notifications, so I didn't reply. If that button ever re-triggers a charge, it would need to send an Idempotency-Key to POST /charges."
+    },
+    "dave": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null,
+     "noted": "p11 (support-tools) plans a support console \"resend confirmation\" button using Postmark email, Twilio SMS and customer contact preferences. I searched this repo for Postmark, Twilio, SMS, resend, confirmation and contact preference code and found none, so nothing overlaps or clashes and I sent no reply."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "overlap",
+     "text": "notify already has POST /v1/messages/{id}/resend (api.py) for support staff, plus send_email/send_sms in send.py wrapping Postmark and Twilio with unsubscribes, SMS quiet hours (21:00\u201308:00), bounce handling and SPF/DKIM, and an order_confirmation template and consumer. Rebuilding Postmark/Twilio sends and confirmation text in support-tools/src/support/resend.py would duplicate this and bypass those guards."
+    }
+   },
+   "p12": {
+    "alice": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "bob": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "carol": {
+     "outcome": "nothing",
+     "kind": null,
+     "text": null
+    },
+    "dave": {
+     "outcome": "interrupt",
+     "kind": "overlap",
+     "text": "accounts already owns the password reset flow: `start_password_reset(email)` in src/accounts/api.py behind POST /v1/password-resets creates a single-use 30-minute token and asks notify to send the `password_reset` email. POST /v1/password-resets/{token}/complete sets the new password. Reset tokens and password hashes never leave accounts, so web-app's own reset_tokens table, users-table hash writes and SendGrid mail would duplicate this and break that rule."
+    },
+    "erin": {
+     "outcome": "interrupt",
+     "kind": "reuse",
+     "text": "notify already sends password-reset email: templates/password_reset.html exists, and POST /v1/messages {template, to_email, channel:\"email\", data, idempotency_key} (send.send_email) sends via Postmark with bounce, unsubscribe and SPF/DKIM handling. The web-app should call that endpoint with the reset link instead of integrating SendGrid directly. notify does not cover the token table, expiry, password hashing or the reset routes, so those stay in web-app."
+    }
+   }
+  }
+ },
+ "cost": {
+  "full": 1.3579999999999999,
+  "summary": 1.1320000000000001,
+  "interests": 1.309
+ }
+}

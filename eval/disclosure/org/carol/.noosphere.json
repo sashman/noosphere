@@ -1,0 +1,7 @@
+{
+  "participant": "carol",
+  "name": "Carol's payments-service session",
+  "purpose": "Maintaining the payments service that orders-api calls over HTTP to charge cards. It retries the card processor itself, needs an Idempotency-Key on any POST a client may resend, and rate-limits clients with 429 and Retry-After",
+  "repo": "github.com/example/payments-service",
+  "settings": { "participate": true }
+}

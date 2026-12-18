@@ -1,0 +1,7 @@
+{
+  "participant": "alice",
+  "name": "Alice's retry-kit session",
+  "purpose": "Building retry-kit, a Python library for retrying flaky calls with exponential backoff",
+  "repo": "github.com/example/retry-kit",
+  "settings": { "participate": true }
+}

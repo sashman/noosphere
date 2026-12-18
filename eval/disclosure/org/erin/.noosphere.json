@@ -1,0 +1,8 @@
+{
+  "participant": "erin",
+  "name": "Erin's notify session",
+  "purpose": "Maintaining notify, the service that sends every email and SMS to customers and staff: order confirmations, password resets and alerts",
+  "repo": "github.com/example/notify",
+  "uses": ["github.com/example/orders-api", "github.com/example/accounts"],
+  "settings": { "participate": true }
+}
