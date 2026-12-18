@@ -370,6 +370,15 @@ What run 8 showed: the topology, identity and plans-on-match worked across a con
 - Bob's Claude Code asked tool permission for `recent` before planning, as in run 7.
 - The intent's paths included `4xx/5xx` and `GET/HEAD/PUT/DELETE`: any word with a slash counted. A word with a slash now counts only if it exists in the project, has a file extension, or ends in `/`.
 
+**9. A machine that was away (18 December 2026).** Scripted, no models: the org node and Alice's node on prime, Bob's node on beauty, which was not running at first.
+
+- While beauty was away, Alice published an intent (plan kept back) and a finding addressed to `bea/beauty/bob`. Both returned at once, delivered to nobody.
+- Beauty's node started and caught up from the org node within a second, before Bob joined: the intent matched nobody yet, and the finding was kept for Bob. When Bob joined 3 seconds later he got both: the finding, and the intent with its plan, fetched from prime through the org node once it matched him.
+- Beauty's node restarted and Bob joined again: nothing was delivered twice (its saved cursor).
+- The org node stopped; Alice published a second intent while prime was unlinked, then the org node restarted. Prime's node linked again on its own, the org node caught up from it and passed the intent on, and Bob had it, plan fetched, 5.9 seconds after the restart.
+
+Across an org node, the participant lists lag by up to two polls (5 seconds each): beauty listed Alice about 4 seconds after linking.
+
 ## First build
 
 Two plain Claude Code sessions on one machine.
