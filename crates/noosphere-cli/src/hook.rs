@@ -58,6 +58,9 @@ pub enum Event {
     Stop,
     /// On ExitPlanMode: publishes the plan as an intent and holds for replies.
     PrePlan,
+    /// On TaskCreated (Claude Code): refuses the first task of work the mesh
+    /// has not heard of, asking the session to announce it first.
+    TaskCreated,
     /// After a turn, in the background (`asyncRewake`): waits while the
     /// session is idle and wakes it when a message from the mesh arrives.
     Watch,
@@ -157,6 +160,7 @@ pub async fn run(event: Event, agent: Agent) -> Result<()> {
             delivered.map(|_| ())
         }
         Event::PrePlan => pre_plan(&project, &input, &dir, agent).await,
+        Event::TaskCreated => task_created(&project, &input).await,
     };
     if let Err(e) = result {
         eprintln!("noosphere: {e:#}");
@@ -655,17 +659,94 @@ fn paths_in(plan: &str, root: &Path) -> Vec<String> {
     out.into_iter().collect()
 }
 
-fn state_file(session: &str) -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
+/// Where hooks keep what they remember between runs.
+fn runtime_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+        .unwrap_or_else(std::env::temp_dir)
+        .join("noosphere")
+}
+
+fn state_file(session: &str) -> PathBuf {
     let safe: String = session
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .collect();
-    base.join("noosphere")
-        .join("sessions")
+    runtime_dir().join("sessions").join(format!("{safe}.json"))
+}
+
+/// Whether the session already published a plan through `pre-plan`.
+fn plan_published(session: &str) -> bool {
+    std::fs::read_to_string(state_file(session))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .is_some_and(|v| !v.is_empty())
+}
+
+/// Pieces of work a task list has already raised, with their handles.
+fn task_list_file(list: &str) -> PathBuf {
+    let safe: String = list
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    runtime_dir()
+        .join("task-lists")
         .join(format!("{safe}.json"))
+}
+
+/// On TaskCreated: the task list is the session's (or its team's) queue of
+/// work, behind the work-queue interface (`noosphere_client::claude_tasks`).
+async fn task_created(project: &ProjectConfig, input: &Value) -> Result<()> {
+    use noosphere_client::claude_tasks::{self, ClaudeTasks};
+    use noosphere_client::queue::{self, OnNewWork, Outcome, Seen, WorkQueue};
+
+    let Ok(mut conn) = Connection::open(project).await else {
+        return Ok(());
+    };
+    if !conn.join(project).await?.config.participate {
+        return Ok(());
+    }
+    let env = std::env::var("CLAUDE_CODE_TASK_LIST_ID").ok();
+    let Some(list) = claude_tasks::list_of(input, env.as_deref()) else {
+        return Ok(());
+    };
+    let session = input["session_id"].as_str().unwrap_or("unknown");
+    let q = ClaudeTasks {
+        list: list.clone(),
+        plan_shared: plan_published(session),
+    };
+    let on_new = project
+        .claude_tasks
+        .as_ref()
+        .map(|c| c.on_new_work)
+        .unwrap_or_default();
+    let file = task_list_file(&list);
+    let mut known: std::collections::BTreeMap<String, String> = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let Seen::Work(work) = q.read(input).await.map_err(anyhow::Error::msg)? else {
+        return Ok(());
+    };
+    let Outcome::Raised { key, handle, .. } = queue::process(&q, on_new, &known, input)
+        .await
+        .map_err(anyhow::Error::msg)?
+    else {
+        return Ok(());
+    };
+    known.insert(key, handle);
+    if let Some(d) = file.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(&file, serde_json::to_string(&known).unwrap_or_default());
+    match on_new {
+        OnNewWork::Hold => emit(json!({
+            "decision": "block",
+            "reason": claude_tasks::refusal(&work),
+        })),
+        OnNewWork::Annotate => emit(json!({"systemMessage": claude_tasks::note(&work)})),
+    }
+    Ok(())
 }
 
 fn plan_hash(plan: &str) -> String {

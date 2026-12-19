@@ -506,6 +506,39 @@ impl WorkQueue for RigQueue {
     async fn release(&self, handle: &str, resolution: &str) -> Result<(), String> {
         close(&self.cfg.seat, handle, "done", resolution).await
     }
+
+    async fn tell(&self, summary: &str, body: &str) -> Result<String, String> {
+        let id = new_item_id("mesh");
+        let dir = self
+            .notes
+            .parent()
+            .map(|p| p.join("inbox"))
+            .unwrap_or_else(|| self.notes.clone());
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
+        let file = dir.join(format!("{id}.md"));
+        let text = format!(
+            "{body}\nIf it concerns work in the rig, pass it to the seat that owns that work with \
+             `rig queue create`, or park that work on the human seat if a person must decide. \
+             Then close this item with a one-line resolution.\n"
+        );
+        std::fs::write(&file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+        let summary: String = summary.chars().take(200).collect();
+        create(
+            &self.cfg.seat,
+            &id,
+            &NewItem {
+                source: Some(&self.cfg.source()),
+                destination: &self.cfg.seat,
+                summary: &summary,
+                body_file: &file,
+                evidence_ref: None,
+                tags: "noosphere,mesh",
+            },
+        )
+        .await?;
+        Ok(id)
+    }
 }
 
 #[cfg(test)]

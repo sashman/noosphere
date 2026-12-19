@@ -49,6 +49,12 @@ pub struct ProjectConfig {
     /// ambassador seat (`noosphere rig`).
     #[serde(default)]
     pub openrig: Option<crate::openrig::RigConfig>,
+    /// Set when this participant's work is kept in Beads (`noosphere beads`).
+    #[serde(default)]
+    pub beads: Option<crate::beads::BeadsConfig>,
+    /// How the `TaskCreated` hook treats new work in Claude Code's task list.
+    #[serde(default)]
+    pub claude_tasks: Option<crate::claude_tasks::TasksConfig>,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

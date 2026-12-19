@@ -18,61 +18,18 @@
 //! The event feed stays out of every agent's context: the seat sees only the
 //! items this process makes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use noosphere_client::openrig::{self, NewItem, RigQueue};
-use noosphere_client::queue::{self, OnNewWork, Outcome};
-use noosphere_client::{Connection, ProjectConfig, format};
-use serde::{Deserialize, Serialize};
+use noosphere_client::openrig::RigQueue;
+use noosphere_client::{Connection, ProjectConfig};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::Mutex;
 
-/// How long a message stays uncollected before the seat is told about it.
-/// A reply the seat is already waiting for is collected sooner.
-const GRACE: Duration = Duration::from_secs(10);
+use crate::factory::Factory;
 
-/// What the adapter remembers between runs, next to `.noosphere.json`.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct State {
-    /// The last event read, so a restart picks up where it stopped.
-    last_event: Option<u64>,
-    /// Pieces of work already raised with the ambassador seat, by key.
-    work: BTreeMap<String, String>,
-    /// Mesh messages already raised.
-    raised: BTreeSet<String>,
-}
-
-struct Rig {
-    queue: RigQueue,
-    project: ProjectConfig,
-    dir: PathBuf,
-    state: Mutex<State>,
-}
-
-impl Rig {
-    fn state_file(&self) -> PathBuf {
-        self.dir.join(".noosphere").join("openrig-state.json")
-    }
-
-    fn note_dir(&self, kind: &str) -> Result<PathBuf> {
-        let d = self.dir.join(".noosphere").join(kind);
-        std::fs::create_dir_all(&d).with_context(|| format!("creating {}", d.display()))?;
-        Ok(d)
-    }
-
-    async fn save(&self) {
-        let st = self.state.lock().await;
-        let path = self.state_file();
-        if let Ok(text) = serde_json::to_string_pretty(&*st) {
-            let _ = std::fs::write(&path, text);
-        }
-    }
-}
+type Rig = Factory<RigQueue>;
 
 pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
     let Some(cfg) = project.openrig.clone() else {
@@ -91,19 +48,12 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
     if !resolved.config.participate {
         bail!("`{}` has not opted in to the mesh", project.participant);
     }
-    let state = std::fs::read_to_string(dir.join(".noosphere").join("openrig-state.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
-    let rig = Arc::new(Rig {
-        queue: RigQueue {
-            cfg,
-            notes: dir.join(".noosphere").join("work"),
-        },
-        project,
-        dir,
-        state: Mutex::new(state),
-    });
+    let on_new = cfg.on_new_work;
+    let queue = RigQueue {
+        cfg,
+        notes: dir.join(".noosphere").join("work"),
+    };
+    let rig = Factory::new(queue, project, dir, on_new);
     eprintln!(
         "noosphere rig: {} speaks for rig {} through {}{}",
         rig.project.participant,
@@ -116,113 +66,19 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
             .map(|h| format!(", sends approved on {h}"))
             .unwrap_or_default()
     );
-    let mesh = tokio::spawn(mesh_to_rig(rig.clone(), conn));
-    let events = tokio::spawn(work_to_mesh(rig.clone()));
     tokio::select! {
-        r = mesh => r?,
-        r = events => r?,
+        r = rig.mesh_to_factory(conn) => r,
+        r = work_to_mesh(&rig) => r,
         () = crate::stopped()? => Ok(()),
     }
 }
 
-/// Tells the ambassador seat about each message held for the rig.
-async fn mesh_to_rig(rig: Arc<Rig>, mut conn: Connection) -> Result<()> {
-    let mut first_seen: HashMap<String, tokio::time::Instant> = HashMap::new();
-    loop {
-        let items = match conn.peek(25_000).await {
-            Ok(items) => items,
-            Err(e) => {
-                eprintln!("noosphere rig: node: {e}; joining again");
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                if let Ok(mut c) = Connection::open(&rig.project).await
-                    && c.join(&rig.project).await.is_ok()
-                {
-                    conn = c;
-                }
-                continue;
-            }
-        };
-        let now = tokio::time::Instant::now();
-        let present: BTreeSet<String> = items.iter().map(|d| d.envelope.id.to_string()).collect();
-        first_seen.retain(|id, _| present.contains(id));
-        let mut due = Vec::new();
-        {
-            let st = rig.state.lock().await;
-            for d in &items {
-                let id = d.envelope.id.to_string();
-                if st.raised.contains(&id) {
-                    continue;
-                }
-                let seen = *first_seen.entry(id).or_insert(now);
-                if now.duration_since(seen) >= GRACE {
-                    due.push(d.clone());
-                }
-            }
-        }
-        for d in due {
-            let id = d.envelope.id.to_string();
-            match raise_message(&rig, &d).await {
-                Ok(item) => {
-                    eprintln!("noosphere rig: {id} from the mesh -> {item}");
-                    rig.state.lock().await.raised.insert(id);
-                    rig.save().await;
-                }
-                Err(e) => eprintln!("noosphere rig: could not raise {id}: {e}"),
-            }
-        }
-        // Peeking returns at once while anything is uncollected.
-        if !items.is_empty() {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    }
-}
-
-async fn raise_message(rig: &Rig, d: &noosphere_transport::protocol::Delivered) -> Result<String> {
-    let e = &d.envelope;
-    let item = openrig::new_item_id("mesh");
-    let file = rig.note_dir("inbox")?.join(format!("{item}.md"));
-    let text = format!(
-        "# From the mesh: {} from {}\n\n{}\n\
-         Collect it with noosphere_inbox (it may already be collected, if you were waiting for it), \
-         judge it as the rig's ambassador, and answer the sender with the Noosphere tools if it needs \
-         an answer. If it concerns work in the rig, pass it to the seat that owns that work with \
-         `rig queue create`, or park that work on the human seat if a person must decide. \
-         Then close this item with a one-line resolution.\n",
-        e.category,
-        e.from,
-        format::for_session(std::slice::from_ref(d)),
-    );
-    std::fs::write(&file, text)?;
-    let summary = format!(
-        "From the mesh: {} from {}: {}",
-        e.category,
-        e.from,
-        format::gist(e)
-    );
-    let summary: String = summary.chars().take(200).collect();
-    openrig::create(
-        &rig.queue.cfg.seat,
-        &item,
-        &NewItem {
-            source: Some(&rig.queue.cfg.source()),
-            destination: &rig.queue.cfg.seat,
-            summary: &summary,
-            body_file: &file,
-            evidence_ref: None,
-            tags: "noosphere,mesh",
-        },
-    )
-    .await
-    .map_err(anyhow::Error::msg)?;
-    Ok(item)
-}
-
 /// Reads the daemon's events and raises each new piece of work.
-async fn work_to_mesh(rig: Arc<Rig>) -> Result<()> {
+async fn work_to_mesh(rig: &Rig) -> Result<()> {
     let addr = daemon_addr()?;
     loop {
         let last = rig.state.lock().await.last_event;
-        if let Err(e) = follow_events(&rig, &addr, last).await {
+        if let Err(e) = follow_events(rig, &addr, last).await {
             eprintln!("noosphere rig: event feed at {addr}: {e}; reconnecting");
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -272,7 +128,7 @@ async fn follow_events(rig: &Rig, addr: &str, last: Option<u64>) -> Result<()> {
     while let Some(text) = body.next().await? {
         for (id, data) in sse.feed(&text) {
             if let Ok(ev) = serde_json::from_str::<Value>(&data) {
-                on_event(rig, &ev).await;
+                rig.on_event(&ev).await;
             }
             if let Some(id) = id {
                 rig.state.lock().await.last_event = Some(id);
@@ -371,45 +227,6 @@ impl Sse {
             }
         }
         out
-    }
-}
-
-/// Raises each new piece of work through the rig's work-queue adapter.
-async fn on_event(rig: &Rig, ev: &Value) {
-    let known = rig.state.lock().await.work.clone();
-    let id = ev["qitemId"].as_str().unwrap_or("?");
-    match queue::process(&rig.queue, rig.queue.cfg.on_new_work, &known, ev).await {
-        Ok(Outcome::Ignored) => {}
-        Ok(Outcome::Inside(why)) => eprintln!("noosphere rig: {why}; observed"),
-        Ok(Outcome::More { key, handle }) => {
-            eprintln!("noosphere rig: {id} is more of {key} (raised as {handle}); observed")
-        }
-        Ok(Outcome::Raised {
-            key,
-            handle,
-            kept,
-            failed,
-        }) => {
-            match (kept, failed) {
-                (OnNewWork::Hold, None) => {
-                    eprintln!("noosphere rig: {id} starts {key}: held on {handle}")
-                }
-                (OnNewWork::Annotate, None) => {
-                    eprintln!("noosphere rig: {id} starts {key}: noted, raised as {handle}")
-                }
-                (_, Some(e)) => eprintln!(
-                    "noosphere rig: {id} starts {key}: raised as {handle}, but not {}: {e}",
-                    if kept == OnNewWork::Hold {
-                        "held"
-                    } else {
-                        "noted"
-                    }
-                ),
-            }
-            rig.state.lock().await.work.insert(key, handle);
-            rig.save().await;
-        }
-        Err(e) => eprintln!("noosphere rig: could not raise {id}: {e}"),
     }
 }
 

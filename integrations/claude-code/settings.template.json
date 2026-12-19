@@ -81,6 +81,17 @@
           }
         ]
       }
+    ],
+    "TaskCreated": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "NOOSPHERE_BIN hook task-created",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

@@ -11,6 +11,16 @@
 //!
 //! Nothing here assumes tickets, branches or a fixed order of steps; the
 //! adapter turns its factory's events into [`WorkEvent`]s.
+//!
+//! Three factories sit behind it: OpenRig (`openrig`), Beads (`beads`) and
+//! Claude Code's task tools (`claude_tasks`). Putting the second and third
+//! here showed what the first had made look general. OpenRig's block runs
+//! out by itself; Beads' does not, so [`WorkQueue::backstop`] lets the
+//! driver end it. Both give their ambassador work as items in the queue, so
+//! the mesh reaches the factory the same way ([`WorkQueue::tell`]). Claude
+//! Code has neither: the session that creates a task is its own ambassador,
+//! and its only gate refuses a task as it is created, so there a hold is a
+//! refusal that asks the session to announce the work and try again.
 
 use std::collections::BTreeMap;
 
@@ -75,6 +85,25 @@ pub trait WorkQueue {
 
     /// Closes the request `handle`, which releases work held on it.
     async fn release(&self, handle: &str, resolution: &str) -> Result<(), String>;
+
+    /// How long held work may stay held before the driver releases it
+    /// itself: for a factory whose block has no time limit of its own.
+    /// `None` when the factory ends the hold by itself, as OpenRig does.
+    fn backstop(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// Gives whoever speaks for the factory a message from the mesh, as the
+    /// factory hands out work, so it wakes. Returns the factory's id for it.
+    /// `body` says what to do with it; the adapter may add how, in its
+    /// factory's terms.
+    async fn tell(&self, summary: &str, body: &str) -> Result<String, String> {
+        let _ = (summary, body);
+        Err(format!(
+            "{} has no way to hand the ambassador a message",
+            self.system()
+        ))
+    }
 }
 
 /// What [`process`] did with one event.

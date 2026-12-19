@@ -2,6 +2,8 @@
 //! the Claude Code hooks.
 
 mod ambassador;
+mod beads;
+mod factory;
 mod hook;
 mod rig;
 
@@ -170,6 +172,11 @@ enum Command {
     /// the seat asks the mesh. Needs an "openrig" section in
     /// .noosphere.json. Runs until stopped.
     Rig,
+    /// Speaks for a project whose work is kept in Beads: polls `bd` for new
+    /// issues, raises each new piece of work with the ambassador as an issue
+    /// assigned to it, and holds the work on it. Needs a "beads" section in
+    /// .noosphere.json. Runs until stopped.
+    Beads,
     /// Runs as a Claude Code or Codex hook. Reads the hook input on stdin.
     Hook {
         #[arg(value_enum)]
@@ -226,6 +233,10 @@ async fn main() -> Result<()> {
         Command::Rig => {
             let (file, project) = cli.project_found()?;
             return rig::run(file, project).await;
+        }
+        Command::Beads => {
+            let (file, project) = cli.project_found()?;
+            return beads::run(file, project).await;
         }
         Command::Identity { links } => {
             let path = links.key_path();
@@ -410,7 +421,8 @@ async fn main() -> Result<()> {
         | Command::Identity { .. }
         | Command::Hook { .. }
         | Command::Ambassador
-        | Command::Rig => unreachable!(),
+        | Command::Rig
+        | Command::Beads => unreachable!(),
     }
     Ok(())
 }
