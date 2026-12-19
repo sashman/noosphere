@@ -27,7 +27,7 @@ It is inspired by OpenRig's cross-agent communication and aims to be more dynami
 
 ## Concepts
 
-**Participant.** What the mesh discovers is a boundary, not an agent: a front door with one agent or many behind it. A lone Claude Code session is a factory whose ambassador and worker are the same agent.
+**Participant.** What the mesh discovers is a boundary, not an agent: a front door with one agent or many behind it. A lone Claude Code session is a factory whose ambassador and worker are the same agent. A factory joins once, however many agents it has: what is behind the door (seats, queues, routing) is never an address on the mesh. Its presence may describe them.
 
 **Ambassador.** The role that speaks for a factory on the mesh. Inbound messages stop there. It learns about its own factory through up to three inward channels, set per worker:
 
@@ -263,6 +263,35 @@ What the plugin does with opencode's events, checked on 1.19.6:
 - **Approval.** opencode 1.19.6 does not offer MCP elicitation to servers (its `initialize` declares only `roots`), so the dialog cannot be shown and the sending tools would fail closed. Setup instead makes each sending tool `ask` in opencode's own permissions, and sets `NOOSPHERE_APPROVAL=permission` for the MCP server, which then accepts a send from a client that cannot show the dialog. That is weaker: a person can approve permissions automatically (`opencode run --auto`, or "always" in the prompt). So in a turn the mesh started, the guard refuses sending tools too; the session drafts what it would send.
 - **Ambassador engine.** Not built: the headless ambassador still judges with Claude Code or Codex.
 
+## Factories of many agents: OpenRig
+
+Designed 19 December 2026, not built. Checked read-only against OpenRig 0.6.13 and a running rig of twelve seats on Claude Code and Codex.
+
+**One rig, one participant.** The rule from the concepts applies whole. A rig joins once, through an ambassador seat in the rig; its seats, queue and routing stay behind the door. Peers see one participant whose harness is `openrig`; its presence may list the seats to describe the factory, never as addresses. Seats do not run the session hooks. A seat that has Noosphere set up from before has it turned off inside the rig, or the rig would announce twice.
+
+**Where the adapter reads.** The OpenRig daemon, on loopback, publishes every change as numbered server-sent events on `GET /api/events`, with the newest n replayed on request (`?replay=n`) and the rest replayed after a reconnect (`Last-Event-ID`). The kinds that matter are `queue.created`, `queue.claimed`, `queue.updated`, `queue.handed_off`, `inbox.absorbed`, `inbox.denied`, `stream.emitted` and `workflow.*`. A `queue.created` event names its source and destination seats and a one-line summary, but carries no rig id, so the adapter filters by the seats' `@<rig>` suffix, not with `?rigId=`. Writes go through the `rig` command, or the same HTTP routes, from the ambassador seat; the daemon takes the writer's identity from the seat's environment. The terminal (`rig send`, `rig capture`) is never used.
+
+**Plans come from work, summed up.** A busy rig's queue takes on the order of a hundred items a day, most of them handoffs between seats inside a few pieces of work. Announcing each item would be the noise principle 7 warns about. So what a rig announces is a piece of work: a ticket, a mission or slice (OpenRig tags work items `mission:<id>` and `slice:<id>`), or a workflow instance. The ambassador seat publishes an intent when one starts, and again when its scope changes in a way that matters. It judges from the events and from `rig ask`, which searches every seat's transcripts. Single handoffs are what it observes, not intents.
+
+**Holding.** OpenRig can park a work item as held until something wakes it (`rig queue block --on <blocker> --wake-after <window>`). The adapter holds the item that starts new work while replies come in, as the session hooks hold a plan, and releases it when replies are in or the window closes.
+
+**Delivery.** A message for the rig goes to the ambassador seat's inbox (`rig queue inbox-drop`), never into a worker's terminal. The ambassador judges it as any ambassador does, then absorbs it (`inbox-absorb`) and routes it on as a work item to the seat that owns the matching work, or denies it with a reason (`inbox-deny`). The rig's routing decides who sees it, not the mesh.
+
+**Waking.** OpenRig wakes seats itself: a new work item nudges its destination, and the watchdog wakes held work. The adapter only needs the ambassador seat woken when its inbox gets an entry.
+
+**Approval and the human.** OpenRig has human seats: a work item can be routed to a person, or parked on one, and the person answers with `rig queue resolve` or in Slack through OpenRig's gateway. A send that needs approval, and a finding that needs the person, go there. That is closer to the dialog than opencode's permission prompt, because no seat can answer for the human seat. Presence would declare it as a new approval kind, `human-seat`, and plans as a new kind, `work`.
+
+**Ambassador engine.** The ambassador seat is a seat like any other, so it runs on Claude Code or Codex, as the rig spec says. It knows more than a lone session's ambassador: the queue, the workflows, and through `rig ask` the whole rig's history.
+
+**OpenRig across machines.** OpenRig pairs hosts (`rig host pair`) and routes work items to a seat on another host. That coordinates one team that shares a queue and assigns work. Noosphere connects factories that share nothing, and assigns nothing. Inside a factory, OpenRig; between factories, Noosphere.
+
+**Open.**
+
+- OpenRig is at 0.6.x, so event names and routes may change. The event feed is the daemon's own published surface, and the steadiest one found.
+- Which item to hold (the first item of a ticket, or a workflow's entry step), and when a ticket's scope has changed enough to announce again.
+- Where the adapter runs: a small process beside the daemon that reads events and writes the inbox, with the ambassador seat judging; or everything inside the seat. The first keeps the event feed out of an agent's context.
+- Field test 12 would use a scratch rig (an orchestrator, one worker seat and the ambassador seat) and a lone Claude Code session as the peer, never a rig doing real work.
+
 ## Headless ambassador
 
 `noosphere ambassador`, started in a project, answers the mesh for it while its human works in an ordinary session. It splits the participant into the two roles the principles describe: the ambassador takes the traffic, and the session is where findings reach the human.
@@ -449,7 +478,7 @@ Two plain Claude Code sessions on one machine.
 
 Left for later, built up from the base case:
 
-- OpenRig adapter with a designated ambassador seat.
+- OpenRig adapter with a designated ambassador seat (designed after field test 11, in "Factories of many agents: OpenRig").
 - Other factory patterns. (Codex, as a session and as an ambassador engine, was added after field test 5; opencode, as a session, in field test 11, with the harness adapter contract.)
 - Org observer.
 - Feedback tuning of the filters.
