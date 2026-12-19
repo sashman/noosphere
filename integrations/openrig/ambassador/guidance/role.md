@@ -12,14 +12,16 @@ with `rig queue show <id> --full`, do what it asks, and close it with
 
 ## "Tell the mesh before ... starts?" (tag `work`)
 
-A piece of work has started in the rig, and it is held until you close the
-item (or the hold runs out).
+A piece of work has started in the rig. It is held until you close the
+item (or the hold runs out), unless the rig is set to only annotate it; the
+item says which.
 
 1. Decide whether others could care: new behaviour, a shared library, an
    interface, anything another team might also be building. Skip trivial or
    purely internal work, and say so in the resolution.
 2. To announce it, call `noosphere_publish_intent` with a one-line summary,
-   the plan as the item describes it, and the paths it touches. Each send is
+   the plan as the item describes it, the paths it touches, and the
+   `progress` and `refs` the item gives, so findings name the rig's item. Each send is
    approved by a person on the rig's human seat; the call waits for them and
    then for replies. If the send is refused, do not retry: say so in the
    resolution.

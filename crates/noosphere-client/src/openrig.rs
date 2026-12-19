@@ -11,8 +11,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use noosphere_core::{NativeRef, Progress, Scope, WorkEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::queue::{OnNewWork, Seen, WorkQueue, ref_of};
 
 /// The `openrig` section of a rig's `.noosphere.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,6 +39,10 @@ pub struct RigConfig {
     /// Longest a send waits for the human seat.
     #[serde(default = "default_approval")]
     pub approval_minutes: u32,
+    /// What happens to new work while the ambassador asks the mesh: `hold`
+    /// (the default; the rig is its owner's own) or `annotate`.
+    #[serde(default)]
+    pub on_new_work: OnNewWork,
 }
 
 fn default_hold() -> u32 {
@@ -177,6 +184,13 @@ pub async fn hold(
     )
     .await
     .map(drop)
+}
+
+/// Adds a note to an item's audit log without changing its state.
+pub async fn note(seat: &str, id: &str, text: &str) -> Result<(), String> {
+    rig_json(seat, &["queue", "update", id, "--note", text])
+        .await
+        .map(drop)
 }
 
 /// Closes an item with a resolution.
@@ -321,10 +335,237 @@ pub fn scope_in(tags: &Value) -> Option<String> {
     }
 }
 
+/// What a new work item is to the adapter.
+#[derive(Debug, PartialEq)]
+pub enum Work {
+    /// Not the rig's, or the adapter's own, or a human's: nothing to do.
+    Ignore,
+    /// A piece of work, under this key.
+    Piece(String),
+    /// A handoff inside the rig that names no piece of work.
+    Handoff,
+}
+
+/// Sorts a `queue.created` event. `tags` are the item's, which the event
+/// does not carry; without them a handoff cannot be told from new work
+/// tagged with a mission or slice.
+pub fn classify(cfg: &RigConfig, ev: &Value, tags: Option<&Value>) -> Work {
+    let s = |k: &str| ev[k].as_str().unwrap_or_default();
+    let (id, src, dst) = (s("qitemId"), s("sourceSession"), s("destinationSession"));
+    if !cfg.owns(dst)
+        || dst == cfg.seat
+        || cfg.human.as_deref() == Some(dst)
+        || src == cfg.source()
+        || id.starts_with("qitem-noosphere-")
+    {
+        return Work::Ignore;
+    }
+    if let Some(t) = ticket_in(s("summary")) {
+        return Work::Piece(format!("ticket:{t}"));
+    }
+    if let Some(scope) = tags.and_then(scope_in) {
+        return Work::Piece(scope);
+    }
+    if !cfg.owns(src) {
+        return Work::Piece(format!("item:{id}"));
+    }
+    Work::Handoff
+}
+
+/// The kind of reference an OpenRig work item gets.
+pub const QITEM: &str = "openrig/qitem";
+
+/// One rig's queue, behind the work-queue interface. It writes to the
+/// queue as the ambassador seat, and keeps the notes it gives that seat in
+/// `notes`.
+pub struct RigQueue {
+    pub cfg: RigConfig,
+    pub notes: PathBuf,
+}
+
+impl RigQueue {
+    fn note_file(&self, id: &str) -> Result<PathBuf, String> {
+        std::fs::create_dir_all(&self.notes)
+            .map_err(|e| format!("cannot write {}: {e}", self.notes.display()))?;
+        Ok(self.notes.join(format!("{id}.md")))
+    }
+}
+
+impl WorkQueue for RigQueue {
+    fn system(&self) -> &str {
+        "openrig"
+    }
+
+    async fn read(&self, ev: &Value) -> Result<Seen, String> {
+        if ev["type"] != "queue.created" {
+            return Ok(Seen::Nothing);
+        }
+        let id = ev["qitemId"].as_str().unwrap_or_default();
+        let mut kind = classify(&self.cfg, ev, None);
+        let mut item = Value::Null;
+        if kind != Work::Ignore {
+            // The event carries neither the body nor the tags; the item does.
+            if let Ok(v) = show(&self.cfg.seat, id).await {
+                item = item_of(&v).clone();
+            }
+            let needs_tags =
+                kind == Work::Handoff || matches!(&kind, Work::Piece(k) if k.starts_with("item:"));
+            if needs_tags && !item.is_null() {
+                kind = classify(&self.cfg, ev, Some(&item["tags"]));
+            }
+        }
+        let key = match kind {
+            Work::Ignore => return Ok(Seen::Nothing),
+            Work::Handoff => return Ok(Seen::Inside(format!("{id} is a handoff inside the rig"))),
+            Work::Piece(k) => k,
+        };
+        let s = |k: &str| ev[k].as_str().map(str::to_owned);
+        let summary = s("summary").unwrap_or_default();
+        let mut refs = vec![NativeRef::new(QITEM, id)];
+        if let Some(t) = ticket_in(&summary) {
+            refs.push(NativeRef::new("ticket", t));
+        }
+        Ok(Seen::Work(Box::new(WorkEvent {
+            key,
+            scope: Scope {
+                summary,
+                ..Default::default()
+            },
+            // Handed to a seat, which starts on it when nudged.
+            progress: Some(Progress::Planned),
+            native: Some("openrig/queue.created".into()),
+            refs,
+            owner: s("destinationSession"),
+            source: s("sourceSession"),
+            detail: item["body"].as_str().map(str::to_owned),
+        })))
+    }
+
+    async fn announce(&self, w: &WorkEvent, on_new: OnNewWork) -> Result<String, String> {
+        let seat = &self.cfg.seat;
+        let id = ref_of(w, QITEM).map(|r| r.id.as_str()).unwrap_or("?");
+        let owner = w.owner.as_deref().unwrap_or("?");
+        let source = w.source.as_deref().unwrap_or("?");
+        let body = w
+            .detail
+            .as_deref()
+            .unwrap_or("(the body could not be read)");
+        let refs = serde_json::to_string(&w.refs).unwrap_or_default();
+        let check = new_item_id("work");
+        let file = self.note_file(&check)?;
+        let kept = match on_new {
+            OnNewWork::Hold => format!(
+                "This work is held until you close this item, for at most {} minutes. Closing it releases the work.",
+                self.cfg.hold_minutes
+            ),
+            OnNewWork::Annotate => {
+                "This work is not held: it runs while you ask. A note on it points here.".to_owned()
+            }
+        };
+        let text = format!(
+            "# New work in the rig: {key}\n\nWork item `{id}`, from {source} to {owner}:\n\n> {summary}\n\n{body}\n\n---\n\n{kept} Decide whether the mesh should hear about it. If so, announce it with noosphere_publish_intent (one-line summary, the plan, the paths it touches), with progress \"planned\" and refs {refs}, so a finding can name the rig's own item. It waits for replies. If a reply says the work should change, add a note to `{id}` for {owner} (and, if it is held, do not release it as it is), and park it on the human seat if a person must decide. Close this item with a one-line resolution.\n\nBody file (the evidence for a human decision): {}\n",
+            file.display(),
+            key = w.key,
+            summary = w.scope.summary,
+        );
+        std::fs::write(&file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+        let short: String = w.scope.summary.chars().take(150).collect();
+        create(
+            seat,
+            &check,
+            &NewItem {
+                source: Some(&self.cfg.source()),
+                destination: seat,
+                summary: &format!("Tell the mesh before {owner} starts? {short}"),
+                body_file: &file,
+                evidence_ref: None,
+                tags: "noosphere,work",
+            },
+        )
+        .await?;
+        Ok(check)
+    }
+
+    async fn hold(&self, w: &WorkEvent, handle: &str) -> Result<(), String> {
+        let id = ref_of(w, QITEM).ok_or("the work names no OpenRig item")?;
+        hold(
+            &self.cfg.seat,
+            &id.id,
+            handle,
+            "Noosphere: the rig's ambassador is asking the mesh about this work first",
+            self.cfg.hold_minutes,
+        )
+        .await
+    }
+
+    async fn annotate(&self, w: &WorkEvent, text: &str) -> Result<(), String> {
+        let id = ref_of(w, QITEM).ok_or("the work names no OpenRig item")?;
+        note(&self.cfg.seat, &id.id, text).await
+    }
+
+    async fn release(&self, handle: &str, resolution: &str) -> Result<(), String> {
+        close(&self.cfg.seat, handle, "done", resolution).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn cfg() -> RigConfig {
+        serde_json::from_value(json!({"rig": "r", "seat": "amb-seat@r", "human": "ops-human@r"}))
+            .unwrap()
+    }
+
+    fn created(src: &str, dst: &str, summary: &str) -> Value {
+        json!({"type": "queue.created", "qitemId": "qitem-1", "sourceSession": src,
+               "destinationSession": dst, "summary": summary})
+    }
+
+    #[test]
+    fn sorts_new_work_from_handoffs() {
+        let c = cfg();
+        let w = |ev: &Value, tags: Option<&Value>| classify(&c, ev, tags);
+        assert_eq!(
+            w(
+                &created("orch-lead@r", "dev-build@r", "DEMO-1 add retries"),
+                None
+            ),
+            Work::Piece("ticket:DEMO-1".into())
+        );
+        assert_eq!(
+            w(
+                &created("dev-build@r", "dev-qa@r", "please test the client"),
+                None
+            ),
+            Work::Handoff
+        );
+        assert_eq!(
+            w(
+                &created("dev-build@r", "dev-qa@r", "please test"),
+                Some(&json!(["mission:m1"]))
+            ),
+            Work::Piece("mission:m1".into())
+        );
+        assert_eq!(
+            w(
+                &created("alice@elsewhere", "dev-build@r", "a request"),
+                None
+            ),
+            Work::Piece("item:qitem-1".into())
+        );
+        // Not the rig's, the adapter's own, the ambassador's or the human's.
+        assert_eq!(w(&created("a@x", "b@x", "X-1"), None), Work::Ignore);
+        assert_eq!(
+            w(&created("noosphere@r", "amb-seat@r", "X-1"), None),
+            Work::Ignore
+        );
+        assert_eq!(
+            w(&created("dev@r", "ops-human@r", "X-1"), None),
+            Work::Ignore
+        );
+    }
 
     #[test]
     fn finds_tickets_and_scopes() {
@@ -376,5 +617,11 @@ mod tests {
         assert!(cfg.owns("dev-build@r"));
         assert!(!cfg.owns("dev-build@other"));
         assert_eq!(cfg.hold_minutes, 15);
+        assert_eq!(cfg.on_new_work, OnNewWork::Hold);
+        let cfg: RigConfig = serde_json::from_value(
+            json!({"rig": "r", "seat": "amb-seat@r", "on-new-work": "annotate"}),
+        )
+        .unwrap();
+        assert_eq!(cfg.on_new_work, OnNewWork::Annotate);
     }
 }

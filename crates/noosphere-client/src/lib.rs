@@ -5,6 +5,7 @@
 pub mod format;
 pub mod openrig;
 pub mod project;
+pub mod queue;
 pub mod topics;
 
 use std::path::PathBuf;
@@ -274,6 +275,7 @@ mod tests {
                     recommendation: None,
                     about: vec![],
                     urgency,
+                    refs: vec![],
                 },
             ),
             score: None,

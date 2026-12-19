@@ -9,6 +9,7 @@ pub mod config;
 pub mod envelope;
 pub mod harness;
 pub mod id;
+pub mod work;
 
 pub use body::{
     Ask, Body, Decision, Finding, FindingKind, InFlight, Intent, Presence, Receipt, ReceiptStatus,
@@ -21,3 +22,4 @@ pub use config::{
 pub use envelope::{Envelope, Header, Recipient};
 pub use harness::Harness;
 pub use id::{CategoryId, IdError, MessageId, ParticipantId};
+pub use work::{NativeRef, Progress, Scope, Verdict, WorkEvent};

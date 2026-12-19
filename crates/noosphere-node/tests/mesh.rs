@@ -199,6 +199,7 @@ async fn alice_and_bob() {
                 recommendation: Some("Bob consumes Alice's.".into()),
                 about: vec![intent_id.clone()],
                 urgency: Urgency::Interrupt,
+                refs: vec![],
             },
             Some(&intent_id),
         ),
@@ -429,6 +430,7 @@ async fn ambassador_takes_the_front_door() {
         recommendation: None,
         about: vec![],
         urgency: Urgency::Digest,
+        refs: vec![],
     };
     publish(
         &mut bob,
@@ -467,6 +469,7 @@ async fn ambassador_takes_the_front_door() {
         recommendation: None,
         about: vec![ask_id.clone()],
         urgency: Urgency::Digest,
+        refs: vec![],
     };
     let (_, n) = publish(
         &mut alice,
@@ -590,6 +593,7 @@ async fn peek_leaves_messages_held() {
         recommendation: None,
         about: vec![],
         urgency: Urgency::Digest,
+        refs: vec![],
     };
     let send = async {
         tokio::time::sleep(Duration::from_millis(50)).await;

@@ -470,6 +470,7 @@ pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -
                         } else {
                             Urgency::Digest
                         },
+                        refs: vec![],
                     };
                     conn.publish(to, &body, vec![], Some(e.id.clone())).await?
                 }
@@ -493,6 +494,7 @@ pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -
         recommendation: Some(lines.join("\n")),
         about: std::iter::once(e.id.clone()).chain(sent.clone()).collect(),
         urgency: Urgency::Digest,
+        refs: vec![],
     };
     let (note_id, _) = conn
         .publish(

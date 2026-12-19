@@ -24,7 +24,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use noosphere_client::openrig::{self, NewItem, RigConfig};
+use noosphere_client::openrig::{self, NewItem, RigQueue};
+use noosphere_client::queue::{self, OnNewWork, Outcome};
 use noosphere_client::{Connection, ProjectConfig, format};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -47,7 +48,7 @@ struct State {
 }
 
 struct Rig {
-    cfg: RigConfig,
+    queue: RigQueue,
     project: ProjectConfig,
     dir: PathBuf,
     state: Mutex<State>,
@@ -95,7 +96,10 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     let rig = Arc::new(Rig {
-        cfg,
+        queue: RigQueue {
+            cfg,
+            notes: dir.join(".noosphere").join("work"),
+        },
         project,
         dir,
         state: Mutex::new(state),
@@ -103,9 +107,10 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
     eprintln!(
         "noosphere rig: {} speaks for rig {} through {}{}",
         rig.project.participant,
-        rig.cfg.rig,
-        rig.cfg.seat,
-        rig.cfg
+        rig.queue.cfg.rig,
+        rig.queue.cfg.seat,
+        rig.queue
+            .cfg
             .human
             .as_deref()
             .map(|h| format!(", sends approved on {h}"))
@@ -196,11 +201,11 @@ async fn raise_message(rig: &Rig, d: &noosphere_transport::protocol::Delivered) 
     );
     let summary: String = summary.chars().take(200).collect();
     openrig::create(
-        &rig.cfg.seat,
+        &rig.queue.cfg.seat,
         &item,
         &NewItem {
-            source: Some(&rig.cfg.source()),
-            destination: &rig.cfg.seat,
+            source: Some(&rig.queue.cfg.source()),
+            destination: &rig.queue.cfg.seat,
             summary: &summary,
             body_file: &file,
             evidence_ref: None,
@@ -369,193 +374,48 @@ impl Sse {
     }
 }
 
-/// What a new work item is to the adapter.
-#[derive(Debug, PartialEq)]
-enum Work {
-    /// Not the rig's, or the adapter's own, or a human's: nothing to do.
-    Ignore,
-    /// A piece of work, under this key.
-    Piece(String),
-    /// A handoff inside the rig that names no piece of work.
-    Handoff,
-}
-
-fn classify(cfg: &RigConfig, ev: &Value, tags: Option<&Value>) -> Work {
-    let s = |k: &str| ev[k].as_str().unwrap_or_default();
-    let (id, src, dst) = (s("qitemId"), s("sourceSession"), s("destinationSession"));
-    if !cfg.owns(dst)
-        || dst == cfg.seat
-        || cfg.human.as_deref() == Some(dst)
-        || src == cfg.source()
-        || id.starts_with("qitem-noosphere-")
-    {
-        return Work::Ignore;
-    }
-    if let Some(t) = openrig::ticket_in(s("summary")) {
-        return Work::Piece(format!("ticket:{t}"));
-    }
-    if let Some(scope) = tags.and_then(openrig::scope_in) {
-        return Work::Piece(scope);
-    }
-    if !cfg.owns(src) {
-        return Work::Piece(format!("item:{id}"));
-    }
-    Work::Handoff
-}
-
+/// Raises each new piece of work through the rig's work-queue adapter.
 async fn on_event(rig: &Rig, ev: &Value) {
-    if ev["type"] != "queue.created" {
-        return;
-    }
-    let id = ev["qitemId"].as_str().unwrap_or_default().to_owned();
-    let mut kind = classify(&rig.cfg, ev, None);
-    let mut item = Value::Null;
-    if kind == Work::Handoff || matches!(&kind, Work::Piece(k) if k.starts_with("item:")) {
-        // The event has no tags; the item does.
-        if let Ok(v) = openrig::show(&rig.cfg.seat, &id).await {
-            item = openrig::item_of(&v).clone();
-            kind = classify(&rig.cfg, ev, Some(&item["tags"]));
+    let known = rig.state.lock().await.work.clone();
+    let id = ev["qitemId"].as_str().unwrap_or("?");
+    match queue::process(&rig.queue, rig.queue.cfg.on_new_work, &known, ev).await {
+        Ok(Outcome::Ignored) => {}
+        Ok(Outcome::Inside(why)) => eprintln!("noosphere rig: {why}; observed"),
+        Ok(Outcome::More { key, handle }) => {
+            eprintln!("noosphere rig: {id} is more of {key} (raised as {handle}); observed")
         }
-    }
-    let key = match kind {
-        Work::Ignore => return,
-        Work::Handoff => {
-            eprintln!("noosphere rig: {id} is a handoff inside the rig; observed");
-            return;
-        }
-        Work::Piece(k) => k,
-    };
-    if let Some(check) = rig.state.lock().await.work.get(&key) {
-        eprintln!("noosphere rig: {id} is more of {key} (raised as {check}); observed");
-        return;
-    }
-    match raise_work(rig, ev, &id, &key, item).await {
-        Ok(check) => {
-            eprintln!("noosphere rig: {id} starts {key}: held on {check}");
-            rig.state.lock().await.work.insert(key, check);
+        Ok(Outcome::Raised {
+            key,
+            handle,
+            kept,
+            failed,
+        }) => {
+            match (kept, failed) {
+                (OnNewWork::Hold, None) => {
+                    eprintln!("noosphere rig: {id} starts {key}: held on {handle}")
+                }
+                (OnNewWork::Annotate, None) => {
+                    eprintln!("noosphere rig: {id} starts {key}: noted, raised as {handle}")
+                }
+                (_, Some(e)) => eprintln!(
+                    "noosphere rig: {id} starts {key}: raised as {handle}, but not {}: {e}",
+                    if kept == OnNewWork::Hold {
+                        "held"
+                    } else {
+                        "noted"
+                    }
+                ),
+            }
+            rig.state.lock().await.work.insert(key, handle);
             rig.save().await;
         }
-        Err(e) => eprintln!("noosphere rig: could not raise {id} ({key}): {e}"),
+        Err(e) => eprintln!("noosphere rig: could not raise {id}: {e}"),
     }
-}
-
-async fn raise_work(rig: &Rig, ev: &Value, id: &str, key: &str, mut item: Value) -> Result<String> {
-    let seat = &rig.cfg.seat;
-    if item.is_null() {
-        item = openrig::show(seat, id)
-            .await
-            .map(|v| openrig::item_of(&v).clone())
-            .unwrap_or(Value::Null);
-    }
-    let s = |k: &str| ev[k].as_str().unwrap_or("?").to_owned();
-    let (summary, owner, source) = (s("summary"), s("destinationSession"), s("sourceSession"));
-    let body = item["body"]
-        .as_str()
-        .unwrap_or("(the body could not be read)");
-    let check = openrig::new_item_id("work");
-    let file = rig.note_dir("work")?.join(format!("{check}.md"));
-    std::fs::write(
-        &file,
-        format!(
-            "# New work in the rig: {key}\n\n\
-             Work item `{id}`, from {source} to {owner}:\n\n> {summary}\n\n{body}\n\n\
-             ---\n\nThis work is held until you close this item, for at most {} minutes. \
-             Decide whether the mesh should hear about it. If so, announce it with \
-             noosphere_publish_intent (one-line summary, the plan, the paths it touches), which waits for replies. \
-             If a reply says the work should change, do not release it as it is: add a note to `{id}` for {owner}, \
-             and park it on the human seat if a person must decide. Close this item with a one-line resolution; \
-             closing it releases the work.\n\nBody file (the evidence for a human decision): {}\n",
-            rig.cfg.hold_minutes,
-            file.display()
-        ),
-    )?;
-    let short: String = summary.chars().take(150).collect();
-    openrig::create(
-        seat,
-        &check,
-        &NewItem {
-            source: Some(&rig.cfg.source()),
-            destination: seat,
-            summary: &format!("Tell the mesh before {owner} starts? {short}"),
-            body_file: &file,
-            evidence_ref: None,
-            tags: "noosphere,work",
-        },
-    )
-    .await
-    .map_err(anyhow::Error::msg)?;
-    if let Err(e) = openrig::hold(
-        seat,
-        id,
-        &check,
-        "Noosphere: the rig's ambassador is asking the mesh about this work first",
-        rig.cfg.hold_minutes,
-    )
-    .await
-    {
-        eprintln!("noosphere rig: {id} is not held: {e}");
-    }
-    Ok(check)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn cfg() -> RigConfig {
-        serde_json::from_value(json!({"rig": "r", "seat": "amb-seat@r", "human": "ops-human@r"}))
-            .unwrap()
-    }
-
-    fn created(src: &str, dst: &str, summary: &str) -> Value {
-        json!({"type": "queue.created", "qitemId": "qitem-1", "sourceSession": src,
-               "destinationSession": dst, "summary": summary})
-    }
-
-    #[test]
-    fn sorts_new_work_from_handoffs() {
-        let c = cfg();
-        let w = |ev: &Value, tags: Option<&Value>| classify(&c, ev, tags);
-        assert_eq!(
-            w(
-                &created("orch-lead@r", "dev-build@r", "DEMO-1 add retries"),
-                None
-            ),
-            Work::Piece("ticket:DEMO-1".into())
-        );
-        assert_eq!(
-            w(
-                &created("dev-build@r", "dev-qa@r", "please test the client"),
-                None
-            ),
-            Work::Handoff
-        );
-        assert_eq!(
-            w(
-                &created("dev-build@r", "dev-qa@r", "please test"),
-                Some(&json!(["mission:m1"]))
-            ),
-            Work::Piece("mission:m1".into())
-        );
-        assert_eq!(
-            w(
-                &created("alice@elsewhere", "dev-build@r", "a request"),
-                None
-            ),
-            Work::Piece("item:qitem-1".into())
-        );
-        // Not the rig's, the adapter's own, the ambassador's or the human's.
-        assert_eq!(w(&created("a@x", "b@x", "X-1"), None), Work::Ignore);
-        assert_eq!(
-            w(&created("noosphere@r", "amb-seat@r", "X-1"), None),
-            Work::Ignore
-        );
-        assert_eq!(
-            w(&created("dev@r", "ops-human@r", "X-1"), None),
-            Work::Ignore
-        );
-    }
 
     #[test]
     fn splits_events_across_pieces() {

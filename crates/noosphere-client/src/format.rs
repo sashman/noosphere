@@ -37,6 +37,25 @@ pub fn worth_showing(items: &[Delivered]) -> Vec<Delivered> {
     items.iter().filter(|d| !is_nothing(d)).cloned().collect()
 }
 
+/// A progress word as it goes on the wire.
+fn word(p: &noosphere_core::Progress) -> String {
+    serde_json::to_value(p)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Native references, one after another: `ticket ABC-1 (<url>)`.
+fn refs(list: &[noosphere_core::NativeRef]) -> String {
+    list.iter()
+        .map(|r| match &r.url {
+            Some(u) => format!("{} {} ({u})", r.kind, r.id),
+            None => format!("{} {}", r.kind, r.id),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// One line on what an envelope says, for listings.
 pub fn gist(e: &noosphere_core::Envelope) -> String {
     if e.category.as_str() == defaults::RECEIPT {
@@ -123,6 +142,12 @@ fn one(d: &Delivered, out: &mut String) {
                 if !i.topics.is_empty() {
                     let _ = writeln!(body, "Topics: {}", i.topics.join(", "));
                 }
+                if let Some(p) = &i.progress {
+                    let _ = writeln!(body, "Progress: {}", word(p));
+                }
+                if !i.refs.is_empty() {
+                    let _ = writeln!(body, "Their items: {}", refs(&i.refs));
+                }
                 if let Some(p) = &i.plan {
                     let _ = writeln!(body, "Plan:\n{}", cut(p, PLAN_CHARS));
                 } else if i.plan_withheld {
@@ -160,6 +185,9 @@ fn one(d: &Delivered, out: &mut String) {
                 let _ = writeln!(body, "Summary: {}", f.summary);
                 if let Some(r) = &f.recommendation {
                     let _ = writeln!(body, "Recommendation: {r}");
+                }
+                if !f.refs.is_empty() {
+                    let _ = writeln!(body, "Items concerned: {}", refs(&f.refs));
                 }
             }
             Err(_) => body.push_str(&e.body.to_string()),

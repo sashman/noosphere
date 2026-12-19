@@ -169,6 +169,7 @@ mod tests {
             recommendation: Some("Bob consumes Alice's.".into()),
             about: vec![MessageId::new("m1").unwrap()],
             urgency: Urgency::Interrupt,
+            refs: vec![],
         };
         let env = Envelope::new(h, &f);
         let v = serde_json::to_value(&env).unwrap();

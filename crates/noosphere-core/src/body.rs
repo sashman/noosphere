@@ -69,6 +69,13 @@ pub struct Intent {
     /// the plan back until a participant there matches.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_withheld: bool,
+    /// How far along the work is, if the sender says. A hint for how
+    /// loudly to raise a finding, never for whether one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<crate::work::Progress>,
+    /// The sender's own items this work is, such as a ticket or a work item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<crate::work::NativeRef>,
 }
 
 impl Body for Intent {
@@ -157,6 +164,10 @@ pub struct Finding {
     pub about: Vec<MessageId>,
     #[serde(default)]
     pub urgency: Urgency,
+    /// Items in either factory the finding concerns, so each human can find
+    /// the work in their own system.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<crate::work::NativeRef>,
 }
 
 impl Body for Finding {

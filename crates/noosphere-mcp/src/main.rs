@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use clap::Parser;
 use noosphere_client::{Connection, ProjectConfig, call, connect_anon, format};
 use noosphere_core::{
-    Ask, Finding, FindingKind, Intent, MessageId, ParticipantId, Receipt, ReceiptStatus, Recipient,
-    SessionSends, Urgency,
+    Ask, Finding, FindingKind, Intent, MessageId, NativeRef, ParticipantId, Progress, Receipt,
+    ReceiptStatus, Recipient, SessionSends, Urgency,
 };
 use noosphere_transport::{Request, Response};
 use rmcp::handler::server::tool::{InputResponses as ToolInputResponses, RequestState};
@@ -61,6 +61,41 @@ struct PublishIntent {
     /// wait window. Default true: replies come back in this tool's result.
     #[serde(default)]
     hold: Option<bool>,
+    /// How far along the work is, if you know: "planned", "active",
+    /// "changed", "proposed", "landed", "withdrawn", or another short word.
+    #[serde(default)]
+    progress: Option<String>,
+    /// Your factory's own items this work is, such as a ticket or a work
+    /// item, so a finding can name them.
+    #[serde(default)]
+    refs: Vec<RefParam>,
+}
+
+/// An item in a factory's own system.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RefParam {
+    /// What kind of item: "ticket", "git/branch", "openrig/qitem", ...
+    kind: String,
+    /// Its id in that system.
+    id: String,
+    /// Where a person can open it, if anywhere.
+    #[serde(default)]
+    url: Option<String>,
+}
+
+fn native_refs(refs: Vec<RefParam>) -> Vec<NativeRef> {
+    refs.into_iter()
+        .map(|r| NativeRef {
+            kind: r.kind,
+            id: r.id,
+            url: r.url,
+        })
+        .collect()
+}
+
+fn progress_of(word: Option<String>) -> Option<Progress> {
+    word.filter(|w| !w.trim().is_empty())
+        .and_then(|w| serde_json::from_value(serde_json::Value::String(w.trim().to_owned())).ok())
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -99,6 +134,10 @@ struct FindingParams {
     /// The message this answers, usually the intent.
     #[serde(default)]
     in_reply_to: Option<String>,
+    /// Items in either factory the finding concerns, as the intent named
+    /// them, so each human can find the work.
+    #[serde(default)]
+    refs: Vec<RefParam>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -222,6 +261,8 @@ impl Mesh {
             paths: p.paths,
             plan: p.plan,
             topics,
+            progress: progress_of(p.progress),
+            refs: native_refs(p.refs),
             ..Default::default()
         };
         let (id, n) = conn
@@ -334,6 +375,7 @@ impl Mesh {
             recommendation: p.recommendation,
             about: ids(&p.about)?,
             urgency,
+            refs: native_refs(p.refs),
         };
         let (id, _) = conn
             .publish(

@@ -352,6 +352,7 @@ async fn an_overlap_is_caught_across_two_nodes() {
                 recommendation: None,
                 about: vec![intent_id.clone()],
                 urgency: Urgency::Interrupt,
+                refs: vec![],
             },
             Some(&intent_id),
         ),
@@ -381,6 +382,7 @@ async fn an_overlap_is_caught_across_two_nodes() {
                     recommendation: None,
                     about: vec![],
                     urgency: Urgency::Digest,
+                    refs: vec![],
                 },
                 None,
             ),
@@ -491,6 +493,7 @@ async fn an_org_node_connects_people_who_only_link_to_it() {
                 recommendation: None,
                 about: vec![intent_id.clone()],
                 urgency: Urgency::Interrupt,
+                refs: vec![],
             },
             Some(&intent_id),
         ),
@@ -739,6 +742,7 @@ fn finding_for(intent: &MessageId, summary: &str) -> Finding {
         recommendation: None,
         about: vec![intent.clone()],
         urgency: Urgency::Interrupt,
+        refs: vec![],
     }
 }
 
