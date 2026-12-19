@@ -104,10 +104,8 @@ fn take(q: &mut VecDeque<Delivered>, reply_to: Option<&MessageId>) -> Vec<Delive
 
 pub(crate) struct State {
     members: BTreeMap<ParticipantId, Member>,
+    /// What passed through, and who collected it.
     store: Box<dyn Store>,
-    /// Who has collected each message. Ids sort by time, so the oldest
-    /// entries are dropped first.
-    collected: BTreeMap<MessageId, Vec<Collected>>,
     /// Envelopes from other machines addressed to participants of this
     /// node that have not joined yet, with when they came: delivered when
     /// they join, while the node still holds them.
@@ -115,9 +113,6 @@ pub(crate) struct State {
     /// Everyone who has joined since the node started.
     ever_joined: BTreeSet<ParticipantId>,
 }
-
-/// Most messages whose collection the node remembers.
-const MAX_COLLECTED: usize = 10_000;
 
 /// How a node is put together.
 pub struct NodeBuilder {
@@ -330,7 +325,6 @@ impl NodeBuilder {
             state: Mutex::new(State {
                 members: BTreeMap::new(),
                 store: self.store,
-                collected: BTreeMap::new(),
                 unclaimed: VecDeque::new(),
                 ever_joined: BTreeSet::new(),
             }),
@@ -482,7 +476,7 @@ impl Node {
                         .recent(category.as_ref(), limit.unwrap_or(50).min(1_000))
                         .into_iter()
                         .map(|envelope| Logged {
-                            collected: st.collected.get(&envelope.id).cloned().unwrap_or_default(),
+                            collected: st.store.collected(&envelope.id),
                             envelope,
                         })
                         .collect(),
@@ -526,9 +520,10 @@ impl Node {
             }
         }
         let mut claimed = self.claim(&mut st, &participant, now);
-        // The first time someone joins, they are checked against what other
-        // machines published before: a machine that has just started
-        // catches up before its sessions join.
+        // The first time someone joins since the node started, they are
+        // checked against what other machines published before and what
+        // they had not collected: a machine that has just started catches
+        // up before its sessions join, and a restarted node keeps its store.
         let mut fetching = 0;
         if st.ever_joined.insert(participant.clone()) {
             let (ready, withheld) = self.backlog(&st, &participant, now);
@@ -582,9 +577,9 @@ impl Node {
         n
     }
 
-    /// Mesh envelopes from other machines, still held, that would be
-    /// delivered to `who`: those ready to deliver, and intents whose plan
-    /// must be fetched first.
+    /// Envelopes from other machines, still held, that would be delivered
+    /// to `who` and that they have not collected or been given already:
+    /// those ready to deliver, and intents whose plan must be fetched first.
     #[allow(clippy::type_complexity)]
     fn backlog(
         &self,
@@ -594,11 +589,28 @@ impl Node {
     ) -> (Vec<(Envelope, Delivered)>, Vec<(Envelope, Delivered)>) {
         let hold = self.hold.as_millis() as u64;
         let here = format!("-{}", self.id_tag);
+        let queued: BTreeSet<MessageId> = st
+            .members
+            .get(who)
+            .map(|m| {
+                m.front
+                    .iter()
+                    .chain(&m.home)
+                    .map(|d| d.envelope.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let (mut ready, mut withheld) = (Vec::new(), Vec::new());
         for e in st.store.recent(None, 10_000).into_iter().rev() {
-            if e.id.as_str().ends_with(&here)
-                || e.to != Recipient::Mesh
+            let for_them = match &e.to {
+                Recipient::Mesh => true,
+                Recipient::Participant(p) => p == who,
+            };
+            if !for_them
+                || e.id.as_str().ends_with(&here)
                 || e.sent_at_ms + hold < now
+                || queued.contains(&e.id)
+                || st.store.collected(&e.id).iter().any(|c| &c.by == who)
             {
                 continue;
             }
@@ -913,17 +925,14 @@ impl Node {
                 let done = !items.is_empty() || tokio::time::Instant::now() >= deadline;
                 if done {
                     for d in &items {
-                        st.collected
-                            .entry(d.envelope.id.clone())
-                            .or_default()
-                            .push(Collected {
+                        st.store.mark_collected(
+                            &d.envelope.id,
+                            Collected {
                                 by: participant.clone(),
                                 seat,
                                 at_ms: now,
-                            });
-                    }
-                    while st.collected.len() > MAX_COLLECTED {
-                        st.collected.pop_first();
+                            },
+                        );
                     }
                     let Some(m) = st.members.get_mut(&participant) else {
                         return not_joined(&participant);

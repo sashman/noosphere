@@ -498,7 +498,13 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
             .key(key)
             .trust(std::sync::Arc::new(trust))
             .cursor_file(cursors)
-            .log_file(key_path.with_extension("relay-log.jsonl"));
+            .log_file(key_path.with_extension("relay-log.jsonl"))
+            // What passed through and who collected it, so a restart
+            // neither takes a message in again nor delivers it twice.
+            .store(Box::new(noosphere_node::store::FileStore::open(
+                key_path.with_extension("messages.jsonl"),
+                noosphere_node::store::DEFAULT_STORE_MAX,
+            )));
     }
     if let Some(addr) = links.advertise.as_ref().or(links.listen.as_ref()) {
         builder = builder.advertise(addr.clone());

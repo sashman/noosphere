@@ -10,6 +10,7 @@ use noosphere_core::{
     Body, CategoryId, Envelope, Finding, FindingKind, InFlight, Intent, MessageId, ParticipantId,
     Presence, Recipient, Urgency,
 };
+use noosphere_node::store::{DEFAULT_STORE_MAX, FileStore};
 use noosphere_node::{IdentitySource, Node, NodeKey, TrustList, serve, serve_links};
 use noosphere_transport::memory::{self, MemoryDialer};
 use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, ParticipantInfo, Seat};
@@ -106,9 +107,9 @@ async fn start_with(
     name: &str,
     peers: &[&str],
     hub: bool,
-    log: Option<&std::path::Path>,
+    files: Option<&std::path::Path>,
 ) -> Started {
-    start_on(org, name, peers, hub, log, "127.0.0.1:0").await
+    start_on(org, name, peers, hub, files, "127.0.0.1:0").await
 }
 
 async fn start_on(
@@ -116,7 +117,7 @@ async fn start_on(
     name: &str,
     peers: &[&str],
     hub: bool,
-    log: Option<&std::path::Path>,
+    files: Option<&std::path::Path>,
     listen: &str,
 ) -> Started {
     let links = TcpAcceptor::bind(listen).await.unwrap();
@@ -129,8 +130,15 @@ async fn start_on(
         .hub(hub)
         .advertise(link_addr.clone())
         .poll_every(Duration::from_millis(50));
-    let node = match log {
-        Some(path) => node.log_file(path),
+    // With a folder, the node keeps its relay log, store and cursors there.
+    let node = match files {
+        Some(dir) => node
+            .log_file(dir.join("relay-log.jsonl"))
+            .cursor_file(dir.join("cursors.json"))
+            .store(Box::new(FileStore::open(
+                dir.join("messages.jsonl"),
+                DEFAULT_STORE_MAX,
+            ))),
         None => node,
     }
     .build();
@@ -930,9 +938,10 @@ async fn an_org_node_that_restarts_keeps_what_it_holds() {
         dir.path().join("org-key"),
         dir.path().join("relay-log.jsonl"),
     );
+    let files = Some(dir.path());
     let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
     key_from_file(&mut o, "org", &key);
-    let hub = start_with(&mut o, "org", &[], true, Some(&log)).await;
+    let hub = start_with(&mut o, "org", &[], true, files).await;
     let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
     let mut bob = join(&beauty.local, "bob").await;
 
@@ -972,7 +981,7 @@ async fn an_org_node_that_restarts_keeps_what_it_holds() {
         .insert("org".into(), NodeKey::load_or_create(&key).unwrap());
     // Beauty is off now too: only the org node's file has Bob's messages.
     beauty.stop();
-    let hub = start_with(&mut o, "org", &[], true, Some(&log)).await;
+    let hub = start_with(&mut o, "org", &[], true, files).await;
 
     // Prime comes back and links only to the restarted org node.
     let prime = start(&mut o, "prime", &[]).await;
@@ -1180,4 +1189,85 @@ async fn a_node_that_links_in_is_linked_back_at_once() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+#[tokio::test]
+async fn a_node_that_restarts_delivers_only_what_was_not_collected() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("beauty-key");
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    key_from_file(&mut o, "beauty", &key);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut alice = join(&prime.local, "alice").await;
+    let mut bob = join_with(
+        &beauty.local,
+        "bob",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+
+    // Bob collects the first intent; the second waits for him.
+    let (first, _) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &retry_intent("Add retries to send()."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(inbox_until(&mut bob, "bob", 1, 2_000).await.len(), 1);
+    let (second, _) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &retry_intent("Add backoff to fetch()."),
+            None,
+        ),
+    )
+    .await;
+    for _ in 0..100 {
+        let mut admin = Client::connect(&beauty.local).await.unwrap();
+        if messages(&mut admin).await.iter().any(|e| e.id == second) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Beauty's node restarts, as if before its cursor was saved: the org
+    // node offers both intents again.
+    beauty.stop();
+    std::fs::remove_file(dir.path().join("cursors.json")).unwrap();
+    o.keys
+        .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
+    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
+    // Let it catch up before Bob joins again.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut bob = join_with(
+        &beauty.local,
+        "bob",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let got = inbox_until(&mut bob, "bob", 1, 2_000).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut ids: Vec<MessageId> = got.into_iter().map(|d| d.envelope.id).collect();
+    ids.extend(
+        inbox(&mut bob, "bob", 0, None)
+            .await
+            .into_iter()
+            .map(|d| d.envelope.id),
+    );
+    assert_eq!(
+        ids,
+        vec![second],
+        "only what Bob had not collected; not {first}"
+    );
 }
