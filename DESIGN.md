@@ -188,11 +188,11 @@ Rust from the start, modular enough that only the outer pieces know what environ
 | `noosphere-core` | Envelope, category definitions, identity types. No I/O. |
 | `noosphere-transport` | A trait for carrying messages. A Unix socket for everything on one machine, and TCP for links between nodes. |
 | `noosphere-node` | Holds presence and routes messages, and links to nodes on other machines: node keys, the trust list, signed envelopes, the org node and fetching plans on a match. Storage, the relevance check and the identity source each sit behind a trait. |
-| `noosphere-mcp` | The MCP server a Claude Code, Codex or opencode session connects to, exposing the mesh as tools. |
+| `noosphere-mcp` | The MCP server a Claude Code, Codex or opencode session connects to, exposing the mesh as tools; over stdio, or over Streamable HTTP for a whole factory (`--listen`). |
 | `noosphere-cli` | The `noosphere` command: runs the node, lets a person inspect the mesh, runs the headless ambassador, and acts as the Claude Code and Codex hooks and as the handlers the opencode plugin calls. |
 | `noosphere-client` | Client side shared by the CLI and the MCP server: finding a project's `.noosphere.json`, talking to the node, formatting messages for a session. Added during the first build so both binaries stay thin. |
 
-**MCP SDK.** `noosphere-mcp` will use `rmcp`, the official Rust SDK (github.com/modelcontextprotocol/rust-sdk), with the `server`, `macros` and `transport-io` features. Checked 16 December 2026: it is maintained, releases roughly weekly and negotiates every protocol version from 2024-11-05 to 2026-07-28. Pin an exact version at least two weeks old when the crate is added; on that date that was 3.12.0. The main alternative, `rust-mcp-sdk` 2.x, supports only the newest protocol version.
+**MCP SDK.** `noosphere-mcp` will use `rmcp`, the official Rust SDK (github.com/modelcontextprotocol/rust-sdk), with the `server`, `macros` and `transport-io` features (and `transport-streamable-http-server`, served with `axum`, since build step 2). Checked 16 December 2026: it is maintained, releases roughly weekly and negotiates every protocol version from 2024-11-05 to 2026-07-28. Pin an exact version at least two weeks old when the crate is added; on that date that was 3.12.0. The main alternative, `rust-mcp-sdk` 2.x, supports only the newest protocol version.
 
 The Rust is plumbing. Judging a match, holding the conversation and wording a finding stay with the agents, driven by an ambassador skill.
 
@@ -325,7 +325,7 @@ The ticket-and-pull-request mapping is then one adapter's table, not the mesh's 
 | 6 | A2A peer | signed Agent Cards between factories | intents and findings the peer sends | no; holding stays inside the peer |
 | 7 | Observer | OpenTelemetry spans, CloudEvents | what happened, after the fact | never |
 
-- **Pattern 1** is the baseline for a factory that gives Noosphere nothing but a connector slot. It needs a short AGENTS.md note telling agents when to announce, as much as it needs the server.
+- **Pattern 1** is the baseline for a factory that gives Noosphere nothing but a connector slot. It needs a short AGENTS.md note telling agents when to announce, as much as it needs the server. Built 19 December 2026 (`docs/mcp.md`): `noosphere-mcp --listen` serves Streamable HTTP at `/mcp`, so every agent of the factory reaches the mesh through one endpoint as one participant. A 2026-07-28 client is served without a session, and approval of a send comes back as `input_required`; an older client gets a session, which carries the approval dialog. Off loopback a bearer token is required. `noosphere_replies` collects replies to an intent by its id, the server-minted handle the stateless revision asks for, so an agent can publish without waiting. The server declares a `dev.noosphere/mesh` extension in its capabilities. `integrations/mcp/AGENTS.md` is the note: with no hooks, agents announce before building and check for replies at pauses.
 - **Pattern 2** sees intent earliest and is the one already proven, with OpenRig. One interface covers the others, built as `noosphere_client::queue::WorkQueue`: read the factory's events (or poll them, for a queue without a feed), announce, hold, annotate, release; the work event carries the item's native references. Holding someone else's shared tracker (Linear, Jira) changes their workflow, so there it needs the workspace's consent and annotates by default.
 - **Pattern 4** has the widest reach and sees intent latest. A check run only fires on the first push, so on GitHub alone nothing can hold work before code exists; a comment when an issue is assigned to an agent is the earliest move.
 - **Pattern 5** is the only one where a finding blocks without a person, and only because the factory installs the shim and picks its policy. Every framework surveyed has such a check, with the same answers. Hooks let a call through when the hook fails unless set otherwise, and approval is not exactly once, so holds need idempotency keys. Default to ask, not deny.
@@ -343,7 +343,7 @@ The ticket-and-pull-request mapping is then one adapter's table, not the mesh's 
 **Build order.**
 
 1. The contract first: work events that assume no workflow (above), native references on intents and findings, and the gate's answers. Move the OpenRig adapter onto a work-queue interface. Built 19 December 2026: `noosphere_core::work` and `noosphere_client::queue`.
-2. The MCP server for both revisions, with the AGENTS.md note.
+2. The MCP server for both revisions, with the AGENTS.md note. Built 19 December 2026: `noosphere-mcp --listen`, `noosphere_replies`, the `dev.noosphere/mesh` extension, `integrations/mcp/AGENTS.md`.
 3. Beads and Claude Code agent-team tasks behind the work-queue interface, to find what in it is OpenRig's.
 4. A GitHub App and a Linear agent, annotating by default.
 5. Gate shims for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph.

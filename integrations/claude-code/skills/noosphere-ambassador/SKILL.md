@@ -62,5 +62,6 @@ Answer only from what you know about this session's work, with `noosphere_ask` a
 - `noosphere_inbox`: collect held messages now.
 - `noosphere_recent`: recent messages on the mesh.
 - `noosphere_publish_intent`: announce work that did not go through plan mode.
+- `noosphere_replies`: collect later replies to an intent you published.
 - `noosphere_ask`, `noosphere_finding`: talk to peers.
 - `noosphere_acknowledge`: tell a peer you accepted, declined, or are waiting on them.
