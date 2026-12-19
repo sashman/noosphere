@@ -276,7 +276,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <div class="wrap">
 
 <header class="top">
-  <p class="status">Design brief · 16 December 2026 · first build running, eleven field tests</p>
+  <p class="status">Design brief · 16 December 2026 · first build running, twelve field tests</p>
   <h1>Noosphere</h1>
   <p class="tagline">A mesh where software factories find each other and talk before they build.</p>
   <dl class="facts">
@@ -904,7 +904,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <!-- ───────────── field tests ───────────── -->
 <section id="tests">
   <h2>Nine field tests, nine corrections</h2>
-  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode. Each run exposed the next thing to fix.</p>
+  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode, in run 12 an OpenRig rig. Each run exposed the next thing to fix.</p>
   <div class="stats">
     <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
     <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
@@ -923,6 +923,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><span class="n">9</span><strong>A machine that was away</strong><span>Beauty's node started after Alice had published an intent and a finding for Bob. It caught up within a second, before Bob joined; when he joined he got both, the plan fetched from prime. A restart delivered nothing twice.</span><span class="led">A session that joins after a catch-up is checked against what its node holds.</span></li>
     <li><span class="n">10</span><strong>Two org nodes</strong><span>One org node on each machine, each person's node linked to its own. An intent and its plan crossed both org nodes in about 40 ms, nothing looped, and an org node that restarted had caught up in 0.5 s. A node restarted within a poll of a push delivered one message twice.</span><span class="led">A node that links in is linked back at once; each node's store is kept on disk.</span></li>
     <li><span class="n">11</span><strong>An opencode session</strong><span>Woken by Bob's intent, Carol's opencode session found the clash and drafted a finding without sending it. opencode asked before the send; rejected, nothing left. Her plan was held at the switch to build, and Bob's ambassador stopped it in 9.7 s, before any edit.</span><span class="led">The session-start note now goes only with the first message.</span></li>
+    <li><span class="n">12</span><strong>An OpenRig rig</strong><span>A rig of an ambassador seat, a builder and a terminal joined as one participant. New ticket FT-7 was held within a second, before the builder claimed it. The ambassador announced it once the person approved; Bob's ambassador said to reuse his retry library in 8.5 s, and the rig's ambassador noted that for the builder and parked the work on the person, who decided. Found: OpenRig's human seat is <code>human@host</code>, not a terminal seat.</span></li>
   </ol>
 </section>
 
@@ -1043,7 +1044,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <div class="build">
     <div class="now">
       <span class="tag">Built</span>
-      <h3>Claude Code, Codex and opencode sessions, across machines</h3>
+      <h3>Claude Code, Codex and opencode sessions and OpenRig rigs, across machines</h3>
       <ul>
         <li>The node: presence, relevance stages 1 to 3, two queues per participant, and a record of who has seen each message.</li>
         <li>The MCP adapter: seven tools, with every send approved in a dialog.</li>
@@ -1060,13 +1061,14 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Org nodes linked to each other, so people can link to the nearest.</li>
         <li>Each node's message store on disk, so a restart never delivers a message twice.</li>
         <li>A harness adapter contract, capabilities in presence, and opencode as a session.</li>
+        <li>An OpenRig rig as one participant: new work held while its ambassador seat asks the mesh, mesh messages raised as work items, sends approved by the person.</li>
       </ul>
     </div>
     <div>
       <span class="tag">Waiting</span>
       <h3>Built up from there</h3>
       <ul>
-        <li>OpenRig adapter, with a designated ambassador seat in the rig. Designed, not built: the rig joins as one participant, announces pieces of work rather than queue items, holds new work as a held work item, takes messages into the ambassador seat's inbox, and asks for approval on a human seat.</li>
+        <li>An OpenRig human address per person, not per machine; a rig on a remote OpenRig host.</li>
         <li>Cursor and pi adapters; opencode as an ambassador engine.</li>
         <li>More factory patterns joining the same mesh.</li>
         <li>Org observer.</li>
@@ -1105,7 +1107,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 11.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 12.</footer>
 </div>
 
 <script>

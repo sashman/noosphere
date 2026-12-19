@@ -24,6 +24,9 @@ pub enum Plans {
     /// which holds for replies; nothing enforces that it does.
     #[default]
     Tool,
+    /// A factory of many agents announces pieces of its work, read from its
+    /// own queue (an OpenRig rig's work items), and holds the work item.
+    Work,
 }
 
 /// How the human approves what the session sends to the mesh.
@@ -35,6 +38,10 @@ pub enum Approval {
     /// The harness's own permission prompt asks; a person can turn it off
     /// (an auto-approve mode), so this is weaker than a dialog.
     Permission,
+    /// A person on a human seat of the factory approves each send (an
+    /// OpenRig rig). The factory's records show who approved, but its
+    /// seats are not kept apart, so a seat could act as the human.
+    HumanSeat,
     /// Nothing asks: the session sends on its own, or cannot send.
     #[default]
     None,
@@ -62,6 +69,9 @@ impl Harness {
             "claude-code" => (Plans::Hook, true, true, Approval::Dialog),
             "codex" => (Plans::Tool, true, true, Approval::Dialog),
             "opencode" => (Plans::Hook, true, true, Approval::Permission),
+            // Mesh messages never start a worker's turn in a rig: they go to
+            // the ambassador seat as work items, so there is no turn to guard.
+            "openrig" => (Plans::Work, true, false, Approval::HumanSeat),
             _ => return None,
         };
         Some(Self {
@@ -78,17 +88,21 @@ impl Harness {
         let plans = match self.plans {
             Plans::Hook => "plans held by a hook",
             Plans::Tool => "plans announced by the agent",
+            Plans::Work => "pieces of work announced and held from the rig's queue",
         };
         let approval = match self.approval {
             Approval::Dialog => "sends approved in a dialog",
             Approval::Permission => "sends approved by the harness's permission prompt",
+            Approval::HumanSeat => "sends approved on a human seat",
             Approval::None => "sends not approved",
         };
         let mut parts = vec![plans, approval];
         if !self.wake {
             parts.push("not woken when idle");
         }
-        if !self.guard {
+        // A rig's mesh traffic never starts a worker's turn, so it has none
+        // to guard.
+        if !self.guard && self.plans != Plans::Work {
             parts.push("woken turns not guarded");
         }
         format!("{} ({})", self.name, parts.join(", "))
@@ -106,6 +120,12 @@ mod tests {
         assert!(Harness::builtin("unknown").is_none());
         let v = serde_json::to_value(&oc).unwrap();
         assert_eq!(v["approval"], "permission");
+        let rig = Harness::builtin("openrig").unwrap();
+        let v = serde_json::to_value(&rig).unwrap();
+        assert_eq!(
+            (v["plans"].as_str(), v["approval"].as_str()),
+            (Some("work"), Some("human-seat"))
+        );
         // A spec a project declares may leave fields out.
         let h: Harness = serde_json::from_str(r#"{"name":"pi","plans":"tool"}"#).unwrap();
         assert_eq!(h.approval, Approval::None);

@@ -1,0 +1,36 @@
+name: noosphere-ambassador
+version: "1.0"
+description: >
+  Speaks for the rig on the Noosphere mesh. Takes the work items `noosphere rig`
+  raises (new work to announce, messages from the mesh), answers through the
+  Noosphere MCP tools, and passes what matters to the seats that own the work.
+
+defaults:
+  runtime: claude-code
+
+profiles:
+  default:
+    uses:
+      skills: []
+      guidance: []
+      subagents: []
+      plugins: []
+      runtime_resources: [activity]
+
+resources:
+  guidance:
+    - id: role
+      path: guidance/role.md
+  runtime_resources:
+    - id: activity
+      path: runtime/claude-activity-hooks.json
+      runtime: claude-code
+      type: claude_activity_hooks
+
+startup:
+  files:
+    - path: guidance/role.md
+      orientation: role
+      delivery_hint: send_text
+      required: true
+  actions: []

@@ -3,6 +3,7 @@
 
 mod ambassador;
 mod hook;
+mod rig;
 
 use std::path::PathBuf;
 
@@ -164,6 +165,11 @@ enum Command {
     /// intent and ask with a headless Claude Code run, replies, and leaves
     /// notes for the human's session. Runs until stopped.
     Ambassador,
+    /// Speaks for an OpenRig rig: raises new work and mesh messages with
+    /// the rig's ambassador seat as work items, and holds new work while
+    /// the seat asks the mesh. Needs an "openrig" section in
+    /// .noosphere.json. Runs until stopped.
+    Rig,
     /// Runs as a Claude Code or Codex hook. Reads the hook input on stdin.
     Hook {
         #[arg(value_enum)]
@@ -176,15 +182,20 @@ enum Command {
 
 impl Cli {
     fn project(&self) -> Result<ProjectConfig> {
+        self.project_found().map(|(_, cfg)| cfg)
+    }
+
+    /// The project's config and the file it came from.
+    fn project_found(&self) -> Result<(PathBuf, ProjectConfig)> {
         let dir = match &self.project {
             Some(p) => p.clone(),
             None => std::env::current_dir()?,
         };
-        let (_, mut cfg) = ProjectConfig::find(&dir)?;
+        let (file, mut cfg) = ProjectConfig::find(&dir)?;
         if let Some(s) = &self.socket {
             cfg.socket = Some(s.clone());
         }
-        Ok(cfg)
+        Ok((file, cfg))
     }
 
     fn socket(&self) -> PathBuf {
@@ -212,6 +223,10 @@ async fn main() -> Result<()> {
             return run_node(cli.socket(), org.as_deref(), links.clone()).await;
         }
         Command::Ambassador => return run_ambassador(&cli).await,
+        Command::Rig => {
+            let (file, project) = cli.project_found()?;
+            return rig::run(file, project).await;
+        }
         Command::Identity { links } => {
             let path = links.key_path();
             let key = NodeKey::load_or_create(&path)
@@ -394,7 +409,8 @@ async fn main() -> Result<()> {
         Command::Node { .. }
         | Command::Identity { .. }
         | Command::Hook { .. }
-        | Command::Ambassador => unreachable!(),
+        | Command::Ambassador
+        | Command::Rig => unreachable!(),
     }
     Ok(())
 }

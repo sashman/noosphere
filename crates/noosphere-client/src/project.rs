@@ -45,6 +45,10 @@ pub struct ProjectConfig {
     /// or to correct one. Overrides the built-in spec when set.
     #[serde(default)]
     pub harness: Option<noosphere_core::Harness>,
+    /// Set when this participant is an OpenRig rig, speaking through an
+    /// ambassador seat (`noosphere rig`).
+    #[serde(default)]
+    pub openrig: Option<crate::openrig::RigConfig>,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

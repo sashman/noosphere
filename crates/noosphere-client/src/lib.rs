@@ -3,6 +3,7 @@
 //! delivered messages into text for an agent session.
 
 pub mod format;
+pub mod openrig;
 pub mod project;
 pub mod topics;
 

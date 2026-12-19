@@ -36,6 +36,8 @@ struct Args {
 #[derive(Clone)]
 struct Mesh {
     project: Result<ProjectConfig, String>,
+    /// The folder holding `.noosphere.json`.
+    dir: PathBuf,
 }
 
 type Out = Result<String, String>;
@@ -150,9 +152,18 @@ impl Mesh {
         answers: Option<rmcp::model::InputResponses>,
         what: &str,
     ) -> Result<Option<CallToolResponse>, String> {
-        let (_, _, sends) = self.conn().await?;
+        let (_, project, sends) = self.conn().await?;
         if sends == SessionSends::Allow {
             return Ok(None);
+        }
+        // A rig with a human seat asks there: nobody watches the ambassador
+        // seat's terminal for a dialog.
+        if let Some(rig) = &project.openrig
+            && let Some(human) = &rig.human
+        {
+            return noosphere_client::openrig::approve_on_human_seat(rig, human, &self.dir, what)
+                .await
+                .map(|()| None);
         }
         if harness_approves(&ctx.peer) {
             return Ok(None);
@@ -750,13 +761,19 @@ async fn main() -> anyhow::Result<()> {
         .or_else(|| std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from))
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let project = ProjectConfig::find(&dir)
-        .map(|(_, p)| p)
-        .map_err(|e| e.to_string());
+    let found = ProjectConfig::find(&dir).map_err(|e| e.to_string());
+    let dir = found
+        .as_ref()
+        .ok()
+        .and_then(|(f, _)| f.parent().map(PathBuf::from))
+        .unwrap_or(dir);
+    let project = found.map(|(_, p)| p);
     if let Err(e) = &project {
         tracing::warn!("{e}");
     }
-    let service = Mesh { project }.serve(rmcp::transport::stdio()).await?;
+    let service = Mesh { project, dir }
+        .serve(rmcp::transport::stdio())
+        .await?;
     service.waiting().await?;
     Ok(())
 }
