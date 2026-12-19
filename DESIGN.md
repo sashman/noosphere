@@ -188,8 +188,8 @@ Rust from the start, modular enough that only the outer pieces know what environ
 | `noosphere-core` | Envelope, category definitions, identity types. No I/O. |
 | `noosphere-transport` | A trait for carrying messages. A Unix socket for everything on one machine, and TCP for links between nodes. |
 | `noosphere-node` | Holds presence and routes messages, and links to nodes on other machines: node keys, the trust list, signed envelopes, the org node and fetching plans on a match. Storage, the relevance check and the identity source each sit behind a trait. |
-| `noosphere-mcp` | The adapter a Claude Code or Codex session connects to, exposing the mesh as tools. |
-| `noosphere-cli` | The `noosphere` command: runs the node, lets a person inspect the mesh, runs the headless ambassador, and acts as the Claude Code and Codex hooks. |
+| `noosphere-mcp` | The MCP server a Claude Code, Codex or opencode session connects to, exposing the mesh as tools. |
+| `noosphere-cli` | The `noosphere` command: runs the node, lets a person inspect the mesh, runs the headless ambassador, and acts as the Claude Code and Codex hooks and as the handlers the opencode plugin calls. |
 | `noosphere-client` | Client side shared by the CLI and the MCP server: finding a project's `.noosphere.json`, talking to the node, formatting messages for a session. Added during the first build so both binaries stay thin. |
 
 **MCP SDK.** `noosphere-mcp` will use `rmcp`, the official Rust SDK (github.com/modelcontextprotocol/rust-sdk), with the `server`, `macros` and `transport-io` features. Checked 16 December 2026: it is maintained, releases roughly weekly and negotiates every protocol version from 2024-11-05 to 2026-07-28. Pin an exact version at least two weeks old when the crate is added; on that date that was 3.12.0. The main alternative, `rust-mcp-sdk` 2.x, supports only the newest protocol version.
@@ -222,6 +222,46 @@ Codex hooks take the same JSON as Claude Code's, so most handlers are shared. Th
 - **The guard works the same.** Codex calls its shell `Bash` and its edits `apply_patch`; both were refused in a woken turn, in the workspace-write sandbox and with sandbox and approvals bypassed. A woken Codex turn cannot read files either, since it reads through the shell.
 - **A reduced environment for MCP servers.** Codex starts them without `XDG_RUNTIME_DIR`, so setup names the node's socket in the server's environment.
 - **Approval works, with a narrower schema.** Codex speaks MCP 2025-06-18 and shows the server's form in the TUI. It refuses a form whose schema carries a `title` (and treats that as declined, so the send failed closed); the form now has only `type`, `properties` and `required`.
+
+## Harness adapters
+
+A harness is the coding agent a session runs in. The node, the protocol and the `noosphere` command do not depend on it: a participant is an id and a presence, whatever runs it. What differs is how well a harness can take part, so each one gets an adapter. Decided 19 December 2026, after looking at how Ninox (a Rust cockpit for fleets of coding agents) handles several harnesses: harnesses are described as data, and delivery falls back step by step.
+
+**The contract.** An adapter does five jobs. Each has a fallback for a harness that cannot do it natively.
+
+| Job | Native | Fallback |
+|---|---|---|
+| Announce a plan | A hook publishes the plan as an intent and holds it before it runs | The rules tell the agent to call `noosphere_publish_intent`, which holds for replies itself |
+| Deliver at pause points | Hooks add held messages to the prompt, and hand them over when a turn ends | The rules tell the agent to check `noosphere_inbox` |
+| Wake an idle session | The harness starts a turn itself (`asyncRewake`, `codex queue`, an API call) | A pane manager such as herdr types into the session (not built into an adapter yet) |
+| Approval the agent cannot skip | The MCP server's dialog, which no permission mode answers | The harness's own permission prompt asks before each sending tool, and sends are refused in a turn the mesh started |
+| Ambassador engine | A headless run of the harness, read-only, with a fixed answer shape | Another harness's engine (`claude` or `codex`) |
+
+A guard, which refuses edits and commands in a turn the human did not start, goes with waking: a harness that can be woken needs a way to refuse a tool call.
+
+**Adapters call the same handlers.** Every adapter runs `noosphere hook <event> --agent <harness>` with the same JSON input, whether the harness runs it as a hook (Claude Code, Codex) or a plugin translates the harness's own events (opencode). The handlers differ by harness only where the harness does: the session's first message, which tools count as reading, and what a stopped plan does.
+
+**Capabilities in presence.** A session declares its harness in its presence: the name, how plans reach the mesh (`hook` or `tool`), whether it is woken when idle, whether a woken turn is guarded, and how sends are approved (`dialog`, `permission` or `none`). `noosphere participants` shows it under each participant. The hooks declare it from `--agent`, and the MCP server from `NOOSPHERE_HARNESS`, which each adapter's setup sets. A join that names no harness (the `noosphere` command, the headless ambassador) keeps the one the session declared. Built-in specs cover Claude Code, Codex and opencode. For a harness without one, a project declares its own under `harness` in `.noosphere.json`, and that also overrides a built-in spec. Nothing acts on the declaration yet; a sender could, for example, wait longer for a peer whose replies need a human.
+
+**Other harnesses.** Checked or researched 19 December 2026; only opencode has an adapter.
+
+- **opencode:** an adapter, below.
+- **Cursor** has MCP and agent hooks. Whether a hook can add text to the conversation, and whether its MCP client shows elicitation dialogs, decide how much falls back. Not tried.
+- **pi** has no MCP and deliberately few hooks; an adapter would be a pi extension calling the `noosphere` command, with the rules in AGENTS.md. Not tried.
+- **ACP** (Agent Client Protocol) drives a harness over JSON-RPC on stdio: new and resumed sessions, prompts, permission requests and mode changes. opencode speaks it (`opencode acp`). If enough harnesses do, ACP could carry delivery and waking for all of them, leaving per-harness code only for plan hooks and approval. Not built; a session run over ACP has no terminal for its human, so it suits an orchestrator more than a person's own session.
+
+### opencode integration
+
+`integrations/opencode/setup-project.sh` sets a project up for opencode, inside the project only: `opencode.json` registers the MCP server and makes every sending tool `ask`, `.opencode/plugins/noosphere.js` is the adapter, and the ambassador rules are appended to `AGENTS.md`. Nothing is written to `~/.config/opencode`. Written against opencode 1.19.6 and its plugin API 1.x; opencode's documentation now describes a different plugin API (`Plugin.define`), which the installed version does not use.
+
+What the plugin does with opencode's events, checked on 1.19.6:
+
+- **Delivery.** `chat.message` fires before the human's message goes to the model, and the plugin adds the session-start note and held messages to it as parts the model sees but the human did not type (`synthetic`).
+- **Plans.** opencode's plan agent ends without a tool call, so nothing can hold it as `ExitPlanMode` is held. Instead, when a message goes to another agent after the plan agent, the plugin takes the plan agent's last answer as the plan and runs `pre-plan` before the message goes on, holding it up to the wait window. opencode cannot refuse the switch, so a reply that stops the plan is put in front of the build turn with the human's message, and the guard refuses edits and commands until their next message.
+- **Waking.** When the session goes idle (`session.idle`), the plugin runs `stop`, and starts a new turn with what it returns, or else starts `watch`, which exits with code 2 when something arrives, as in Claude Code. The plugin starts the turn with `client.session.promptAsync`. What the plugin sends opens with `[noosphere]`, so it is not taken for the human's turn.
+- **The guard.** `tool.execute.before` runs `guard`; throwing refuses the call, and the model sees the reason. opencode names its tools in lower case (`read`, `edit`, `bash`) and MCP tools `<server>_<tool>`.
+- **Approval.** opencode 1.19.6 does not offer MCP elicitation to servers (its `initialize` declares only `roots`), so the dialog cannot be shown and the sending tools would fail closed. Setup instead makes each sending tool `ask` in opencode's own permissions, and sets `NOOSPHERE_APPROVAL=permission` for the MCP server, which then accepts a send from a client that cannot show the dialog. That is weaker: a person can approve permissions automatically (`opencode run --auto`, or "always" in the prompt). So in a turn the mesh started, the guard refuses sending tools too; the session drafts what it would send.
+- **Ambassador engine.** Not built: the headless ambassador still judges with Claude Code or Codex.
 
 ## Headless ambassador
 
@@ -389,6 +429,14 @@ Across an org node, the participant lists lag by up to two polls (5 seconds each
 - **An org node restarts.** Org-a stopped, Bob published (org-b held it), and org-a restarted. It caught up from org-b and passed the intent on; Alice had it, plan fetched, 0.5 seconds after the restart. The first run failed here: org-b's own link to beauty, which had restarted a minute before, was still waiting out its backoff, so org-b could not fetch the plan, and Alice got the intent without it. A node that links in now cuts that wait short.
 - **One repeat.** Bob was given Alice's earlier intent a second time after beauty's node restarted, because the node had stopped within 5 seconds of the push, before its next poll moved its cursor, and its store is in memory. Org-a took one message in twice for the same reason, harmlessly. Keeping a node's store on disk would close this; it is now kept there (`node-key.messages.jsonl`), and a test restarts a node between a collected and an uncollected intent and checks only the second is delivered.
 
+**11. An opencode session (19 December 2026).** One machine, one scratch node. Carol on opencode 1.19.6 with the adapter, run headless (`opencode serve`) and driven through its HTTP API, with a free hosted model (`opencode/deepseek-v4.1-flash-free`) and only made-up demo files; Bob as the `noosphere` command and his headless ambassador (Claude Code, Sonnet).
+
+- **Joining.** Carol's first message carried the session-start note; the model said it was on the mesh and how its plans would be announced. `noosphere participants` showed `opencode (plans held by a hook, sends approved by the harness's permission prompt)`.
+- **Waking.** With Carol idle, Bob announced retries on `POST /charges`. The watcher woke her session within half a minute, and it called only `noosphere_status` and `noosphere_recent`, found the incompatibility (her service needs an Idempotency-Key on resent POSTs), and drafted a finding without sending it, saying sends are refused in a turn the mesh started.
+- **Approval.** Told to send it, the session called `noosphere_finding` and opencode asked. Rejected, the call failed and nothing reached Bob; approved, Bob's inbox had the finding.
+- **A plan held.** Carol's plan agent planned renaming the header to `X-Request-Id` and refusing the old one. When the next message went to the build agent, the plugin published the plan and held it; Bob's ambassador answered in 9.7 seconds ($0.04) with an incompatibility finding. The finding went in front of the build turn, the session told its human and recommended a deprecation window, and made no edits. Afterwards the guard refused `edit`, `bash` and `noosphere_finding` and allowed `read` and `noosphere_inbox` until the next message.
+- **Fixed after the run.** The session-start note was added to every message, not only the first; and the plan's summary kept its `**` marks.
+
 ## First build
 
 Two plain Claude Code sessions on one machine.
@@ -402,7 +450,7 @@ Two plain Claude Code sessions on one machine.
 Left for later, built up from the base case:
 
 - OpenRig adapter with a designated ambassador seat.
-- Other factory patterns. (Codex, as a session and as an ambassador engine, was added after field test 5.)
+- Other factory patterns. (Codex, as a session and as an ambassador engine, was added after field test 5; opencode, as a session, in field test 11, with the harness adapter contract.)
 - Org observer.
 - Feedback tuning of the filters.
 - More than one machine (linked nodes, after field test 6), then many people's machines through an org node (field test 8), then several org nodes linked to each other (field test 10), then a cluster.

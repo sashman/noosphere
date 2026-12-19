@@ -55,6 +55,7 @@ async fn join(dialer: &MemoryDialer, who: &str, participate: bool) -> C {
                 repos: vec![],
                 uses: vec![],
                 owner: None,
+                harness: None,
             },
             layers,
         })
@@ -534,6 +535,38 @@ async fn ambassador_takes_the_front_door() {
 }
 
 /// Peeking waits for messages like collecting does, but leaves them held.
+#[tokio::test]
+async fn a_join_without_a_harness_keeps_the_one_declared() {
+    let dialer = start().await;
+    let mut c = Client::connect(&dialer).await.unwrap();
+    let presence = |harness| Presence {
+        name: "Carol's session".into(),
+        purpose: None,
+        repos: vec![],
+        uses: vec![],
+        owner: None,
+        harness,
+    };
+    let join = |presence| Request::Join {
+        participant: pid("carol"),
+        presence,
+        layers: Layers::new(),
+    };
+    let listed = |r: Response| match r {
+        Response::Participants { items } => items[0].presence.harness.clone(),
+        other => panic!("{other:?}"),
+    };
+    let oc = noosphere_core::Harness::builtin("opencode");
+    c.request(join(presence(oc.clone()))).await.unwrap();
+    // The ambassador or the CLI joins again, knowing no harness.
+    c.request(join(presence(None))).await.unwrap();
+    assert_eq!(listed(c.request(Request::Participants).await.unwrap()), oc);
+    // A session in another harness replaces it.
+    let cc = noosphere_core::Harness::builtin("claude-code");
+    c.request(join(presence(cc.clone()))).await.unwrap();
+    assert_eq!(listed(c.request(Request::Participants).await.unwrap()), cc);
+}
+
 #[tokio::test]
 async fn peek_leaves_messages_held() {
     let dialer = start().await;

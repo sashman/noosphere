@@ -33,6 +33,10 @@ pub struct Presence {
     /// The person who owns it, if they choose to say.
     #[serde(default)]
     pub owner: Option<String>,
+    /// The harness its session runs in and what that can do. A join that
+    /// leaves it out keeps the one already known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<crate::Harness>,
 }
 
 impl Body for Presence {

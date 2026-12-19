@@ -178,6 +178,7 @@ async fn join_with(
                 repos: vec![],
                 uses: vec![],
                 owner: None,
+                harness: None,
             },
             layers: Layers::new().with(
                 Layer::Instance,

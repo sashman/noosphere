@@ -1,0 +1,22 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "noosphere": {
+      "type": "local",
+      "command": ["NOOSPHERE_MCP_BIN", "--project", "PROJECT_DIR"],
+      "environment": {
+        "NOOSPHERE_SOCKET": "NODE_SOCKET",
+        "NOOSPHERE_HARNESS": "opencode",
+        "NOOSPHERE_APPROVAL": "permission"
+      },
+      "enabled": true,
+      "timeout": 120000
+    }
+  },
+  "permission": {
+    "noosphere_noosphere_publish_intent": "ask",
+    "noosphere_noosphere_ask": "ask",
+    "noosphere_noosphere_finding": "ask",
+    "noosphere_noosphere_acknowledge": "ask"
+  }
+}

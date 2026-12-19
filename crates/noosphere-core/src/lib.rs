@@ -7,6 +7,7 @@ pub mod body;
 pub mod category;
 pub mod config;
 pub mod envelope;
+pub mod harness;
 pub mod id;
 
 pub use body::{
@@ -18,4 +19,5 @@ pub use config::{
     Config, Layer, Layers, PartialConfig, Resolved, SessionSends, SharePlans, WokenTurn,
 };
 pub use envelope::{Envelope, Header, Recipient};
+pub use harness::Harness;
 pub use id::{CategoryId, IdError, MessageId, ParticipantId};

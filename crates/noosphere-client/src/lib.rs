@@ -104,6 +104,32 @@ pub async fn call(client: &mut Client<UnixStream>, req: Request) -> Result<Respo
     }
 }
 
+static HARNESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Names the harness this process runs for, so joins declare it. The hooks
+/// set it from `--agent`; the MCP server from `NOOSPHERE_HARNESS`. A process
+/// that never sets it (the CLI, the ambassador) declares none, and the node
+/// keeps what the session declared.
+pub fn set_harness(name: &str) {
+    let _ = HARNESS.set(name.to_owned());
+}
+
+fn harness_for(project: &ProjectConfig) -> Option<noosphere_core::Harness> {
+    let name = HARNESS.get()?;
+    match &project.harness {
+        Some(h) if h.name == *name || h.name.is_empty() => Some(noosphere_core::Harness {
+            name: name.clone(),
+            ..h.clone()
+        }),
+        _ => noosphere_core::Harness::builtin(name).or_else(|| {
+            Some(noosphere_core::Harness {
+                name: name.clone(),
+                ..Default::default()
+            })
+        }),
+    }
+}
+
 impl Connection {
     pub async fn open(project: &ProjectConfig) -> Result<Self, ClientError> {
         Ok(Self {
@@ -132,6 +158,7 @@ impl Connection {
                     repos: project.repo.iter().cloned().collect(),
                     uses: project.uses.clone(),
                     owner: project.owner.clone(),
+                    harness: harness_for(project),
                 },
                 layers,
             })

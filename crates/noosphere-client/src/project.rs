@@ -41,6 +41,10 @@ pub struct ProjectConfig {
     /// match on while the plan stays here.
     #[serde(default)]
     pub topics: crate::topics::TopicsFrom,
+    /// What this project's harness can do, for one without a built-in spec
+    /// or to correct one. Overrides the built-in spec when set.
+    #[serde(default)]
+    pub harness: Option<noosphere_core::Harness>,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

@@ -2,7 +2,8 @@
   "mcpServers": {
     "noosphere": {
       "command": "NOOSPHERE_MCP_BIN",
-      "args": ["--project", "PROJECT_DIR"]
+      "args": ["--project", "PROJECT_DIR"],
+      "env": { "NOOSPHERE_HARNESS": "claude-code" }
     }
   }
 }

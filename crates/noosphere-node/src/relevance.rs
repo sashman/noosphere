@@ -403,6 +403,7 @@ mod tests {
             repos: repos.iter().map(|s| s.to_string()).collect(),
             uses: vec![],
             owner: None,
+            harness: None,
         }
     }
 

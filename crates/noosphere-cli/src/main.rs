@@ -266,6 +266,9 @@ async fn main() -> Result<()> {
                             ago(p.joined_at_ms),
                             p.held
                         );
+                        if let Some(h) = &p.presence.harness {
+                            println!("{:<id_w$}  {}", "", h.describe());
+                        }
                     }
                 }
             }

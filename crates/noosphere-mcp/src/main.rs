@@ -154,6 +154,9 @@ impl Mesh {
         if sends == SessionSends::Allow {
             return Ok(None);
         }
+        if harness_approves(&ctx.peer) {
+            return Ok(None);
+        }
         let modern = ctx
             .protocol_version()
             .is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
@@ -444,6 +447,20 @@ async fn approve(peer: &Peer<RoleServer>, sends: SessionSends, what: &str) -> Re
     }
 }
 
+/// Whether the harness's own permission prompt stands in for the dialog: it
+/// does only for a client that cannot show the dialog, and only when the
+/// adapter's setup says the harness asks before each send
+/// (`NOOSPHERE_APPROVAL=permission`, set for opencode, whose project config
+/// makes every sending tool "ask"). Weaker than the dialog, since a person
+/// can turn the prompt off; the adapter's guard therefore refuses sends in
+/// a turn the mesh started.
+fn harness_approves(peer: &Peer<RoleServer>) -> bool {
+    std::env::var("NOOSPHERE_APPROVAL").is_ok_and(|v| v == "permission")
+        && !peer
+            .supported_elicitation_modes()
+            .contains(&rmcp::service::ElicitationMode::Form)
+}
+
 fn approval_failed(e: ElicitationError) -> String {
     match e {
         ElicitationError::CapabilityNotSupported => "Not sent: session-sends is \"ask\", and this client cannot show the approval dialog. Tell the human; they can set \"session-sends\": \"allow\" in .noosphere.json.".into(),
@@ -724,6 +741,9 @@ async fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
         )
         .init();
+    if let Ok(h) = std::env::var("NOOSPHERE_HARNESS") {
+        noosphere_client::set_harness(&h);
+    }
     let args = Args::parse();
     let dir = args
         .project

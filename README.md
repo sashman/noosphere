@@ -26,7 +26,7 @@ cargo test --workspace
 
 ## Try it
 
-The field tests in DESIGN.md used a local demo (not in this repo): Alice and Bob on Claude Code, and Carol on Codex. To wire up another project, write its `.noosphere.json` and run `integrations/claude-code/setup-project.sh <project>` for Claude Code or `integrations/codex/setup-project.sh <project>` for Codex. List the repos the project depends on under `uses`, so changes announced there reach it.
+The field tests in DESIGN.md used a local demo (not in this repo): Alice and Bob on Claude Code, and Carol on Codex. To wire up another project, write its `.noosphere.json` and run `integrations/claude-code/setup-project.sh <project>` for Claude Code or `integrations/codex/setup-project.sh <project>` for Codex, or `integrations/opencode/setup-project.sh <project>` for opencode (1.x). Each session says in its presence which harness it runs in and what that can do; `noosphere participants` shows it. See "Harness adapters" in DESIGN.md. List the repos the project depends on under `uses`, so changes announced there reach it.
 
 To link machines, give each node an identity and a shared list of trusted nodes. `noosphere identity --name NODE --person PERSON` makes the node's key pair (in `~/.config/noosphere/node-key`) and prints its line; collect every node's line in `~/.config/noosphere/trusted-nodes` on each machine (`noosphere identity --hub …` adds `org` to an org node's line). Then run an org node and link each person's node to it:
 

@@ -276,7 +276,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <div class="wrap">
 
 <header class="top">
-  <p class="status">Design brief · 16 December 2026 · first build running, five field tests</p>
+  <p class="status">Design brief · 16 December 2026 · first build running, eleven field tests</p>
   <h1>Noosphere</h1>
   <p class="tagline">A mesh where software factories find each other and talk before they build.</p>
   <dl class="facts">
@@ -297,6 +297,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><a href="#delivery">Delivery</a></li>
     <li><a href="#approval">Approval</a></li>
     <li><a href="#codex">Codex</a></li>
+    <li><a href="#harnesses">Any harness</a></li>
     <li><a href="#linked">Many people</a></li>
     <li><a href="#disclosure">What leaves a machine</a></li>
     <li><a href="#tests">Field tests</a></li>
@@ -794,6 +795,20 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   </ol>
 </section>
 
+<!-- ───────────── harnesses ───────────── -->
+<section id="harnesses">
+  <h2>Any harness, through an adapter</h2>
+  <p class="lede">The node and the protocol do not know which coding agent a session runs in. Each harness gets an adapter that does five jobs, and each job has a fallback for a harness that cannot do it. Every adapter calls the same handlers with the same input, whether the harness runs them as hooks or a plugin translates its own events. A session says in its presence which harness it runs in and what that can do.</p>
+  <ol class="tests">
+    <li><span class="n">1</span><strong>Announce a plan</strong><span>A hook publishes the plan and holds it before it runs. opencode's plan agent ends without a tool call, so its plugin holds the plan when the session switches from the plan agent to build.</span><span class="led">Fallback: the rules tell the agent to call <span class="mono">noosphere_publish_intent</span>, as in Codex.</span></li>
+    <li><span class="n">2</span><strong>Deliver at pause points</strong><span>Held messages are added to the human's next message, and handed over when a turn ends.</span><span class="led">Fallback: the agent checks its inbox when its rules say to.</span></li>
+    <li><span class="n">3</span><strong>Wake an idle session</strong><span>The harness starts a turn itself: an async hook in Claude Code, <span class="mono">codex queue</span>, an API call from opencode's plugin. A guard keeps that turn to reading and reporting.</span><span class="led">Fallback: a pane manager such as herdr types into the session.</span></li>
+    <li><span class="n">4</span><strong>Approval the agent cannot skip</strong><span>The MCP server's own dialog. opencode 1.19.6 cannot show it, so its own permission prompt asks before each send, and a turn the mesh started may not send at all.</span><span class="led">Weaker, since a person can approve automatically; the presence says so.</span></li>
+    <li><span class="n">5</span><strong>Ambassador engine</strong><span>A headless, read-only run of the harness with a fixed answer shape: Claude Code or Codex today.</span><span class="led">Fallback: another harness's engine.</span></li>
+  </ol>
+  <p><strong>opencode, field test 11.</strong> Carol's opencode session was woken by Bob's intent and drafted a finding without sending it. Sent on her say-so, opencode asked first; rejected, nothing left. Her plan was held at the switch to build, Bob's ambassador answered in 9.7 s, and the session stopped before any edit. Cursor and pi are next to try; ACP, which opencode also speaks, could one day carry delivery and waking for every harness that does.</p>
+</section>
+
 <!-- ───────────── linked ───────────── -->
 <section id="linked">
   <h2>Many people, one org node</h2>
@@ -889,7 +904,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <!-- ───────────── field tests ───────────── -->
 <section id="tests">
   <h2>Nine field tests, nine corrections</h2>
-  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node. Each run exposed the next thing to fix.</p>
+  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode. Each run exposed the next thing to fix.</p>
   <div class="stats">
     <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
     <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
@@ -906,6 +921,8 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><span class="n">7</span><strong>Two machines</strong><span>Bob's plan on beauty was stopped by findings from both machines. His decline of Alice's finding crossed to prime and woke her idle session. Then Alice's ambassador sent the declined finding again on Bob's revised plan, and stopped it a second time.</span><span class="led">The ambassador now reads what it already said and how it was answered.</span></li>
     <li><span class="n">8</span><strong>Three people and an org node</strong><span>Each person's node linked only to the org node, one of them in a container. Plans reached only the machines where someone matched; an unrelated plan never left beauty. Carol's Codex ambassador caught the conflict 1 time in 2. Live, Bob's real session was stopped with findings from both ambassadors within 6.5 s of publishing.</span><span class="led">A plan's paths no longer pick up words like <span class="mono">4xx/5xx</span>.</span></li>
     <li><span class="n">9</span><strong>A machine that was away</strong><span>Beauty's node started after Alice had published an intent and a finding for Bob. It caught up within a second, before Bob joined; when he joined he got both, the plan fetched from prime. A restart delivered nothing twice.</span><span class="led">A session that joins after a catch-up is checked against what its node holds.</span></li>
+    <li><span class="n">10</span><strong>Two org nodes</strong><span>One org node on each machine, each person's node linked to its own. An intent and its plan crossed both org nodes in about 40 ms, nothing looped, and an org node that restarted had caught up in 0.5 s. A node restarted within a poll of a push delivered one message twice.</span><span class="led">A node that links in is linked back at once; each node's store is kept on disk.</span></li>
+    <li><span class="n">11</span><strong>An opencode session</strong><span>Woken by Bob's intent, Carol's opencode session found the clash and drafted a finding without sending it. opencode asked before the send; rejected, nothing left. Her plan was held at the switch to build, and Bob's ambassador stopped it in 9.7 s, before any edit.</span><span class="led">The session-start note now goes only with the first message.</span></li>
   </ol>
 </section>
 
@@ -1026,7 +1043,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <div class="build">
     <div class="now">
       <span class="tag">Built</span>
-      <h3>Claude Code and Codex sessions, across machines</h3>
+      <h3>Claude Code, Codex and opencode sessions, across machines</h3>
       <ul>
         <li>The node: presence, relevance stages 1 to 3, two queues per participant, and a record of who has seen each message.</li>
         <li>The MCP adapter: seven tools, with every send approved in a dialog.</li>
@@ -1042,6 +1059,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Catch-up for machines that were away, with each node's log kept on disk.</li>
         <li>Org nodes linked to each other, so people can link to the nearest.</li>
         <li>Each node's message store on disk, so a restart never delivers a message twice.</li>
+        <li>A harness adapter contract, capabilities in presence, and opencode as a session.</li>
       </ul>
     </div>
     <div>
@@ -1049,6 +1067,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <h3>Built up from there</h3>
       <ul>
         <li>OpenRig adapter, with a designated ambassador seat in the rig.</li>
+        <li>Cursor and pi adapters; opencode as an ambassador engine.</li>
         <li>More factory patterns joining the same mesh.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
@@ -1086,7 +1105,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 10.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 11.</footer>
 </div>
 
 <script>

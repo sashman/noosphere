@@ -501,7 +501,13 @@ impl Node {
         let config = resolved.config.clone();
         match st.members.get_mut(&participant) {
             Some(m) => {
-                m.presence = presence;
+                // A join from a process that does not know the harness (the
+                // CLI, the ambassador) keeps the one the session declared.
+                let harness = presence.harness.clone().or(m.presence.harness.take());
+                m.presence = Presence {
+                    harness,
+                    ..presence
+                };
                 m.config = config;
             }
             None => {
