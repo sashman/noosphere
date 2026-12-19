@@ -35,8 +35,8 @@ fn org(nodes: &[(&str, &str)]) -> Org {
     let mut list = String::new();
     for (node, person) in nodes {
         let key = NodeKey::generate();
-        // The node called "org" is the org node.
-        let mark = if *node == "org" { " org" } else { "" };
+        // Nodes called "org…" are org nodes.
+        let mark = if node.starts_with("org") { " org" } else { "" };
         list.push_str(&format!("{} {person} {node}{mark}\n", key.public()));
         keys.insert(node.to_string(), key);
         owners.insert(node.to_string(), person.to_string());
@@ -979,4 +979,167 @@ async fn an_org_node_that_restarts_keeps_what_it_holds() {
     assert!(got.iter().any(|d| d.envelope.id == intent_id));
     let finding = got.iter().find(|d| d.envelope.id != intent_id).unwrap();
     assert_eq!(finding.envelope.from.as_str(), "bea/beauty/bob");
+}
+
+/// Whether `c`'s node lists `who` at all.
+async fn listed(c: &mut C, who: &str) -> bool {
+    participants(c).await.iter().any(|p| p.id.as_str() == who)
+}
+
+#[tokio::test]
+async fn two_org_nodes_connect_people_on_either() {
+    let mut o = org(&[
+        ("org-a", "platform"),
+        ("org-b", "platform"),
+        ("prime", "sash"),
+        ("beauty", "bea"),
+    ]);
+    let org_a = start_as(&mut o, "org-a", &[], true).await;
+    let org_b = start_as(&mut o, "org-b", &[&org_a.link_addr], true).await;
+    // Each person's node links to a different org node.
+    let prime = start(&mut o, "prime", &[&org_a.link_addr]).await;
+    let beauty = start(&mut o, "beauty", &[&org_b.link_addr]).await;
+
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let mut bob = join(&beauty.local, "bob").await;
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+
+    let (intent_id, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 1, "counted through both org nodes");
+    let got = inbox(&mut alice, "alice", 1_000, None).await;
+    assert_eq!(got.len(), 1);
+    let intent: Intent = got[0].envelope.body_as().unwrap();
+    assert!(
+        intent.plan.is_some(),
+        "the plan is fetched through both org nodes"
+    );
+
+    let (_, n) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Participant(pid("bob")),
+            &finding_for(&intent_id, "Use retry-kit."),
+            Some(&intent_id),
+        ),
+    )
+    .await;
+    assert_eq!(n, 1);
+    let replies = inbox(&mut bob, "bob", 1_000, Some(&intent_id)).await;
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].envelope.from.as_str(), "sash/prime/alice");
+
+    // Nothing comes round again, through a relay or a catch-up.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
+    assert!(inbox(&mut bob, "bob", 0, None).await.is_empty());
+
+    // When Bob leaves, the org nodes do not keep listing him to each other.
+    let r = bob
+        .request(Request::Leave {
+            participant: pid("bob"),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(r, Response::Left), "{r:?}");
+    let mut gone = false;
+    for _ in 0..100 {
+        if !listed(&mut alice, "bea/beauty/bob").await {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "Bob is still listed after leaving");
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!listed(&mut alice, "bea/beauty/bob").await, "Bob came back");
+    }
+    drop((org_b, beauty));
+}
+
+#[tokio::test]
+async fn what_one_org_node_holds_reaches_a_machine_linked_to_the_other() {
+    let mut o = org(&[
+        ("org-a", "platform"),
+        ("org-b", "platform"),
+        ("prime", "sash"),
+        ("beauty", "bea"),
+    ]);
+    let org_a = start_as(&mut o, "org-a", &[], true).await;
+    let org_b = start_as(&mut o, "org-b", &[&org_a.link_addr], true).await;
+    let beauty = start(&mut o, "beauty", &[&org_b.link_addr]).await;
+    let mut bob = join(&beauty.local, "bob").await;
+
+    // Prime is away while Bob publishes through org-b.
+    let (intent_id, _) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    let (finding_id, _) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Participant(pid("sash/prime/alice")),
+            &finding_for(&intent_id, "Is retry-kit ready for this?"),
+            Some(&intent_id),
+        ),
+    )
+    .await;
+    // Org-a has both, from org-b.
+    let mut admin = Client::connect(&org_a.local).await.unwrap();
+    for _ in 0..100 {
+        let ids: Vec<MessageId> = messages(&mut admin)
+            .await
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        if ids.contains(&intent_id) && ids.contains(&finding_id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Prime comes back and links only to org-a.
+    let prime = start(&mut o, "prime", &[]).await;
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    prime.node.link(&org_a.link_addr);
+
+    let got = inbox_until(&mut alice, "alice", 2, 3_000).await;
+    assert_eq!(got.len(), 2, "{got:?}");
+    let intent = got.iter().find(|d| d.envelope.id == intent_id).unwrap();
+    assert!(
+        intent.envelope.body_as::<Intent>().unwrap().plan.is_some(),
+        "the plan is fetched from beauty through both org nodes"
+    );
+    assert!(got.iter().any(|d| d.envelope.id == finding_id));
+    drop(org_b);
 }

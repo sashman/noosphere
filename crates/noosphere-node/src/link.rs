@@ -18,6 +18,13 @@
 //! once, so people's nodes need only link to it. Envelopes are recognised by
 //! id, so one that arrives twice is delivered once.
 //!
+//! Org nodes can link to each other, each to every other, so people's nodes
+//! can link to any of them. Between org nodes only what came from people's
+//! nodes is passed on, listed or caught up: what an org node got from
+//! another org node goes only to people's nodes, since every other org node
+//! got it from the same place. So nothing goes round in a loop, and a
+//! participant who leaves is not kept listed by org nodes listing each other.
+//!
 //! When a participant's plans are shared on a match, other nodes receive an
 //! intent without its plan. A node where a participant matches fetches the
 //! plan from the node it was published on (through the org node, when there
@@ -66,8 +73,7 @@ pub(crate) struct RelayLog {
     /// Names this log: a node that loses its log file starts a new one.
     id: String,
     next: u64,
-    /// (sequence number, when logged, what).
-    items: VecDeque<(u64, u64, Signed)>,
+    items: VecDeque<LogLine>,
     max: usize,
     file: Option<LogFile>,
     /// Entries dropped for room before their hold was up.
@@ -87,12 +93,16 @@ struct LogHeader {
     log: String,
 }
 
-/// Every other line.
-#[derive(Serialize, Deserialize)]
-struct LogLine {
+/// Every other line, and an entry of the log.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct LogLine {
     seq: u64,
+    /// When it was logged.
     at: u64,
     signed: Signed,
+    /// The linked node it came from; none when published here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via: Option<String>,
 }
 
 impl RelayLog {
@@ -124,7 +134,7 @@ impl RelayLog {
                     match serde_json::from_str::<LogLine>(line) {
                         Ok(l) if l.seq >= log.next => {
                             log.next = l.seq + 1;
-                            log.items.push_back((l.seq, l.at, l.signed));
+                            log.items.push_back(l);
                         }
                         // A torn last line, or one out of order.
                         _ => bad += 1,
@@ -166,15 +176,8 @@ impl RelayLog {
                 },
             )?;
             w.write_all(b"\n")?;
-            for (seq, at, signed) in &self.items {
-                serde_json::to_writer(
-                    &mut w,
-                    &LogLine {
-                        seq: *seq,
-                        at: *at,
-                        signed: signed.clone(),
-                    },
-                )?;
+            for line in &self.items {
+                serde_json::to_writer(&mut w, line)?;
                 w.write_all(b"\n")?;
             }
             w.flush()?;
@@ -185,7 +188,7 @@ impl RelayLog {
 
     fn prune(&mut self, now_ms: u64, hold_ms: u64) {
         let mut dropped = 0;
-        while let Some((_, at, _)) = self.items.front() {
+        while let Some(LogLine { at, .. }) = self.items.front() {
             let expired = at + hold_ms < now_ms;
             if !expired && self.items.len() <= self.max {
                 break;
@@ -222,14 +225,15 @@ impl RelayLog {
         }
     }
 
-    fn push(&mut self, signed: Signed, now_ms: u64, hold_ms: u64) {
+    fn push(&mut self, signed: Signed, via: Option<&str>, now_ms: u64, hold_ms: u64) {
+        let line = LogLine {
+            seq: self.next,
+            at: now_ms,
+            signed,
+            via: via.map(str::to_owned),
+        };
         if let Some(file) = &mut self.file {
             use std::io::Write;
-            let line = LogLine {
-                seq: self.next,
-                at: now_ms,
-                signed: signed.clone(),
-            };
             let mut bytes = serde_json::to_vec(&line).expect("a relay log line serialises");
             bytes.push(b'\n');
             if let Err(e) = file.out.write_all(&bytes) {
@@ -237,7 +241,7 @@ impl RelayLog {
                 self.file = None;
             }
         }
-        self.items.push_back((self.next, now_ms, signed));
+        self.items.push_back(line);
         self.next += 1;
         self.prune(now_ms, hold_ms);
     }
@@ -250,7 +254,7 @@ impl RelayLog {
         now_ms: u64,
         hold_ms: u64,
         limit: usize,
-        wanted: impl Fn(&Signed) -> bool,
+        wanted: impl Fn(&LogLine) -> bool,
     ) -> (Vec<Signed>, Cursor, bool) {
         self.prune(now_ms, hold_ms);
         // A cursor past the end is from a log that lost its tail: start over.
@@ -259,13 +263,13 @@ impl RelayLog {
             .map_or(0, |c| c.seq);
         let mut out = Vec::new();
         let mut last = self.next - 1;
-        for (seq, _, s) in self.items.iter().filter(|(seq, _, _)| *seq > start) {
+        for line in self.items.iter().filter(|l| l.seq > start) {
             if out.len() == limit {
-                last = seq - 1;
+                last = line.seq - 1;
                 break;
             }
-            if wanted(s) {
-                out.push(s.clone());
+            if wanted(line) {
+                out.push(line.signed.clone());
             }
         }
         let more = last < self.next - 1;
@@ -477,13 +481,26 @@ impl Node {
             .is_some_and(|(_, id)| id.person == person)
     }
 
-    fn log_relay(&self, signed: Signed) {
+    /// Whether the trust list marks `node` as an org node.
+    pub(crate) fn is_org(&self, node: &str) -> bool {
+        self.trust
+            .as_ref()
+            .and_then(|t| t.by_name(node))
+            .is_some_and(|(_, id)| id.org)
+    }
+
+    fn log_relay(&self, signed: Signed, via: Option<&str>) {
         let now = self.clock.now_ms();
         let hold = self.hold.as_millis() as u64;
         self.relay_log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(signed, now, hold);
+            .push(signed, via, now, hold);
+    }
+
+    /// Whether this node has a link of its own to `node`.
+    fn linked_directly(&self, node: &str) -> bool {
+        self.peer_named(node).is_some()
     }
 
     pub(crate) fn linked_peers(&self) -> Vec<Arc<Peer>> {
@@ -711,7 +728,8 @@ impl Node {
     /// Answers a catch-up from `node`: what this node passed on since
     /// `after` that is for it, by mesh or addressed to its participants,
     /// and that did not come from it. An org node, as the trust list marks
-    /// it, also gets what is addressed to others, to hold or pass on.
+    /// it, also gets what is addressed to others, to hold or pass on, but
+    /// not what came here from another org node: it has its own link there.
     fn answer_catch_up(&self, after: Option<Cursor>, node: &str) -> Response {
         let Some((_, id)) = self.trust.as_ref().and_then(|t| t.by_name(node)) else {
             return Response::error(ErrorCode::Unauthorized, format!("{node} is not trusted"));
@@ -723,8 +741,12 @@ impl Node {
             .relay_log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .since(after.as_ref(), now, hold, CATCH_UP_BATCH, |s| {
+            .since(after.as_ref(), now, hold, CATCH_UP_BATCH, |l| {
+                let s = &l.signed;
+                let via = l.via.as_deref();
                 s.origin != node
+                    && via != Some(node)
+                    && !(id.org && via.is_some_and(|v| self.is_org(v)))
                     && match &s.envelope.to {
                         Recipient::Mesh => true,
                         Recipient::Participant(p) => id.org || p.as_str().starts_with(&theirs),
@@ -801,11 +823,14 @@ impl Node {
         };
         // Logged after the push, so a peer's catch-up does not take it
         // while the push is on its way.
-        self.log_relay(Signed {
-            envelope: envelope.clone(),
-            origin: self.name.clone(),
-            signature,
-        });
+        self.log_relay(
+            Signed {
+                envelope: envelope.clone(),
+                origin: self.name.clone(),
+                signature,
+            },
+            None,
+        );
         reached
     }
 
@@ -915,10 +940,18 @@ impl Node {
                 return Response::Relayed { delivered: vec![] };
             }
             let ours = matches!(&envelope.to, Recipient::Participant(p) if p.as_str().starts_with(&self.prefix()));
+            // From another org node: pass on to people's nodes only.
+            let from_org = self.hub && self.is_org(hop);
+            let onward_ok = |p: &Arc<Peer>| {
+                let n = p.name();
+                n.as_deref() != Some(hop)
+                    && n.as_deref() != Some(&origin)
+                    && !(from_org && n.as_deref().is_some_and(|n| self.is_org(n)))
+            };
             let onward = match &here.to {
                 Recipient::Participant(to) if !st.members.contains_key(to) => {
                     match self.hub.then(|| self.peer_with(to)).flatten() {
-                        Some(p) if p.name().as_deref() != Some(hop) => vec![p],
+                        Some(p) if onward_ok(&p) => vec![p],
                         // Its node is away: hold it, for when it links again.
                         _ if self.hub && self.on_trusted_node(to, Some(hop)) => vec![],
                         _ if ours => {
@@ -929,14 +962,9 @@ impl Node {
                     }
                 }
                 Recipient::Participant(_) => vec![],
-                Recipient::Mesh if self.hub => self
-                    .linked_peers()
-                    .into_iter()
-                    .filter(|p| {
-                        let n = p.name();
-                        n.as_deref() != Some(hop) && n.as_deref() != Some(&origin)
-                    })
-                    .collect(),
+                Recipient::Mesh if self.hub => {
+                    self.linked_peers().into_iter().filter(onward_ok).collect()
+                }
                 Recipient::Mesh => vec![],
             };
             match self.plan_deliveries(&st, &here, now) {
@@ -982,8 +1010,11 @@ impl Node {
         }
         let mut all: Vec<ParticipantId> = delivered.iter().map(|p| self.qualify(p)).collect();
         if !onward.is_empty() {
-            // Shorter than the sender's own wait, so its count includes ours.
-            let within = self.relay_timeout.mul_f32(0.66);
+            // Shorter than the sender's own wait, so its count includes
+            // ours; shorter again a hop further on.
+            let within = self
+                .relay_timeout
+                .mul_f32(if self.is_org(hop) { 0.4 } else { 0.66 });
             let further = self
                 .pass_on(onward, &envelope, &origin, &signature, within)
                 .await;
@@ -991,11 +1022,14 @@ impl Node {
             all.extend(further);
         }
         if self.hub {
-            self.log_relay(Signed {
-                envelope,
-                origin,
-                signature,
-            });
+            self.log_relay(
+                Signed {
+                    envelope,
+                    origin,
+                    signature,
+                },
+                Some(hop),
+            );
         }
         Response::Relayed { delivered: all }
     }
@@ -1051,7 +1085,8 @@ impl Node {
     }
 
     /// Answers a fetch: the whole intent if it was published here, else, on
-    /// an org node, the answer of the node it was published on.
+    /// an org node, the answer of the node it was published on, directly or,
+    /// asked by a person's node, through the other org nodes.
     async fn answer_fetch(self: &Arc<Self>, id: MessageId, hop: &str) -> Response {
         let stored = self.state.lock().await.store.get(&id);
         let Some(e) = stored else {
@@ -1077,24 +1112,38 @@ impl Node {
         if !self.hub || origin == hop {
             return Response::error(ErrorCode::NotFound, format!("{id} was not published here"));
         }
-        match self.peer_named(origin) {
-            Some(peer) => self
-                .ask(
-                    &peer,
-                    Request::Fetch { id },
-                    self.relay_timeout.mul_f32(0.4),
-                )
+        let from_org = self.is_org(hop);
+        if let Some(peer) = self.peer_named(origin) {
+            let within = self.relay_timeout.mul_f32(if from_org { 0.3 } else { 0.4 });
+            return self
+                .ask(&peer, Request::Fetch { id }, within)
                 .await
                 .unwrap_or_else(|| {
                     Response::error(ErrorCode::NotFound, format!("{origin} did not answer"))
-                }),
-            None => Response::error(ErrorCode::NotFound, format!("not linked to {origin}")),
+                });
         }
+        if !from_org {
+            for peer in self.linked_peers() {
+                let Some(name) = peer.name() else { continue };
+                if name == hop || !self.is_org(&name) {
+                    continue;
+                }
+                let within = self.relay_timeout.mul_f32(0.4);
+                if let Some(r @ Response::Fetched { .. }) = self
+                    .ask(&peer, Request::Fetch { id: id.clone() }, within)
+                    .await
+                {
+                    return r;
+                }
+            }
+        }
+        Response::error(ErrorCode::NotFound, format!("not linked to {origin}"))
     }
 
-    /// The participants this node lists to a linked node: its own, with
-    /// full ids, and on an org node everyone it knows.
-    async fn link_participants(&self) -> Response {
+    /// The participants this node lists to linked node `to`: its own, with
+    /// full ids, and on an org node everyone it knows, or, to another org
+    /// node, those on people's nodes linked here.
+    async fn link_participants(&self, to: &str) -> Response {
         let now = self.clock.now_ms();
         let st = self.state.lock().await;
         let mut items: Vec<ParticipantInfo> = st
@@ -1112,7 +1161,19 @@ impl Node {
             .collect();
         drop(st);
         if self.hub {
-            items.extend(self.remote_participants(&BTreeSet::new()));
+            let to_org = self.is_org(to);
+            items.extend(
+                self.remote_participants(&BTreeSet::new())
+                    .into_iter()
+                    // To an org node, only those on people's nodes linked
+                    // here: it lists the rest itself.
+                    .filter(|p| {
+                        !to_org
+                            || p.node
+                                .as_deref()
+                                .is_some_and(|n| !self.is_org(n) && self.linked_directly(n))
+                    }),
+            );
         }
         Response::Participants { items }
     }
@@ -1196,7 +1257,10 @@ impl Node {
             (Request::Ping, LinkState::Linked(_)) => Response::Pong {
                 version: noosphere_transport::PROTOCOL_VERSION,
             },
-            (Request::Participants, LinkState::Linked(_)) => self.link_participants().await,
+            (Request::Participants, LinkState::Linked(from)) => {
+                let from = from.clone();
+                self.link_participants(&from).await
+            }
             (
                 Request::Relay {
                     envelope,
@@ -1290,11 +1354,11 @@ mod tests {
     fn a_relay_log_file_outlives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("relay-log.jsonl");
-        let all = |_: &Signed| true;
+        let all = |_: &LogLine| true;
 
         let mut log = RelayLog::open(&path, 1_000, 10_000, 100);
         for n in 1..=3 {
-            log.push(signed(n, "a"), 1_000 * n, 10_000);
+            log.push(signed(n, "a"), None, 1_000 * n, 10_000);
         }
         let (_, cursor, _) = log.since(None, 3_000, 10_000, 2, all);
         assert_eq!(cursor.seq, 2);
@@ -1315,7 +1379,7 @@ mod tests {
             (c.log.as_str(), c.seq, more),
             (cursor.log.as_str(), 3, false)
         );
-        log.push(signed(4, "a"), 9_500, 10_000);
+        log.push(signed(4, "a"), Some("b"), 9_500, 10_000);
         drop(log);
 
         // Reopened later: only what is still within the hold.
@@ -1341,14 +1405,14 @@ mod tests {
         let mut log = RelayLog::open(&path, 0, 1_000_000, 10);
         let n = (COMPACT_AFTER + 20) as u64;
         for i in 1..=n {
-            log.push(signed(i, "a"), i, 1_000_000);
+            log.push(signed(i, "a"), None, i, 1_000_000);
         }
         assert_eq!(log.items.len(), 10);
         assert_eq!(log.early, n - 10, "all dropped before their hold was up");
         let lines = std::fs::read_to_string(&path).unwrap().lines().count();
         assert!(lines < 40, "compacted: {lines} lines");
         let reopened = RelayLog::open(&path, n, 1_000_000, 10);
-        let seqs: Vec<u64> = reopened.items.iter().map(|(s, _, _)| *s).collect();
+        let seqs: Vec<u64> = reopened.items.iter().map(|l| l.seq).collect();
         assert_eq!(seqs, ((n - 9)..=n).collect::<Vec<_>>());
     }
 
@@ -1356,9 +1420,14 @@ mod tests {
     fn a_relay_log_answers_from_a_cursor_in_batches() {
         let mut log = RelayLog::new(DEFAULT_LOG_MAX);
         for n in 1..=5 {
-            log.push(signed(n, if n == 3 { "b" } else { "a" }), 1_000, 10_000);
+            log.push(
+                signed(n, if n == 3 { "b" } else { "a" }),
+                None,
+                1_000,
+                10_000,
+            );
         }
-        let not_b = |s: &Signed| s.origin != "b";
+        let not_b = |l: &LogLine| l.signed.origin != "b";
 
         // From the start, in batches of two, skipping what is not wanted.
         let (got, c, more) = log.since(None, 1_000, 10_000, 2, not_b);
@@ -1381,7 +1450,7 @@ mod tests {
         assert_eq!(log.since(Some(&other), 1_000, 10_000, 10, not_b).0.len(), 4);
 
         // What is older than the hold is gone.
-        log.push(signed(6, "a"), 20_000, 10_000);
+        log.push(signed(6, "a"), None, 20_000, 10_000);
         let (got, c, _) = log.since(None, 20_000, 10_000, 10, not_b);
         assert_eq!(got.len(), 1);
         assert_eq!(c.seq, 6);
