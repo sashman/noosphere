@@ -863,6 +863,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <p><strong>Signed envelopes.</strong> The node an envelope is published on signs it. Every node that receives it checks the signature, and that the sender's id starts with that node's <span class="mono">person/node/</span>. A node in between can pass an envelope on, but not change it or speak for someone else's participants.</p>
     <p><strong>Names.</strong> On other machines a participant is <span class="mono">person/node/participant</span>, such as <span class="mono">bea/beauty/bob</span>. A short name still works when only one participant has it.</p>
     <p><strong>Machines that were away.</strong> Each node keeps what it passes on for a day, on disk, so an org node can restart without losing it. A node asks each link for what it missed when the link opens and at every poll, and saves how far it got. The org node holds findings addressed to someone whose machine is away. A session that joins after its machine caught up is checked against what the node holds.</p>
+    <p><strong>More than one org node.</strong> Org nodes link to each other, each to every other, and each person's node links to the nearest. Between org nodes, only what came from people's nodes is passed on, listed or caught up, so nothing goes round in a loop. In field test 10, with one org node on each machine, an intent and its plan crossed both org nodes in about 40 ms, and an org node that restarted had caught up and passed on what it missed in 0.5 s.</p>
   </div>
 </section>
 
@@ -1039,6 +1040,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>An org node, node keys on a trust list, signed envelopes, and names that include the person.</li>
         <li>Intents that carry topics, with the plan fetched only on a match.</li>
         <li>Catch-up for machines that were away, with each node's log kept on disk.</li>
+        <li>Org nodes linked to each other, so people can link to the nearest.</li>
       </ul>
     </div>
     <div>
@@ -1050,6 +1052,8 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
         <li>The org node in a cluster: several copies sharing what they hold.</li>
+        <li>Each node's message store on disk, so a restart never delivers a message twice.</li>
+        <li>Routing by topic at the org node, so a node gets only what its people could match.</li>
         <li>Encrypting a fetched plan for the node that asked.</li>
         <li>Intents that expire.</li>
         <li>Identity from Tailscale, SSO or a code host's organisation.</li>
@@ -1082,7 +1086,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 9.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 10.</footer>
 </div>
 
 <script>
