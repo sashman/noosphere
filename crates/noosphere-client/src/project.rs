@@ -55,6 +55,14 @@ pub struct ProjectConfig {
     /// How the `TaskCreated` hook treats new work in Claude Code's task list.
     #[serde(default)]
     pub claude_tasks: Option<crate::claude_tasks::TasksConfig>,
+    /// Set when this participant speaks for repositories through a GitHub
+    /// App (`noosphere github`).
+    #[serde(default)]
+    pub github: Option<crate::github::GithubConfig>,
+    /// Set when this participant speaks for a Linear workspace as an agent
+    /// (`noosphere linear`).
+    #[serde(default)]
+    pub linear: Option<crate::linear::LinearConfig>,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

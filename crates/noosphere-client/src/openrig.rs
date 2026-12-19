@@ -507,7 +507,12 @@ impl WorkQueue for RigQueue {
         close(&self.cfg.seat, handle, "done", resolution).await
     }
 
-    async fn tell(&self, summary: &str, body: &str) -> Result<String, String> {
+    async fn tell(
+        &self,
+        _about: Option<&str>,
+        summary: &str,
+        body: &str,
+    ) -> Result<String, String> {
         let id = new_item_id("mesh");
         let dir = self
             .notes

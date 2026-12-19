@@ -1,5 +1,6 @@
 //! What every work-queue adapter process shares, whatever its factory:
-//! `noosphere rig` (OpenRig) and `noosphere beads` (Beads).
+//! `noosphere rig` (OpenRig), `noosphere beads` (Beads), and the hosted
+//! factories, `noosphere github` and `noosphere linear`.
 //!
 //! It runs beside the factory and speaks for it, in two directions:
 //!
@@ -11,7 +12,10 @@
 //! - **The mesh to the factory.** It watches what is held for the
 //!   participant, without collecting it, and hands the ambassador each
 //!   message the way the factory hands out work, which wakes it. The
-//!   ambassador collects and answers with its Noosphere tools.
+//!   ambassador collects and answers with its Noosphere tools. A hosted
+//!   factory has no ambassador: there the driver collects each message and
+//!   the adapter posts it where the work's people read, on the work it
+//!   answers.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -90,13 +94,18 @@ impl<Q: WorkQueue> Factory<Q> {
     /// Raises one of the factory's events if it starts new work.
     pub async fn on_event(&self, ev: &Value) {
         let known = self.state.lock().await.work.clone();
-        let id = ["qitemId", "id", "task_id"]
+        let id = ["qitemId", "id", "task_id", "delivery"]
             .iter()
             .find_map(|k| ev[*k].as_str())
             .unwrap_or("an event");
         match queue::process(&self.queue, self.on_new, &known, ev).await {
             Ok(Outcome::Ignored) => {}
             Ok(Outcome::Inside(why)) => self.log(format!("{why}; observed")),
+            Ok(Outcome::Released { handle, why }) => {
+                self.log(format!("{why}: released {handle}"));
+                self.state.lock().await.held.remove(&handle);
+                self.save().await;
+            }
             Ok(Outcome::More { key, handle }) => self.log(format!(
                 "{id} is more of {key} (raised as {handle}); observed"
             )),
@@ -184,20 +193,72 @@ impl<Q: WorkQueue> Factory<Q> {
         }
     }
 
-    /// Hands the ambassador each message held for the participant.
-    pub async fn mesh_to_factory(&self, mut conn: Connection) -> Result<()> {
+    /// The handle of announced work that a message answers, if any.
+    async fn answers(&self, d: &Delivered) -> Option<String> {
+        let e = &d.envelope;
+        let mut ids: Vec<String> = e.in_reply_to.iter().map(ToString::to_string).collect();
+        if let Some(about) = e.body["about"].as_array() {
+            ids.extend(about.iter().filter_map(|v| v.as_str().map(str::to_owned)));
+        }
+        let st = self.state.lock().await;
+        ids.into_iter().find(|id| st.work.values().any(|h| h == id))
+    }
+
+    /// Hands the factory each message held for the participant.
+    pub async fn mesh_to_factory(&self, conn: Connection) -> Result<()> {
+        if self.queue.collects() {
+            self.collect_to_factory(conn).await
+        } else {
+            self.peek_to_factory(conn).await
+        }
+    }
+
+    async fn rejoin(&self, conn: &mut Connection, e: impl std::fmt::Display) {
+        self.log(format!("node: {e}; joining again"));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if let Ok(mut c) = Connection::open(&self.project).await
+            && c.join(&self.project).await.is_ok()
+        {
+            *conn = c;
+        }
+    }
+
+    /// For a factory with no ambassador: collects each message and has the
+    /// adapter post it.
+    async fn collect_to_factory(&self, mut conn: Connection) -> Result<()> {
+        loop {
+            let items = match conn.inbox(25_000, None).await {
+                Ok(items) => items,
+                Err(e) => {
+                    self.rejoin(&mut conn, e).await;
+                    continue;
+                }
+            };
+            for d in items {
+                let id = d.envelope.id.to_string();
+                let about = self.answers(&d).await;
+                let body = noosphere_client::hosted::for_people(&d);
+                let summary = format::gist(&d.envelope);
+                match self.queue.tell(about.as_deref(), &summary, &body).await {
+                    Ok(place) => self.log(format!("{id} from the mesh -> {place}")),
+                    Err(e) => self.log(format!(
+                        "{id} from {} ({summary}) not posted: {e}",
+                        d.envelope.from
+                    )),
+                }
+            }
+        }
+    }
+
+    /// For a factory with an ambassador: leaves each message for it to
+    /// collect, and wakes it with an item.
+    async fn peek_to_factory(&self, mut conn: Connection) -> Result<()> {
         let mut first_seen: HashMap<String, tokio::time::Instant> = HashMap::new();
         loop {
             let items = match conn.peek(25_000).await {
                 Ok(items) => items,
                 Err(e) => {
-                    self.log(format!("node: {e}; joining again"));
-                    tokio::time::sleep(Duration::from_secs(3)).await;
-                    if let Ok(mut c) = Connection::open(&self.project).await
-                        && c.join(&self.project).await.is_ok()
-                    {
-                        conn = c;
-                    }
+                    self.rejoin(&mut conn, e).await;
                     continue;
                 }
             };
@@ -222,7 +283,8 @@ impl<Q: WorkQueue> Factory<Q> {
             for d in due {
                 let id = d.envelope.id.to_string();
                 let (summary, body) = message_for_ambassador(&d);
-                match self.queue.tell(&summary, &body).await {
+                let about = self.answers(&d).await;
+                match self.queue.tell(about.as_deref(), &summary, &body).await {
                     Ok(item) => {
                         self.log(format!("{id} from the mesh -> {item}"));
                         self.state.lock().await.raised.insert(id);

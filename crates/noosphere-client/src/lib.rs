@@ -5,6 +5,9 @@
 pub mod beads;
 pub mod claude_tasks;
 pub mod format;
+pub mod github;
+pub mod hosted;
+pub mod linear;
 pub mod openrig;
 pub mod project;
 pub mod queue;

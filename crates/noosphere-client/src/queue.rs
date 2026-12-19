@@ -53,6 +53,9 @@ pub enum Seen {
     Inside(String),
     /// A piece of work.
     Work(Box<WorkEvent>),
+    /// Someone released held work in the factory itself, such as a button
+    /// on GitHub's check run: the driver need not end that hold. Says who.
+    Released { handle: String, why: String },
 }
 
 /// One factory's queue, as the mesh needs it.
@@ -95,14 +98,23 @@ pub trait WorkQueue {
 
     /// Gives whoever speaks for the factory a message from the mesh, as the
     /// factory hands out work, so it wakes. Returns the factory's id for it.
-    /// `body` says what to do with it; the adapter may add how, in its
-    /// factory's terms.
-    async fn tell(&self, summary: &str, body: &str) -> Result<String, String> {
-        let _ = (summary, body);
+    /// `about` is the handle of the work the message answers, when it
+    /// answers what [`announce`](Self::announce) raised. `body` says what
+    /// to do with it; the adapter may add how, in its factory's terms.
+    async fn tell(&self, about: Option<&str>, summary: &str, body: &str) -> Result<String, String> {
+        let _ = (about, summary, body);
         Err(format!(
             "{} has no way to hand the ambassador a message",
             self.system()
         ))
+    }
+
+    /// Whether the adapter itself is the only reader of the participant's
+    /// messages, as for a hosted factory with no ambassador of its own: the
+    /// driver then collects each message as it hands it over, rather than
+    /// leaving it for an ambassador to collect.
+    fn collects(&self) -> bool {
+        false
     }
 }
 
@@ -112,6 +124,11 @@ pub enum Outcome {
     Ignored,
     /// A step inside existing work, observed.
     Inside(String),
+    /// A hold ended in the factory itself.
+    Released {
+        handle: String,
+        why: String,
+    },
     /// More of work already raised, under `handle`.
     More {
         key: String,
@@ -140,6 +157,7 @@ pub async fn process<Q: WorkQueue>(
     let work = match q.read(native).await? {
         Seen::Nothing => return Ok(Outcome::Ignored),
         Seen::Inside(why) => return Ok(Outcome::Inside(why)),
+        Seen::Released { handle, why } => return Ok(Outcome::Released { handle, why }),
         Seen::Work(w) => *w,
     };
     if let Some(handle) = known.get(&work.key) {
@@ -155,7 +173,7 @@ pub async fn process<Q: WorkQueue>(
             q.annotate(
                 &work,
                 &format!(
-                    "Noosphere: the factory's ambassador is telling the mesh about this work ({handle}). \
+                    "Noosphere: the mesh is being told about this work ({handle}). \
                      Findings that come back will be added here; nothing is held."
                 ),
             )

@@ -5,6 +5,7 @@ mod ambassador;
 mod beads;
 mod factory;
 mod hook;
+mod hosted;
 mod rig;
 
 use std::path::PathBuf;
@@ -177,6 +178,21 @@ enum Command {
     /// assigned to it, and holds the work on it. Needs a "beads" section in
     /// .noosphere.json. Runs until stopped.
     Beads,
+    /// Speaks for repositories as a GitHub App: receives its webhooks,
+    /// tells the mesh when an agent is given an issue or opens a pull
+    /// request, and posts what comes back on the issue. Holds only if asked,
+    /// with a check run. Needs a "github" section in .noosphere.json and the
+    /// webhook secret in $NOOSPHERE_GITHUB_WEBHOOK_SECRET. Runs until
+    /// stopped.
+    Github,
+    /// Speaks for a Linear workspace as an agent: receives its webhooks,
+    /// tells the mesh when an issue is delegated to an agent, and posts what
+    /// comes back on the issue or in Noosphere's own agent session. Holds
+    /// only if asked, by moving the issue to a state. Needs a "linear"
+    /// section in .noosphere.json, the token in $NOOSPHERE_LINEAR_TOKEN and
+    /// the webhook secret in $NOOSPHERE_LINEAR_WEBHOOK_SECRET. Runs until
+    /// stopped.
+    Linear,
     /// Runs as a Claude Code or Codex hook. Reads the hook input on stdin.
     Hook {
         #[arg(value_enum)]
@@ -237,6 +253,14 @@ async fn main() -> Result<()> {
         Command::Beads => {
             let (file, project) = cli.project_found()?;
             return beads::run(file, project).await;
+        }
+        Command::Github => {
+            let (file, project) = cli.project_found()?;
+            return hosted::github(file, project).await;
+        }
+        Command::Linear => {
+            let (file, project) = cli.project_found()?;
+            return hosted::linear(file, project).await;
         }
         Command::Identity { links } => {
             let path = links.key_path();
@@ -422,7 +446,9 @@ async fn main() -> Result<()> {
         | Command::Hook { .. }
         | Command::Ambassador
         | Command::Rig
-        | Command::Beads => unreachable!(),
+        | Command::Beads
+        | Command::Github
+        | Command::Linear => unreachable!(),
     }
     Ok(())
 }

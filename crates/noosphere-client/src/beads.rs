@@ -341,7 +341,12 @@ impl WorkQueue for BeadsQueue {
         Some(Duration::from_secs(u64::from(self.cfg.hold_minutes) * 60))
     }
 
-    async fn tell(&self, summary: &str, body: &str) -> Result<String, String> {
+    async fn tell(
+        &self,
+        _about: Option<&str>,
+        summary: &str,
+        body: &str,
+    ) -> Result<String, String> {
         let body = format!(
             "{body}\nIf it concerns an issue here, comment on it (`bd comments add`). Then close this issue with a one-line reason."
         );
@@ -530,7 +535,7 @@ elif a[0] == "close":
         q.announce(&w, OnNewWork::Annotate).await.unwrap();
         q.annotate(&w, "Noosphere: asking the mesh").await.unwrap();
         let id = q
-            .tell("From the mesh: a finding", "Collect it.")
+            .tell(None, "From the mesh: a finding", "Collect it.")
             .await
             .unwrap();
         let log = std::fs::read_to_string(d.join("log")).unwrap();
