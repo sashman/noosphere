@@ -957,6 +957,7 @@ async fn serve_http(
     }
     hosts.extend(allow_host);
     let config = StreamableHttpServerConfig::default().with_allowed_hosts(hosts);
+    let project = mesh.project.clone();
     let service = StreamableHttpService::new(
         move || Ok(mesh.clone()),
         LocalSessionManager::default().into(),
@@ -965,6 +966,21 @@ async fn serve_http(
     let token = std::sync::Arc::new(token);
     let app = axum::Router::new()
         .nest_service("/mcp", service)
+        .route(
+            "/gate",
+            axum::routing::post(
+                move |axum::Json(ask): axum::Json<noosphere_client::gate::Ask>| {
+                    let project = project.clone();
+                    async move {
+                        let answer = match &project {
+                            Ok(p) => noosphere_client::gate::handle(p, &ask).await,
+                            Err(e) => serde_json::json!({ "error": e }),
+                        };
+                        axum::Json(answer)
+                    }
+                },
+            ),
+        )
         .layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
                 let token = token.clone();
@@ -979,7 +995,7 @@ async fn serve_http(
             },
         ));
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    eprintln!("noosphere-mcp: serving MCP on http://{addr}/mcp");
+    eprintln!("noosphere-mcp: serving MCP on http://{addr}/mcp and the gate on http://{addr}/gate");
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;

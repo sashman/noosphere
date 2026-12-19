@@ -5,6 +5,7 @@
 pub mod beads;
 pub mod claude_tasks;
 pub mod format;
+pub mod gate;
 pub mod github;
 pub mod hosted;
 pub mod linear;

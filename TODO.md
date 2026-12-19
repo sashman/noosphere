@@ -30,7 +30,17 @@ Pattern 2; setup in `docs/hosted-factories.md`). Left:
 - [ ] Answer a person who writes to Noosphere in its agent session (only
       observed now).
 
-## Both
+## Gate shims (`integrations/gate/`)
+
+Built and tested with each framework's run loop and a scripted model
+(DESIGN.md, Pattern 5; `docs/gate.md`). Left:
+
+- [ ] Run each with a real model in a small agent, including a Claude Agent
+      SDK `defer` resumed with `-p --resume`.
+- [ ] Restore a saved OpenAI run state from a string in a new process, not
+      only serialize it.
+
+## GitHub and Linear together
 
 - [ ] A judge for hosted factories: something that reads other factories'
       intents about their work and decides whether they overlap, instead of

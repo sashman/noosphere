@@ -63,6 +63,10 @@ pub struct ProjectConfig {
     /// (`noosphere linear`).
     #[serde(default)]
     pub linear: Option<crate::linear::LinearConfig>,
+    /// How the gate answers a framework's check before a tool call
+    /// (`noosphere gate`, and `/gate` on `noosphere-mcp --listen`).
+    #[serde(default)]
+    pub gate: Option<crate::gate::GateConfig>,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

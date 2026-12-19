@@ -193,6 +193,11 @@ enum Command {
     /// the webhook secret in $NOOSPHERE_LINEAR_WEBHOOK_SECRET. Runs until
     /// stopped.
     Linear,
+    /// Answers a framework's check before a tool call: reads one JSON
+    /// request on stdin (`{"tool", "args"}`, or `{"op": "answer",
+    /// "findings", "approved"}`) and prints the answer. What the shims in
+    /// integrations/ call. See docs/gate.md.
+    Gate,
     /// Runs as a Claude Code or Codex hook. Reads the hook input on stdin.
     Hook {
         #[arg(value_enum)]
@@ -253,6 +258,15 @@ async fn main() -> Result<()> {
         Command::Beads => {
             let (file, project) = cli.project_found()?;
             return beads::run(file, project).await;
+        }
+        Command::Gate => {
+            let (_, project) = cli.project_found()?;
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
+            let ask: noosphere_client::gate::Ask =
+                serde_json::from_str(&s).context("the request is not a gate request")?;
+            println!("{}", noosphere_client::gate::handle(&project, &ask).await);
+            return Ok(());
         }
         Command::Github => {
             let (file, project) = cli.project_found()?;
@@ -448,7 +462,8 @@ async fn main() -> Result<()> {
         | Command::Rig
         | Command::Beads
         | Command::Github
-        | Command::Linear => unreachable!(),
+        | Command::Linear
+        | Command::Gate => unreachable!(),
     }
     Ok(())
 }
