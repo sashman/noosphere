@@ -292,6 +292,69 @@ Designed and built 19 December 2026, against OpenRig 0.6.13. The design was chec
 - The adapter runs beside the daemon and the ambassador seat judges, as proposed; the event feed stays out of the seat's context.
 - Whether to wake the seat for a message without a work item, if a later OpenRig wakes a seat on an inbox drop.
 
+## Integration patterns for other factories
+
+Researched 19 December 2026, as a survey of public factories and agent setups: local orchestrators (OpenRig, Gas Town and Beads, Claude Code agent teams, Codex, opencode, Conductor), hosted agents (Devin, Cursor, the GitHub Copilot coding agent, Jules, Factory, Codex cloud, Claude Code on the web), factories driven by a tracker or chat (OpenAI's Symphony, Linear and Jira agents, GitHub and GitLab, Stripe's Minions, Spotify's Honk, StrongDM), the frameworks private factories are built on (LangGraph, CrewAI, Microsoft Agent Framework, the OpenAI and Claude Agent SDKs, Google ADK, Pydantic AI, Temporal), and the protocols between agents (MCP, A2A, the Agent Client Protocol, AG-UI, OpenTelemetry). Nothing is built from it yet. The question was how a factory nobody outside can inspect joins the mesh without an adapter written for it.
+
+**Three seams every factory has.** However closed a factory is, it takes work from somewhere (a queue, a ticket, a prompt), its agents call tools over MCP (every coding agent and framework surveyed is an MCP client), and it lands code through a git host (almost all of them end in a branch and a pull request). An adapter attaches to a seam, not to a factory's insides.
+
+**Nobody announces intent.** No factory surveyed publishes "this is what I am about to build". Intent shows up indirectly, and in this order: a ticket delegated or assigned to an agent, an agent session starting, a ticket moving to an active state or getting a dispatch label, a branch push, a draft pull request, a pull request ready for review. Factories launched from chat (Stripe's, Spotify's) skip the first three, so nothing is visible before the push. What Noosphere adds is inferring intent from whichever seam a factory has, and turning it into one set of events.
+
+**Findings advise; only the factory's own gates block.** Every factory already owns a way to hold work: an OpenRig queue block, a Beads deferral or blocking dependency, a Claude Code `TaskCreated` hook exiting with code 2, a Symphony ticket moved out of its active states, Jules's plan approval, a framework's check before a tool call, a required check on a pull request. A finding stops work only through one of those, and only where the factory's owner wired it in. Claude Code already works this way: a message from another session can never answer a permission prompt.
+
+**The patterns.** Each is named for the seam it attaches to. A factory combines them; OpenRig uses 2 and 1.
+
+| # | Pattern | Seam | Sees | Holds work |
+|---|---|---|---|---|
+| 1 | Mesh as a tool | the factory's MCP connectors | what agents choose to announce | only if the agent waits for the reply |
+| 2 | Work-queue adapter | the factory's queue or tracker: OpenRig, Beads, Claude Code agent-team tasks, Symphony, Linear, Jira, GitLab | items created, claimed, blocked, closed | yes, with the factory's own block |
+| 3 | Session adapter | a runtime or vendor API: Codex app-server, opencode, Claude Code hooks, Devin, Cursor, Jules | the first prompt, turns, plans | rarely; usually it can only steer |
+| 4 | Git-host app | a GitHub App or GitLab webhook receiver | assignment to an agent, pushes, pull requests | only at merge, and only if the org makes the check required |
+| 5 | Gate shim | a framework's check before an agent acts | each tool call | yes: allow, deny, ask, defer with a token, or change the call |
+| 6 | A2A peer | signed Agent Cards between factories | intents and findings the peer sends | no; holding stays inside the peer |
+| 7 | Observer | OpenTelemetry spans, CloudEvents | what happened, after the fact | never |
+
+- **Pattern 1** is the baseline for a factory that gives Noosphere nothing but a connector slot. It needs a short AGENTS.md note telling agents when to announce, as much as it needs the server.
+- **Pattern 2** sees intent earliest and is the one already proven, with OpenRig. One interface would cover the others: list ready work, announce, hold, annotate, release, and the item's native keys. Holding someone else's shared tracker (Linear, Jira) changes their workflow, so there it needs the workspace's consent and annotates by default.
+- **Pattern 4** has the widest reach and sees intent latest. A check run only fires on the first push, so on GitHub alone nothing can hold work before code exists; a comment when an issue is assigned to an agent is the earliest move.
+- **Pattern 5** is the only one where a finding blocks without a person, and only because the factory installs the shim and picks its policy. Every framework surveyed has such a check, with the same answers. Hooks let a call through when the hook fails unless set otherwise, and approval is not exactly once, so holds need idempotency keys. Default to ask, not deny.
+
+**Protocols.** MCP inside a factory, A2A between factories. MCP's 2026-07-28 revision is stateless and returns `input_required` for a decision, which suits approval of sends; clients that only speak 2025-11-25 still need serving. A2A 1.0 has signed Agent Cards, an `INPUT_REQUIRED` task state and named extensions, and sits beside MCP in the Agentic AI Foundation; Claude Code, Codex and Copilot have no A2A endpoint of their own, and 0.3 is still in use. Neither covers presence, topic-based relevance, trust lists or the shape of an intent and a finding. Those would be Noosphere's own extensions to both, published, so the mesh's ideas travel instead of staying inside it.
+
+| Noosphere | A2A | MCP |
+|---|---|---|
+| Participant | Agent Card | server and client info |
+| Intent | a task or message; `contextId` threads it | `noosphere_publish_intent` |
+| Finding | an artifact, or a message naming the task it is about | the tool's result |
+| Approval of a send | `INPUT_REQUIRED` | `input_required`, or elicitation |
+| Presence, topics, trust | extensions | extensions |
+
+**Build order.**
+
+1. The contract first: one set of work events, the intent and finding shapes, native keys for matching work (ticket id, repository and branch, pull request), and the gate's answers. Move the OpenRig adapter onto a work-queue interface.
+2. The MCP server for both revisions, with the AGENTS.md note.
+3. Beads and Claude Code agent-team tasks behind the work-queue interface, to find what in it is OpenRig's.
+4. A GitHub App and a Linear agent, annotating by default.
+5. Gate shims for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph.
+6. The A2A endpoint, with its card signed by the participant's key.
+7. The observer, feeding the relevance check.
+8. Vendor session adapters, once their APIs leave preview.
+
+**Prior art: Gas Town's Wasteland.** The closest thing found to a mesh of factories. Launched March 2026: every factory forks a shared DoltHub database, posts, claims and completes work items by writing rows, and opens a pull request upstream; a maintainer's merge decides. Completions carry evidence, and stamps rate the work as portable reputation. It has no coordination before building: a claim is "a signal of intent, not a distributed lock", and nothing looks for duplicate or reusable work. Identity is a DoltHub account with signing optional; trust levels were never enforced, the stamps' hash chain was never filled in, and its federation protocol was named but never written. Nearly all of its work items are an automatic import of merged GitHub pull requests; real use was a few people maintaining Gas Town itself, nothing has merged since mid-2026, and Yegge's site calls it retired. It failed by being empty, not by being abused.
+
+- **Worth taking:** findings as data with confidence, severity and evidence; no rating your own work; several distinct reviewers, as advice; a version kept in the data; a one-page guide to joining without our software.
+- **Worth avoiding:** one party whose merge everything waits on; permission checks in the client; optional signatures; numbers padded with data imported without consent; one vendor's storage; content from other factories treated as instructions (a "reuse X" says where it came from, or is marked unverified).
+- **Noosphere does not depend on strangers.** A marketplace is empty until strangers claim work; telling peers what you are about to build is useful with two of them.
+- **Bridging:** no peer link. At most, last, a read-only Pattern 2 adapter over DoltHub's public SQL API, turning wanted items, claims and completions into work events. Revisit if it comes back.
+
+**Open.**
+
+- Rules for holding: how long, what happens when the mesh is unreachable (proceed and log, by the advisory rule), and consent before holding another team's tickets.
+- Whether factories launched from chat need an eighth pattern, a bot in the channel where work starts.
+- Not yet tried: whether a Linear app is told when work goes to other agents, which MCP clients answer `input_required`, Beads' server and MCP surfaces, opencode's current permission routes.
+- A way for an operator to turn OpenRig's audited approval into an enforced block.
+- Topic vocabulary: Noosphere's own categories, or AGNTCY's OASF taxonomy; and how trust lists layer for a factory with no domain to anchor its identity.
+
 ## Headless ambassador
 
 `noosphere ambassador`, started in a project, answers the mesh for it while its human works in an ordinary session. It splits the participant into the two roles the principles describe: the ambassador takes the traffic, and the session is where findings reach the human.
@@ -489,7 +552,7 @@ Two plain Claude Code sessions on one machine.
 Left for later, built up from the base case:
 
 - OpenRig adapter with a designated ambassador seat (built after field test 11, in "Factories of many agents: OpenRig").
-- Other factory patterns. (Codex, as a session and as an ambassador engine, was added after field test 5; opencode, as a session, in field test 11, with the harness adapter contract.)
+- Other factory patterns (researched in "Integration patterns for other factories", with a build order). (Codex, as a session and as an ambassador engine, was added after field test 5; opencode, as a session, in field test 11, with the harness adapter contract.)
 - Org observer.
 - Feedback tuning of the filters.
 - More than one machine (linked nodes, after field test 6), then many people's machines through an org node (field test 8), then several org nodes linked to each other (field test 10), then a cluster.

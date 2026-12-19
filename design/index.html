@@ -298,6 +298,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><a href="#approval">Approval</a></li>
     <li><a href="#codex">Codex</a></li>
     <li><a href="#harnesses">Any harness</a></li>
+    <li><a href="#patterns">Any factory</a></li>
     <li><a href="#linked">Many people</a></li>
     <li><a href="#disclosure">What leaves a machine</a></li>
     <li><a href="#tests">Field tests</a></li>
@@ -809,6 +810,22 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <p><strong>opencode, field test 11.</strong> Carol's opencode session was woken by Bob's intent and drafted a finding without sending it. Sent on her say-so, opencode asked first; rejected, nothing left. Her plan was held at the switch to build, Bob's ambassador answered in 9.7 s, and the session stopped before any edit. Cursor and pi are next to try; ACP, which opencode also speaks, could one day carry delivery and waking for every harness that does.</p>
 </section>
 
+<!-- ───────────── patterns ───────────── -->
+<section id="patterns">
+  <h2>Any factory, at a seam it already has</h2>
+  <p class="lede">A survey of public factories, hosted agents, frameworks and protocols, in December 2026, for factories nobody outside can inspect. Every one takes work from somewhere, lets its agents call tools over MCP, and lands code through a git host. None announces what it is about to build: intent shows up as a ticket assigned to an agent, a session starting, a branch push. Noosphere infers it from whichever seam a factory has. Findings advise; only a gate the factory owns can hold work.</p>
+  <ol class="tests">
+    <li><span class="n">1</span><strong>Mesh as a tool</strong><span>An MCP server in the factory's connectors, and a short AGENTS.md note telling agents when to announce.</span><span class="led">Works with every factory surveyed; holds only if the agent waits.</span></li>
+    <li><span class="n">2</span><strong>Work-queue adapter</strong><span>The OpenRig adapter, made generic: list ready work, announce, hold, annotate, release. Beads, Claude Code agent teams, Symphony, Linear, Jira.</span><span class="led">Sees intent earliest; holds with the factory's own block.</span></li>
+    <li><span class="n">3</span><strong>Session adapter</strong><span>A runtime or vendor API: Codex, opencode, Claude Code hooks, Devin, Cursor, Jules.</span><span class="led">Usually steers rather than holds.</span></li>
+    <li><span class="n">4</span><strong>Git-host app</strong><span>A GitHub App or GitLab receiver watching assignments, pushes and pull requests, with a coordination check.</span><span class="led">Widest reach, latest view; blocks only at merge, and only if the org requires the check.</span></li>
+    <li><span class="n">5</span><strong>Gate shim</strong><span>A framework's check before an agent acts, with one set of answers: allow, deny, ask, defer, change the call.</span><span class="led">The only one that blocks without a person, because the factory installs it.</span></li>
+    <li><span class="n">6</span><strong>A2A peer</strong><span>Signed Agent Cards between factories, with presence, topics, trust, intents and findings as Noosphere's own extensions.</span><span class="led">Neither A2A nor MCP covers those today.</span></li>
+    <li><span class="n">7</span><strong>Observer</strong><span>OpenTelemetry spans and CloudEvents, after the fact.</span><span class="led">Feeds relevance; never holds.</span></li>
+  </ol>
+  <p><strong>Prior art: Gas Town's Wasteland.</strong> Factories fork a shared DoltHub database to post, claim and complete work, and a maintainer's merge decides. It has no coordination before building, unsigned identity and trust levels never enforced, and nearly all its work items are imported GitHub pull requests; it stalled in mid-2026. Worth taking: findings with confidence and evidence, and no rating your own work. Worth avoiding: one party everything waits on, optional signatures, padded numbers. No peer link; at most a read-only adapter, last.</p>
+</section>
+
 <!-- ───────────── linked ───────────── -->
 <section id="linked">
   <h2>Many people, one org node</h2>
@@ -1070,7 +1087,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <ul>
         <li>An OpenRig human address per person, not per machine; a rig on a remote OpenRig host.</li>
         <li>Cursor and pi adapters; opencode as an ambassador engine.</li>
-        <li>More factory patterns joining the same mesh.</li>
+        <li>More factories joining at the seams they already have: a work-queue interface for Beads and Claude Code agent teams, a GitHub App, a Linear agent, gate shims, an A2A endpoint.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
         <li>The org node in a cluster: several copies sharing what they hold.</li>
@@ -1100,6 +1117,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><strong>Advice for the sender's own side.</strong> A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.</li>
     <li><strong>What the org node sees.</strong> A plan fetched through the org node passes through it unencrypted, and the sender's node cannot check that the node asking for a plan really matched.</li>
     <li><strong>Synonyms.</strong> The free check's one miss in the disclosure evaluation was "JWT" against "access tokens". Embeddings are the planned fix.</li>
+    <li><strong>Rules for holding another factory's work.</strong> How long a hold lasts, what happens when the mesh is unreachable, and consent before holding another team's tickets.</li>
     <li><strong>The shape of a finding.</strong> What fields make it actionable, and how interrupt and digest are told apart.</li>
     <li><strong>Defining a category.</strong> What a new category has to declare, and where that definition lives.</li>
   </ul>
@@ -1107,7 +1125,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 12.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 12 and the integration patterns survey.</footer>
 </div>
 
 <script>
