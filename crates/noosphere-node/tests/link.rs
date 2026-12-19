@@ -25,6 +25,7 @@ struct Org {
     keys: HashMap<String, NodeKey>,
     owners: HashMap<String, String>,
     trust: Arc<TrustList>,
+    list: String,
 }
 
 /// `nodes` as (node, person) pairs.
@@ -44,7 +45,20 @@ fn org(nodes: &[(&str, &str)]) -> Org {
         keys,
         owners,
         trust: Arc::new(TrustList::parse(&list, "test").unwrap()),
+        list,
     }
+}
+
+/// Gives `node` the key kept at `path`, so it can be started again with the
+/// same key. Before any node starts: they share the trust list.
+fn key_from_file(org: &mut Org, node: &str, path: &std::path::Path) {
+    let old = org.keys.remove(node).unwrap().public();
+    let key = NodeKey::load_or_create(path).unwrap();
+    org.list = org
+        .list
+        .replace(&old.to_string(), &key.public().to_string());
+    org.trust = Arc::new(TrustList::parse(&org.list, "test").unwrap());
+    org.keys.insert(node.to_owned(), key);
 }
 
 fn pid(s: &str) -> ParticipantId {
@@ -66,6 +80,16 @@ struct Started {
     node: Arc<Node>,
     local: MemoryDialer,
     link_addr: String,
+    tasks: Vec<tokio::task::AbortHandle>,
+}
+
+impl Started {
+    /// Stops listening, as when the node's process stops.
+    fn stop(&self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
 }
 
 /// A node with a local transport and a link listener on localhost.
@@ -74,6 +98,16 @@ async fn start(org: &mut Org, name: &str, peers: &[&str]) -> Started {
 }
 
 async fn start_as(org: &mut Org, name: &str, peers: &[&str], hub: bool) -> Started {
+    start_with(org, name, peers, hub, None).await
+}
+
+async fn start_with(
+    org: &mut Org,
+    name: &str,
+    peers: &[&str],
+    hub: bool,
+    log: Option<&std::path::Path>,
+) -> Started {
     let links = TcpAcceptor::bind("127.0.0.1:0").await.unwrap();
     let link_addr = links.local_addr().unwrap().to_string();
     let node = Node::builder()
@@ -83,11 +117,17 @@ async fn start_as(org: &mut Org, name: &str, peers: &[&str], hub: bool) -> Start
         .trust(org.trust.clone())
         .hub(hub)
         .advertise(link_addr.clone())
-        .poll_every(Duration::from_millis(50))
-        .build();
+        .poll_every(Duration::from_millis(50));
+    let node = match log {
+        Some(path) => node.log_file(path),
+        None => node,
+    }
+    .build();
     let (local, acceptor) = memory::pair();
-    tokio::spawn(serve(node.clone(), acceptor));
-    tokio::spawn(serve_links(node.clone(), links));
+    let tasks = vec![
+        tokio::spawn(serve(node.clone(), acceptor)).abort_handle(),
+        tokio::spawn(serve_links(node.clone(), links)).abort_handle(),
+    ];
     for p in peers {
         node.link(p);
     }
@@ -95,6 +135,7 @@ async fn start_as(org: &mut Org, name: &str, peers: &[&str], hub: bool) -> Start
         node,
         local,
         link_addr,
+        tasks,
     }
 }
 
@@ -869,4 +910,73 @@ async fn a_session_that_joins_after_catching_up_still_gets_what_matches() {
     .await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_org_node_that_restarts_keeps_what_it_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, log) = (
+        dir.path().join("org-key"),
+        dir.path().join("relay-log.jsonl"),
+    );
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    key_from_file(&mut o, "org", &key);
+    let hub = start_with(&mut o, "org", &[], true, Some(&log)).await;
+    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let mut bob = join(&beauty.local, "bob").await;
+
+    // Prime is away while Bob publishes.
+    let (intent_id, _) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Participant(pid("sash/prime/alice")),
+            &finding_for(&intent_id, "Is retry-kit ready for this?"),
+            Some(&intent_id),
+        ),
+    )
+    .await;
+    // Both are in the org node's file: a header and two lines.
+    for _ in 0..100 {
+        if std::fs::read_to_string(&log).unwrap().lines().count() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
+
+    // The org node restarts, at a new address, from its file.
+    hub.stop();
+    o.keys
+        .insert("org".into(), NodeKey::load_or_create(&key).unwrap());
+    // Beauty is off now too: only the org node's file has Bob's messages.
+    beauty.stop();
+    let hub = start_with(&mut o, "org", &[], true, Some(&log)).await;
+
+    // Prime comes back and links only to the restarted org node.
+    let prime = start(&mut o, "prime", &[]).await;
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    prime.node.link(&hub.link_addr);
+
+    let got = inbox_until(&mut alice, "alice", 2, 3_000).await;
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got.iter().any(|d| d.envelope.id == intent_id));
+    let finding = got.iter().find(|d| d.envelope.id != intent_id).unwrap();
+    assert_eq!(finding.envelope.from.as_str(), "bea/beauty/bob");
 }

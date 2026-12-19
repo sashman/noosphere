@@ -31,7 +31,7 @@
 //! kept back can only be fetched while its node is up.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,6 +42,7 @@ use noosphere_transport::tcp::TcpDialer;
 use noosphere_transport::{
     Acceptor, BoxStream, Client, Dialer, Request, Response, ServerConn, TransportError,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::identity::{self, NodeIdentity};
@@ -50,40 +51,192 @@ use crate::{Node, not_joined};
 /// How long to wait before dialing a peer again after a failure, at most.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-/// Most entries a relay log keeps, however recent.
-const MAX_LOGGED: usize = 10_000;
+/// Most entries a relay log keeps, however recent, unless the node is told
+/// otherwise.
+pub const DEFAULT_LOG_MAX: usize = 100_000;
 /// Most envelopes in one catch-up answer.
 const CATCH_UP_BATCH: usize = 100;
+/// Fewest dropped lines that make a relay log file worth rewriting.
+const COMPACT_AFTER: usize = 1_000;
 
 /// What a node passes on to other nodes, kept for those that were away.
+/// With a file, it outlives a restart: the log keeps its name, so the
+/// cursors linked nodes hold stay good.
 pub(crate) struct RelayLog {
-    /// Names this log: a restarted node starts a new one.
+    /// Names this log: a node that loses its log file starts a new one.
     id: String,
     next: u64,
     /// (sequence number, when logged, what).
     items: VecDeque<(u64, u64, Signed)>,
+    max: usize,
+    file: Option<LogFile>,
+    /// Entries dropped for room before their hold was up.
+    early: u64,
+}
+
+struct LogFile {
+    path: PathBuf,
+    out: std::fs::File,
+    /// Lines in the file that are no longer in the log.
+    stale: usize,
+}
+
+/// The first line of a relay log file.
+#[derive(Serialize, Deserialize)]
+struct LogHeader {
+    log: String,
+}
+
+/// Every other line.
+#[derive(Serialize, Deserialize)]
+struct LogLine {
+    seq: u64,
+    at: u64,
+    signed: Signed,
 }
 
 impl RelayLog {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(max: usize) -> Self {
         Self {
             id: identity::nonce(),
             next: 1,
             items: VecDeque::new(),
+            max: max.max(1),
+            file: None,
+            early: 0,
         }
     }
 
+    /// The log kept in `path`, what of it is still within the hold. A
+    /// missing or unreadable file starts a new log there; one that cannot
+    /// be written leaves the log in memory only.
+    pub(crate) fn open(path: &Path, now_ms: u64, hold_ms: u64, max: usize) -> Self {
+        let mut log = Self::new(max);
+        let mut bad = 0usize;
+        if let Ok(text) = std::fs::read_to_string(path) {
+            let mut lines = text.lines();
+            if let Some(header) = lines
+                .next()
+                .and_then(|l| serde_json::from_str::<LogHeader>(l).ok())
+            {
+                log.id = header.log;
+                for line in lines {
+                    match serde_json::from_str::<LogLine>(line) {
+                        Ok(l) if l.seq >= log.next => {
+                            log.next = l.seq + 1;
+                            log.items.push_back((l.seq, l.at, l.signed));
+                        }
+                        // A torn last line, or one out of order.
+                        _ => bad += 1,
+                    }
+                }
+            }
+        }
+        if bad > 0 {
+            tracing::warn!(path = %path.display(), lines = bad, "skipped unreadable relay log lines");
+        }
+        log.prune(now_ms, hold_ms);
+        let kept = log.items.len();
+        match log.rewrite(path) {
+            Ok(out) => {
+                log.file = Some(LogFile {
+                    path: path.to_owned(),
+                    out,
+                    stale: 0,
+                });
+                tracing::info!(path = %path.display(), entries = kept, "relay log");
+            }
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "relay log kept in memory only")
+            }
+        }
+        log
+    }
+
+    /// Writes the log afresh to `path` and opens it to append to.
+    fn rewrite(&self, path: &Path) -> std::io::Result<std::fs::File> {
+        use std::io::Write;
+        let tmp = path.with_extension("tmp");
+        {
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+            serde_json::to_writer(
+                &mut w,
+                &LogHeader {
+                    log: self.id.clone(),
+                },
+            )?;
+            w.write_all(b"\n")?;
+            for (seq, at, signed) in &self.items {
+                serde_json::to_writer(
+                    &mut w,
+                    &LogLine {
+                        seq: *seq,
+                        at: *at,
+                        signed: signed.clone(),
+                    },
+                )?;
+                w.write_all(b"\n")?;
+            }
+            w.flush()?;
+        }
+        std::fs::rename(&tmp, path)?;
+        std::fs::OpenOptions::new().append(true).open(path)
+    }
+
     fn prune(&mut self, now_ms: u64, hold_ms: u64) {
+        let mut dropped = 0;
         while let Some((_, at, _)) = self.items.front() {
-            if self.items.len() > MAX_LOGGED || at + hold_ms < now_ms {
-                self.items.pop_front();
-            } else {
+            let expired = at + hold_ms < now_ms;
+            if !expired && self.items.len() <= self.max {
                 break;
+            }
+            if !expired {
+                self.early += 1;
+                if self.early == 1 || self.early.is_multiple_of(1_000) {
+                    tracing::warn!(
+                        max = self.max,
+                        dropped = self.early,
+                        "relay log is full: dropping entries before their hold is up; nodes away that long will miss them"
+                    );
+                }
+            }
+            self.items.pop_front();
+            dropped += 1;
+        }
+        let Some(file) = &mut self.file else { return };
+        file.stale += dropped;
+        if file.stale >= COMPACT_AFTER && file.stale > self.items.len() {
+            let path = file.path.clone();
+            match self.rewrite(&path) {
+                Ok(out) => {
+                    self.file = Some(LogFile {
+                        path,
+                        out,
+                        stale: 0,
+                    })
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "could not compact the relay log")
+                }
             }
         }
     }
 
     fn push(&mut self, signed: Signed, now_ms: u64, hold_ms: u64) {
+        if let Some(file) = &mut self.file {
+            use std::io::Write;
+            let line = LogLine {
+                seq: self.next,
+                at: now_ms,
+                signed: signed.clone(),
+            };
+            let mut bytes = serde_json::to_vec(&line).expect("a relay log line serialises");
+            bytes.push(b'\n');
+            if let Err(e) = file.out.write_all(&bytes) {
+                tracing::warn!(path = %file.path.display(), error = %e, "relay log kept in memory only from now");
+                self.file = None;
+            }
+        }
         self.items.push_back((self.next, now_ms, signed));
         self.next += 1;
         self.prune(now_ms, hold_ms);
@@ -100,7 +253,10 @@ impl RelayLog {
         wanted: impl Fn(&Signed) -> bool,
     ) -> (Vec<Signed>, Cursor, bool) {
         self.prune(now_ms, hold_ms);
-        let start = after.filter(|c| c.log == self.id).map_or(0, |c| c.seq);
+        // A cursor past the end is from a log that lost its tail: start over.
+        let start = after
+            .filter(|c| c.log == self.id && c.seq < self.next)
+            .map_or(0, |c| c.seq);
         let mut out = Vec::new();
         let mut last = self.next - 1;
         for (seq, _, s) in self.items.iter().filter(|(seq, _, _)| *seq > start) {
@@ -1131,8 +1287,74 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_log_file_outlives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay-log.jsonl");
+        let all = |_: &Signed| true;
+
+        let mut log = RelayLog::open(&path, 1_000, 10_000, 100);
+        for n in 1..=3 {
+            log.push(signed(n, "a"), 1_000 * n, 10_000);
+        }
+        let (_, cursor, _) = log.since(None, 3_000, 10_000, 2, all);
+        assert_eq!(cursor.seq, 2);
+        drop(log);
+
+        // A torn last line, as from a crash mid-write, is skipped.
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("{\"seq\":4,\"at\"");
+        std::fs::write(&path, text).unwrap();
+
+        // Reopened before the first entry's hold is up: same log, so the
+        // cursor a linked node holds still picks up where it left off.
+        let mut log = RelayLog::open(&path, 9_000, 10_000, 100);
+        let (got, c, more) = log.since(Some(&cursor), 9_000, 10_000, 10, all);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].envelope.id, signed(3, "a").envelope.id);
+        assert_eq!(
+            (c.log.as_str(), c.seq, more),
+            (cursor.log.as_str(), 3, false)
+        );
+        log.push(signed(4, "a"), 9_500, 10_000);
+        drop(log);
+
+        // Reopened later: only what is still within the hold.
+        let mut log = RelayLog::open(&path, 12_500, 10_000, 100);
+        let (got, c, _) = log.since(None, 12_500, 10_000, 10, all);
+        assert_eq!(got.len(), 2, "3 and 4 are within the hold");
+        assert_eq!(c.seq, 4);
+        let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+        assert_eq!(lines, 3, "the file was rewritten with what is kept");
+
+        // Without its file, a node starts a new log.
+        std::fs::remove_file(&path).unwrap();
+        let mut log = RelayLog::open(&path, 12_500, 10_000, 100);
+        let (got, c, _) = log.since(Some(&cursor), 12_500, 10_000, 10, all);
+        assert!(got.is_empty());
+        assert_ne!(c.log, cursor.log);
+    }
+
+    #[test]
+    fn a_full_relay_log_drops_the_oldest_and_compacts_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay-log.jsonl");
+        let mut log = RelayLog::open(&path, 0, 1_000_000, 10);
+        let n = (COMPACT_AFTER + 20) as u64;
+        for i in 1..=n {
+            log.push(signed(i, "a"), i, 1_000_000);
+        }
+        assert_eq!(log.items.len(), 10);
+        assert_eq!(log.early, n - 10, "all dropped before their hold was up");
+        let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+        assert!(lines < 40, "compacted: {lines} lines");
+        let reopened = RelayLog::open(&path, n, 1_000_000, 10);
+        let seqs: Vec<u64> = reopened.items.iter().map(|(s, _, _)| *s).collect();
+        assert_eq!(seqs, ((n - 9)..=n).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn a_relay_log_answers_from_a_cursor_in_batches() {
-        let mut log = RelayLog::new();
+        let mut log = RelayLog::new(DEFAULT_LOG_MAX);
         for n in 1..=5 {
             log.push(signed(n, if n == 3 { "b" } else { "a" }), 1_000, 10_000);
         }

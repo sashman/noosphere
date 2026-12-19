@@ -8,7 +8,7 @@ pub mod relevance;
 pub mod store;
 
 pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustList};
-pub use link::serve_links;
+pub use link::{DEFAULT_LOG_MAX, serve_links};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -136,6 +136,8 @@ pub struct NodeBuilder {
     relay_timeout: Duration,
     hold: Duration,
     cursor_file: Option<std::path::PathBuf>,
+    log_file: Option<std::path::PathBuf>,
+    log_max: usize,
 }
 
 /// How long a node keeps what it passes on, for linked nodes that were
@@ -184,6 +186,8 @@ impl Default for NodeBuilder {
             relay_timeout: Duration::from_secs(3),
             hold: DEFAULT_HOLD,
             cursor_file: None,
+            log_file: None,
+            log_max: link::DEFAULT_LOG_MAX,
         }
     }
 }
@@ -262,6 +266,17 @@ impl NodeBuilder {
         self.cursor_file = Some(path.into());
         self
     }
+    /// Where to keep what this node passes on, so a restart does not lose
+    /// it. Without one the log is in memory only.
+    pub fn log_file(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.log_file = Some(path.into());
+        self
+    }
+    /// The most entries the relay log keeps, however recent.
+    pub fn log_max(mut self, max: usize) -> Self {
+        self.log_max = max;
+        self
+    }
     /// How often to refresh each peer's participants.
     pub fn poll_every(mut self, every: Duration) -> Self {
         self.poll_every = every;
@@ -291,7 +306,15 @@ impl NodeBuilder {
             poll_every: self.poll_every,
             relay_timeout: self.relay_timeout,
             hold: self.hold,
-            relay_log: std::sync::Mutex::new(link::RelayLog::new()),
+            relay_log: std::sync::Mutex::new(match &self.log_file {
+                Some(path) => link::RelayLog::open(
+                    path,
+                    self.clock.now_ms(),
+                    self.hold.as_millis() as u64,
+                    self.log_max,
+                ),
+                None => link::RelayLog::new(self.log_max),
+            }),
             cursors: std::sync::Mutex::new(
                 self.cursor_file
                     .as_deref()

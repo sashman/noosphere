@@ -862,7 +862,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <p><strong>Who may link.</strong> Each node makes its own key pair. Every machine keeps the same trust list, one line per node: <span class="mono">&lt;key&gt; &lt;person&gt; &lt;node&gt;</span>, with <span class="mono">org</span> after an org node. Linking, each side signs the other's nonce. A link can only relay, fetch a plan, catch up and list participants.</p>
     <p><strong>Signed envelopes.</strong> The node an envelope is published on signs it. Every node that receives it checks the signature, and that the sender's id starts with that node's <span class="mono">person/node/</span>. A node in between can pass an envelope on, but not change it or speak for someone else's participants.</p>
     <p><strong>Names.</strong> On other machines a participant is <span class="mono">person/node/participant</span>, such as <span class="mono">bea/beauty/bob</span>. A short name still works when only one participant has it.</p>
-    <p><strong>Machines that were away.</strong> Each node keeps what it passes on for a day. A node asks each link for what it missed when the link opens and at every poll, and saves how far it got. The org node holds findings addressed to someone whose machine is away. A session that joins after its machine caught up is checked against what the node holds.</p>
+    <p><strong>Machines that were away.</strong> Each node keeps what it passes on for a day, on disk, so an org node can restart without losing it. A node asks each link for what it missed when the link opens and at every poll, and saves how far it got. The org node holds findings addressed to someone whose machine is away. A session that joins after its machine caught up is checked against what the node holds.</p>
   </div>
 </section>
 
@@ -1038,7 +1038,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Linked nodes on several machines, and an ambassador that knows what it already said.</li>
         <li>An org node, node keys on a trust list, signed envelopes, and names that include the person.</li>
         <li>Intents that carry topics, with the plan fetched only on a match.</li>
-        <li>Catch-up for machines that were away.</li>
+        <li>Catch-up for machines that were away, with each node's log kept on disk.</li>
       </ul>
     </div>
     <div>
@@ -1049,7 +1049,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>More factory patterns joining the same mesh.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
-        <li>The org node in a cluster, with what it holds kept on disk.</li>
+        <li>The org node in a cluster: several copies sharing what they hold.</li>
         <li>Encrypting a fetched plan for the node that asked.</li>
         <li>Intents that expire.</li>
         <li>Identity from Tailscale, SSO or a code host's organisation.</li>

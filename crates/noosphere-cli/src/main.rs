@@ -71,6 +71,10 @@ struct LinkArgs {
     /// nodes that were away get it when they link again.
     #[arg(long, default_value_t = 24)]
     hold_hours: u64,
+    /// The most entries to keep of what this node passes on, however
+    /// recent. Kept on disk next to the node key.
+    #[arg(long, default_value_t = noosphere_node::DEFAULT_LOG_MAX)]
+    log_max: usize,
 }
 
 fn config_dir() -> PathBuf {
@@ -463,7 +467,8 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
         .name(links.node_name())
         .person(links.person())
         .hub(links.hub)
-        .hold(std::time::Duration::from_secs(links.hold_hours * 3600));
+        .hold(std::time::Duration::from_secs(links.hold_hours * 3600))
+        .log_max(links.log_max);
     if linking {
         let key_path = links.key_path();
         let key = NodeKey::load_or_create(&key_path)
@@ -492,7 +497,8 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
         builder = builder
             .key(key)
             .trust(std::sync::Arc::new(trust))
-            .cursor_file(cursors);
+            .cursor_file(cursors)
+            .log_file(key_path.with_extension("relay-log.jsonl"));
     }
     if let Some(addr) = links.advertise.as_ref().or(links.listen.as_ref()) {
         builder = builder.advertise(addr.clone());
