@@ -294,6 +294,8 @@ pub(crate) struct Peer {
     pub(crate) addr: String,
     state: std::sync::Mutex<PeerState>,
     conn: Mutex<Option<Client<BoxStream>>>,
+    /// Cuts a wait before dialing again short.
+    wake: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -314,6 +316,7 @@ impl Peer {
             addr,
             state: std::sync::Mutex::new(PeerState::default()),
             conn: Mutex::new(None),
+            wake: tokio::sync::Notify::new(),
         }
     }
 
@@ -561,7 +564,11 @@ impl Node {
             if peer.st().retired {
                 return;
             }
-            tokio::time::sleep(backoff).await;
+            tokio::select! {
+                _ = tokio::time::sleep(backoff) => {}
+                // The peer linked here: it is back, so dial it now.
+                _ = peer.wake.notified() => backoff = Duration::from_secs(1),
+            }
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
     }
@@ -1237,12 +1244,18 @@ impl Node {
                 }
                 tracing::info!(%node, person = %who.person, addr = addr.as_deref().unwrap_or("-"), "link accepted");
                 if let Some(addr) = addr {
-                    let known = self
+                    let known: Vec<Arc<Peer>> = self
                         .peers()
-                        .iter()
-                        .any(|p| p.addr == addr || p.name().as_deref() == Some(&node));
-                    if !known {
+                        .into_iter()
+                        .filter(|p| p.addr == addr || p.name().as_deref() == Some(&node))
+                        .collect();
+                    if known.is_empty() {
                         self.link(&addr);
+                    }
+                    // A link back that is waiting to dial again need not
+                    // wait: the node has just shown it is up.
+                    for p in known.iter().filter(|p| !p.is_linked()) {
+                        p.wake.notify_one();
                     }
                 }
                 *link = LinkState::Linked(node);

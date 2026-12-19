@@ -108,7 +108,18 @@ async fn start_with(
     hub: bool,
     log: Option<&std::path::Path>,
 ) -> Started {
-    let links = TcpAcceptor::bind("127.0.0.1:0").await.unwrap();
+    start_on(org, name, peers, hub, log, "127.0.0.1:0").await
+}
+
+async fn start_on(
+    org: &mut Org,
+    name: &str,
+    peers: &[&str],
+    hub: bool,
+    log: Option<&std::path::Path>,
+    listen: &str,
+) -> Started {
+    let links = TcpAcceptor::bind(listen).await.unwrap();
     let link_addr = links.local_addr().unwrap().to_string();
     let node = Node::builder()
         .name(name)
@@ -1142,4 +1153,31 @@ async fn what_one_org_node_holds_reaches_a_machine_linked_to_the_other() {
     );
     assert!(got.iter().any(|d| d.envelope.id == finding_id));
     drop(org_b);
+}
+
+#[tokio::test]
+async fn a_node_that_links_in_is_linked_back_at_once() {
+    let mut o = org(&[("org", "platform"), ("prime", "sash")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    // An address with nothing on it yet, as when prime's node is down.
+    let addr = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().to_string()
+    };
+    hub.node.link(&addr);
+    // Dials at 0, 1 and 3 seconds fail; the next would be at 7.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+
+    let prime = start_on(&mut o, "prime", &[&hub.link_addr], false, None, &addr).await;
+    let _alice = join(&prime.local, "alice").await;
+    // The org node lists Alice only through its own link to prime.
+    let mut admin = Client::connect(&hub.local).await.unwrap();
+    let started = std::time::Instant::now();
+    while !listed(&mut admin, "sash/prime/alice").await {
+        assert!(
+            started.elapsed() < Duration::from_millis(1_500),
+            "the org node waited out its backoff before linking back"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
