@@ -3,12 +3,16 @@
 //! traits so that each environment can supply its own.
 
 pub mod identity;
+pub mod journal;
 mod link;
 pub mod relevance;
+pub mod report;
 pub mod store;
 
 pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustList, card_signers};
+pub use journal::{DEFAULT_JOURNAL_DAYS, Journal};
 pub use link::{DEFAULT_LOG_MAX, serve_links};
+pub use report::{DEFAULT_REPORT_EVERY, ReportLevel};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -25,6 +29,7 @@ use noosphere_transport::protocol::{
     Collected, Delivered, Draft, ErrorCode, Logged, ParticipantInfo, Seat,
 };
 use noosphere_transport::{Acceptor, Request, Response, ServerConn, TransportError};
+use serde_json::json;
 use tokio::sync::{Mutex, Notify};
 
 use relevance::{Profile, Relevance, Staged};
@@ -148,6 +153,7 @@ pub struct NodeBuilder {
     cursor_file: Option<std::path::PathBuf>,
     log_file: Option<std::path::PathBuf>,
     log_max: usize,
+    journal: Journal,
 }
 
 /// How long a node keeps what it passes on, for linked nodes that were
@@ -198,6 +204,7 @@ impl Default for NodeBuilder {
             cursor_file: None,
             log_file: None,
             log_max: link::DEFAULT_LOG_MAX,
+            journal: Journal::default(),
         }
     }
 }
@@ -287,6 +294,12 @@ impl NodeBuilder {
         self.log_max = max;
         self
     }
+    /// Where the node writes what happens around its messages. Defaults to
+    /// a journal in memory for seven days; [`Journal::off`] keeps none.
+    pub fn journal(mut self, journal: Journal) -> Self {
+        self.journal = journal;
+        self
+    }
     /// How often to refresh each peer's participants.
     pub fn poll_every(mut self, every: Duration) -> Self {
         self.poll_every = every;
@@ -345,6 +358,7 @@ impl NodeBuilder {
             }),
             arrived: Notify::new(),
             seq: AtomicU64::new(0),
+            journal: self.journal,
         })
     }
 }
@@ -375,6 +389,62 @@ pub struct Node {
     /// Woken whenever something is held for anyone.
     arrived: Notify,
     seq: AtomicU64,
+    journal: Journal,
+}
+
+/// How one participant fared in the relevance check, for the journal.
+#[derive(Debug, Clone)]
+pub(crate) struct Check {
+    to: ParticipantId,
+    score: Option<f32>,
+    threshold: f32,
+    reasons: Vec<String>,
+    /// `delivered`, `below`, `excluded` (a rule of theirs left it out) or
+    /// `over-budget`.
+    outcome: &'static str,
+}
+
+impl Check {
+    fn json(&self) -> serde_json::Value {
+        let mut v = json!({
+            "to": self.to,
+            "threshold": self.threshold,
+            "outcome": self.outcome,
+        });
+        if let Some(s) = self.score {
+            v["score"] = json!((s * 100.0).round() / 100.0);
+        }
+        if !self.reasons.is_empty() {
+            v["reasons"] = json!(self.reasons);
+        }
+        v
+    }
+}
+
+/// The message an envelope follows on from: the one it replies to, or the
+/// intent it withdraws or updates.
+pub(crate) fn parent(e: &Envelope) -> Option<MessageId> {
+    e.in_reply_to.clone().or_else(|| {
+        e.body
+            .get("refs")?
+            .as_array()?
+            .iter()
+            .filter(|r| r.get("kind").and_then(|k| k.as_str()) == Some("noosphere/intent"))
+            .find_map(|r| MessageId::new(r.get("id")?.as_str()?).ok())
+    })
+}
+
+/// The conversation an envelope belongs to: the id of the message it
+/// started with, found by following replies back as far as the store goes.
+pub(crate) fn conversation_of(st: &State, e: &Envelope) -> MessageId {
+    let mut id = e.id.clone();
+    let mut up = parent(e);
+    for _ in 0..32 {
+        let Some(p) = up else { break };
+        up = st.store.get(&p).and_then(|e| parent(&e));
+        id = p;
+    }
+    id
 }
 
 /// Checks that a body of a default category has the expected shape.
@@ -415,6 +485,137 @@ impl Node {
             person: self.person.clone(),
             node: self.name.clone(),
             org: self.hub,
+        }
+    }
+
+    /// Writes a journal entry.
+    pub(crate) fn note(&self, kind: &str, conversation: &MessageId, data: serde_json::Value) {
+        self.journal
+            .record(self.clock.now_ms(), kind, Some(conversation), data);
+    }
+
+    /// Writes a journal entry that belongs to no conversation, such as a
+    /// link coming up.
+    pub(crate) fn note_node(&self, kind: &str, data: serde_json::Value) {
+        self.journal.record(self.clock.now_ms(), kind, None, data);
+    }
+
+    /// Writes the `checked` entry for an envelope: how each participant
+    /// considered here scored, and whether it was delivered. `delivered`
+    /// is who actually got it, so one over its hourly budget shows.
+    pub(crate) fn note_checks(
+        &self,
+        conversation: &MessageId,
+        envelope: &Envelope,
+        mut checks: Vec<Check>,
+        delivered: &[ParticipantId],
+    ) {
+        if !self.journal.is_on() {
+            return;
+        }
+        for c in &mut checks {
+            if c.outcome == "delivered" && !delivered.contains(&c.to) {
+                c.outcome = "over-budget";
+            }
+        }
+        self.note(
+            "checked",
+            conversation,
+            json!({
+                "id": envelope.id,
+                "from": envelope.from,
+                "category": envelope.category,
+                "checks": checks.iter().map(Check::json).collect::<Vec<_>>(),
+            }),
+        );
+    }
+
+    /// Writes what a client reports. The participant must have joined; the
+    /// entry says who reported it, and lands in the conversation of the
+    /// message it is about.
+    async fn client_note(
+        &self,
+        participant: ParticipantId,
+        kind: String,
+        about: Option<MessageId>,
+        data: serde_json::Value,
+    ) -> Response {
+        use noosphere_transport::protocol::{NODE_KINDS, NOTE_MAX};
+        let named = !kind.is_empty()
+            && kind.len() <= 40
+            && kind
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !named || NODE_KINDS.contains(&kind.as_str()) {
+            return Response::error(
+                ErrorCode::BadRequest,
+                format!("`{kind}` is not a kind a client may report"),
+            );
+        }
+        let mut data = match data {
+            serde_json::Value::Object(m) => m,
+            serde_json::Value::Null => serde_json::Map::new(),
+            _ => return Response::error(ErrorCode::BadRequest, "a note's data is an object"),
+        };
+        if serde_json::to_string(&data).map_or(usize::MAX, |s| s.len()) > NOTE_MAX {
+            return Response::error(
+                ErrorCode::BadRequest,
+                format!("a note's data is at most {NOTE_MAX} bytes"),
+            );
+        }
+        let conversation = {
+            let st = self.state.lock().await;
+            if !st.members.contains_key(&participant) {
+                return not_joined(&participant);
+            }
+            about.as_ref().map(|id| match st.store.get(id) {
+                Some(e) => conversation_of(&st, &e),
+                None => id.clone(),
+            })
+        };
+        data.insert("by".into(), json!(participant));
+        if let Some(a) = &about {
+            data.insert("id".into(), json!(a));
+        }
+        let seq = self.journal.record(
+            self.clock.now_ms(),
+            &kind,
+            conversation.as_ref(),
+            serde_json::Value::Object(data),
+        );
+        Response::Noted { seq }
+    }
+
+    /// Answers `journal`: waits up to `wait_ms` for an entry after `after`.
+    async fn read_journal(
+        &self,
+        after: Option<u64>,
+        wait_ms: u64,
+        conversation: Option<MessageId>,
+        limit: Option<usize>,
+    ) -> Response {
+        let wait_ms = wait_ms.min(u64::from(MAX_WAIT_WINDOW_SECS) * 1_000);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+        let limit = limit
+            .unwrap_or(journal::JOURNAL_PAGE)
+            .min(journal::JOURNAL_PAGE);
+        loop {
+            let written = self.journal.written.notified();
+            let (items, first, next) = self.journal.read(after, conversation.as_ref(), limit);
+            if !items.is_empty() || !self.journal.is_on() || tokio::time::Instant::now() >= deadline
+            {
+                return Response::Journal {
+                    node: self.name.clone(),
+                    person: self.person.clone(),
+                    org: self.hub,
+                    on: self.journal.is_on(),
+                    first,
+                    next,
+                    items,
+                };
+            }
+            // Woken or out of time: either way, look again.
+            let _ = tokio::time::timeout_at(deadline, written).await;
         }
     }
 
@@ -581,6 +782,18 @@ impl Node {
                 jku,
             } => self.sign_card(participant, card, jku).await,
             Request::Observe { participant, body } => self.observe(participant, body).await,
+            Request::Note {
+                participant,
+                kind,
+                about,
+                data,
+            } => self.client_note(participant, kind, about, data).await,
+            Request::Journal {
+                after,
+                wait_ms,
+                conversation,
+                limit,
+            } => self.read_journal(after, wait_ms, conversation, limit).await,
             Request::Messages { category, limit } => {
                 let st = self.state.lock().await;
                 Response::Messages {
@@ -779,6 +992,12 @@ impl Node {
     }
 
     async fn publish(self: &Arc<Self>, draft: Draft) -> Response {
+        if draft.category.as_str() == defaults::REPORT {
+            return Response::error(
+                ErrorCode::BadRequest,
+                "reports are sent by the node itself, to its org node",
+            );
+        }
         if let Err(e) = check_body(&draft.category, &draft.body) {
             return Response::error(
                 ErrorCode::BadRequest,
@@ -831,21 +1050,65 @@ impl Node {
             sent_at_ms: now,
             body: draft.body,
         };
-        let delivered = match self.deliver_locally(&mut st, &envelope, now) {
+        let mut checks = Vec::new();
+        let delivered = match self
+            .plan_deliveries_checked(&st, &envelope, now, &mut checks)
+            .map(|d| self.push_deliveries(&mut st, &envelope, d, now))
+        {
             Ok(d) => d,
             Err(r) => return r,
         };
         let local = delivered.len();
         let id = envelope.id.clone();
+        let conversation = conversation_of(&st, &envelope);
         st.store.append(envelope.clone());
         drop(st);
+        let mut entry = json!({
+            "id": id,
+            "from": envelope.from,
+            "category": envelope.category,
+            "to": match &envelope.to {
+                Recipient::Mesh => "mesh".to_owned(),
+                Recipient::Participant(p) => p.to_string(),
+            },
+            "delivered": delivered,
+        });
+        if remote_bound && envelope.category.as_str() == defaults::INTENT {
+            // What left this machine with it.
+            let has_plan = envelope.body.get("plan").is_some_and(|p| !p.is_null());
+            entry["plan"] = json!(match (has_plan, share) {
+                (false, _) => "none",
+                (true, noosphere_core::SharePlans::Full) => "sent",
+                (true, noosphere_core::SharePlans::OnMatch) => "on-match",
+                (true, noosphere_core::SharePlans::Never) => "kept",
+            });
+        }
+        if let Some(p) = parent(&envelope) {
+            entry["in_reply_to"] = json!(p);
+        }
+        self.note("published", &conversation, entry);
+        if matches!(envelope.to, Recipient::Mesh)
+            && self
+                .registry
+                .get(&envelope.category)
+                .is_none_or(|d| d.relevance_checked)
+        {
+            self.note_checks(&conversation, &envelope, checks, &delivered);
+        }
         if local > 0 {
             self.arrived.notify_waiters();
         }
         let remote = if remote_bound {
-            self.relay(peers, &self.outgoing(&envelope, share))
-                .await
-                .len()
+            let to: Vec<String> = peers.iter().filter_map(|p| p.name()).collect();
+            let reached = self.relay(peers, &self.outgoing(&envelope, share)).await;
+            if !to.is_empty() {
+                self.note(
+                    "passed-on",
+                    &conversation,
+                    json!({"id": id, "direction": "out", "to": to, "reached": reached}),
+                );
+            }
+            reached.len()
         } else {
             0
         };
@@ -856,18 +1119,6 @@ impl Node {
         }
     }
 
-    /// Puts an envelope in the queues of this node's participants it is for.
-    /// An addressed participant that is not on this node gets nothing here.
-    fn deliver_locally(
-        &self,
-        st: &mut State,
-        envelope: &Envelope,
-        now: u64,
-    ) -> Result<Vec<ParticipantId>, Response> {
-        let deliveries = self.plan_deliveries(st, envelope, now)?;
-        Ok(self.push_deliveries(st, envelope, deliveries, now))
-    }
-
     /// Who an envelope is for on this node, and what each gets, without
     /// delivering it yet.
     pub(crate) fn plan_deliveries(
@@ -875,6 +1126,18 @@ impl Node {
         st: &State,
         envelope: &Envelope,
         now: u64,
+    ) -> Result<Vec<(ParticipantId, Delivered)>, Response> {
+        self.plan_deliveries_checked(st, envelope, now, &mut Vec::new())
+    }
+
+    /// As [`Self::plan_deliveries`], adding to `checks` how each
+    /// participant considered by the relevance check fared.
+    pub(crate) fn plan_deliveries_checked(
+        &self,
+        st: &State,
+        envelope: &Envelope,
+        now: u64,
+        checks: &mut Vec<Check>,
     ) -> Result<Vec<(ParticipantId, Delivered)>, Response> {
         let def = self.registry.get(&envelope.category);
         let checked = def.is_none_or(|d| d.relevance_checked);
@@ -943,11 +1206,27 @@ impl Node {
                         presence: &m.presence,
                         published: &refs,
                     };
+                    let threshold = m.config.relevance_threshold;
                     let Some(scored) = self.relevance.score(envelope, &profile, &m.config) else {
+                        checks.push(Check {
+                            to: id.clone(),
+                            score: None,
+                            threshold,
+                            reasons: vec![],
+                            outcome: "excluded",
+                        });
                         continue;
                     };
                     tracing::debug!(to = %id, score = scored.score, reasons = ?scored.reasons, id = %envelope.id, "scored");
-                    if scored.score >= m.config.relevance_threshold {
+                    let hit = scored.score >= threshold;
+                    checks.push(Check {
+                        to: id.clone(),
+                        score: Some(scored.score),
+                        threshold,
+                        reasons: scored.reasons.clone(),
+                        outcome: if hit { "delivered" } else { "below" },
+                    });
+                    if hit {
                         deliveries.push((
                             id.clone(),
                             Delivered {
@@ -1087,6 +1366,14 @@ impl Node {
                                 at_ms: now,
                             },
                         );
+                        if self.journal.is_on() {
+                            let conversation = conversation_of(&st, &d.envelope);
+                            self.note(
+                                "collected",
+                                &conversation,
+                                json!({"id": d.envelope.id, "by": participant, "seat": seat}),
+                            );
+                        }
                     }
                     let Some(m) = st.members.get_mut(&participant) else {
                         return not_joined(&participant);

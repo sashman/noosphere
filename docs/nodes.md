@@ -63,6 +63,18 @@ node, every node needs a link to every other node.
 
 ## What changes across machines
 
+- **Each node reports counts to its org node.** Every 15 minutes in which its
+  participants did something, a person's node sends its org node what it
+  counted from its journal: plans announced, reached, answered and stopped;
+  findings received, accepted, declined and late; how fast each door answered.
+  The report holds no message ids and no text (`--report counts`, the
+  default). `--report conversations` adds a line per plan with its id and how
+  its hold ended; `--report off` sends nothing; `--report-every` sets the
+  seconds between reports. Reports go only to org nodes.
+- **The org node has a console too.** `noosphere console` on the org node's
+  machine shows the org scope: every plan that crossed it with its scope and
+  what happened to it, never a finding's text, a score or a reason; the counts
+  nodes reported; every linked node, including those where nobody has opted in.
 - **Names.** Participants on other machines are shown as
   `person/node/participant` (`alice/laptop/payments`).
 - **Plans stay home until they match.** By default another machine receives an

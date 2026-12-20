@@ -202,6 +202,43 @@ struct RecentParams {
 }
 
 impl Mesh {
+    /// [`Self::decide`], noting in the journal when the human was asked and
+    /// what they answered. The note holds the kind of send, never its text.
+    async fn gate(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        state: Option<String>,
+        answers: Option<rmcp::model::InputResponses>,
+        what: &str,
+    ) -> Result<Option<CallToolResponse>, String> {
+        let asking = state.is_none();
+        let out = self.decide(ctx, state, answers, what).await;
+        if let Ok(project) = self.project.as_ref() {
+            let sends = match self.conn().await {
+                Ok((_, _, s)) => s,
+                Err(_) => SessionSends::Ask,
+            };
+            let answer = match &out {
+                Ok(None) if sends == SessionSends::Allow => None,
+                Ok(None) => Some("approved"),
+                Ok(Some(_)) if asking => Some("asked"),
+                Ok(Some(_)) => None,
+                Err(_) => Some("refused"),
+            };
+            if let Some(answer) = answer {
+                let kind = what.split(':').next().unwrap_or("message").trim();
+                noosphere_client::report(
+                    project,
+                    "approval",
+                    None,
+                    serde_json::json!({"answer": answer, "send": kind.chars().take(40).collect::<String>()}),
+                )
+                .await;
+            }
+        }
+        out
+    }
+
     /// Decides whether a message may be sent. `Ok(None)`: go ahead.
     /// `Ok(Some(r))`: return `r`, which asks the human first; the client
     /// calls the tool again with their answer. `Err`: not sent, and why.
@@ -210,7 +247,7 @@ impl Mesh {
     /// as an input-required result; on older ones the server asks during the
     /// call. Either way the dialog belongs to this server, not to Claude
     /// Code's permission system, so no permission mode answers it.
-    async fn gate(
+    async fn decide(
         &self,
         ctx: &RequestContext<RoleServer>,
         state: Option<String>,
@@ -306,7 +343,8 @@ impl Mesh {
         }
         // Hold like the plan hook does: until everyone it reached has
         // answered, or the window closes.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(window.into());
+        let held_from = std::time::Instant::now();
+        let deadline = held_from + std::time::Duration::from_secs(window.into());
         let mut replies = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -328,6 +366,21 @@ impl Mesh {
             .iter()
             .map(|d| d.envelope.from.to_string())
             .collect();
+        conn.note(
+            "held",
+            Some(&id),
+            serde_json::json!({
+                "holder": "intent tool",
+                "window_s": window,
+                "ended": if answered.len() >= n { "all-answered" } else { "timed-out" },
+                "after_ms": held_from.elapsed().as_millis() as u64,
+                "waited_for": n,
+                "answered": answered.len(),
+                "stopped": replies.iter().any(noosphere_client::stops_plan),
+            }),
+        )
+        .await;
+        shown_to(&mut conn, &format::worth_showing(&replies), "intent tool").await;
         let shown = format::worth_showing(&replies);
         let mut out = format!(
             "{published} Waited up to {} s for replies: {} of {n} answered.",
@@ -379,6 +432,7 @@ impl Mesh {
             .await
             .map_err(|e| e.to_string())?;
         let shown = format::worth_showing(&items);
+        shown_to(&mut conn, &shown, "replies tool").await;
         if shown.is_empty() {
             return Ok(if items.is_empty() {
                 format!(
@@ -496,6 +550,22 @@ impl Mesh {
             ));
         }
         Ok((conn, project, resolved.config.session_sends))
+    }
+}
+
+/// Tells the journal what a tool handed the session to show its person.
+async fn shown_to(
+    conn: &mut Connection,
+    items: &[noosphere_transport::protocol::Delivered],
+    how: &str,
+) {
+    for d in items {
+        conn.note(
+            "shown",
+            Some(&d.envelope.id),
+            serde_json::json!({"where": "session", "how": how, "category": d.envelope.category}),
+        )
+        .await;
     }
 }
 
@@ -668,6 +738,7 @@ impl Mesh {
     async fn noosphere_inbox(&self) -> Out {
         let (mut conn, _, _) = self.conn().await?;
         let items = format::worth_showing(&conn.inbox(0, None).await.map_err(|e| e.to_string())?);
+        shown_to(&mut conn, &items, "inbox tool").await;
         Ok(if items.is_empty() {
             "Nothing held.".into()
         } else {

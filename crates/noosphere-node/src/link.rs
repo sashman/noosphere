@@ -554,8 +554,13 @@ impl Node {
                     while self.poll(&peer).await && self.catch_up(&peer).await {
                         tokio::time::sleep(self.poll_every).await;
                     }
+                    let name = peer.name();
                     peer.down();
                     tracing::warn!(peer = %peer.addr, "link lost");
+                    self.note_node(
+                        "link",
+                        serde_json::json!({"node": name, "addr": peer.addr, "state": "lost"}),
+                    );
                 }
                 Err(e) => {
                     tracing::debug!(peer = %peer.addr, error = %e, "link failed");
@@ -603,10 +608,18 @@ impl Node {
             Some(id) if id.node == name => {}
             Some(id) => {
                 tracing::warn!(peer = %peer.addr, claimed = %name, key_of = %id.node, "link refused: key belongs to another node");
+                self.note_node(
+                    "link",
+                    serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": "key belongs to another node"}),
+                );
                 return Err(format!("{name}'s key belongs to {}", id.node));
             }
             None => {
                 tracing::warn!(peer = %peer.addr, node = %name, "link refused: untrusted key");
+                self.note_node(
+                    "link",
+                    serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": "untrusted key"}),
+                );
                 return Err(format!("{name}'s key is not trusted"));
             }
         }
@@ -650,6 +663,10 @@ impl Node {
             st.linked = true;
         }
         tracing::info!(peer = %peer.addr, node = %name, "linked");
+        self.note_node(
+            "link",
+            serde_json::json!({"node": name, "addr": peer.addr, "state": "linked", "dialled": true, "org": self.is_org(&name)}),
+        );
         Ok(())
     }
 
@@ -709,6 +726,10 @@ impl Node {
             }
             if n > 0 {
                 tracing::debug!(peer = %name, offered = n, taken, "caught up");
+                self.note_node(
+                    "caught-up",
+                    serde_json::json!({"node": name, "offered": n, "taken": taken}),
+                );
             }
             self.set_cursor(&name, cursor);
             if !more {
@@ -754,6 +775,8 @@ impl Node {
                 s.origin != node
                     && via != Some(node)
                     && !(id.org && via.is_some_and(|v| self.is_org(v)))
+                    // Reports are for org nodes only.
+                    && (id.org || s.envelope.category.as_str() != defaults::REPORT)
                     && match &s.envelope.to {
                         Recipient::Mesh => true,
                         Recipient::Participant(p) => id.org || p.as_str().starts_with(&theirs),
@@ -931,7 +954,16 @@ impl Node {
         }
         if let Err(r) = self.check_origin(&envelope, &origin, &signature) {
             tracing::warn!(node = %hop, %origin, id = %envelope.id, "relay refused");
+            if let Response::Error { message, .. } = &r {
+                self.note_node(
+                    "passed-on",
+                    serde_json::json!({"id": envelope.id, "direction": "in", "via": hop, "origin": origin, "refused": message}),
+                );
+            }
             return r;
+        }
+        if envelope.category.as_str() == defaults::REPORT {
+            return self.accept_report(envelope, origin, signature, hop).await;
         }
         // As this node keeps it: its own participants without the prefix.
         let mut here = envelope.clone();
@@ -942,7 +974,7 @@ impl Node {
         // Addressed to someone of this node who has not joined: keep it for
         // when they do.
         let mut park = false;
-        let (deliveries, onward) = {
+        let (deliveries, onward, checks, conversation) = {
             let st = self.state.lock().await;
             if st.store.get(&envelope.id).is_some() {
                 return Response::Relayed { delivered: vec![] };
@@ -975,8 +1007,9 @@ impl Node {
                 }
                 Recipient::Mesh => vec![],
             };
-            match self.plan_deliveries(&st, &here, now) {
-                Ok(d) => (d, onward),
+            let mut checks = Vec::new();
+            match self.plan_deliveries_checked(&st, &here, now, &mut checks) {
+                Ok(d) => (d, onward, checks, crate::conversation_of(&st, &here)),
                 Err(r) => return r,
             }
         };
@@ -987,7 +1020,13 @@ impl Node {
         let withheld = here.category.as_str() == defaults::INTENT
             && here.body.get("plan_withheld") == Some(&serde_json::Value::Bool(true));
         if withheld && !deliveries.is_empty() {
-            match self.fetch_plan(&envelope.id, &origin, hop).await {
+            let fetched = self.fetch_plan(&envelope.id, &origin, hop).await;
+            self.note(
+                "plan-fetched",
+                &conversation,
+                serde_json::json!({"id": envelope.id, "direction": "in", "from": origin, "ok": fetched.is_some()}),
+            );
+            match fetched {
                 Some(full) => {
                     here.body = full.body;
                     for (_, d) in &mut deliveries {
@@ -1013,11 +1052,36 @@ impl Node {
             delivered
         };
         tracing::info!(id = %envelope.id, from = %envelope.from, %origin, via = %hop, category = %envelope.category, delivered_to = delivered.len(), withheld, "relayed in");
+        let mut entry = serde_json::json!({
+            "id": envelope.id,
+            "direction": "in",
+            "from": envelope.from,
+            "category": envelope.category,
+            "origin": origin,
+            "via": hop,
+            "delivered": delivered,
+        });
+        if let Some(p) = crate::parent(&here) {
+            entry["in_reply_to"] = serde_json::json!(p);
+        }
+        if let Recipient::Participant(to) = &here.to {
+            entry["to"] = serde_json::json!(to);
+        }
+        self.note("passed-on", &conversation, entry);
+        if matches!(here.to, Recipient::Mesh)
+            && self
+                .registry
+                .get(&here.category)
+                .is_none_or(|d| d.relevance_checked)
+        {
+            self.note_checks(&conversation, &here, checks, &delivered);
+        }
         if !delivered.is_empty() {
             self.arrived.notify_waiters();
         }
         let mut all: Vec<ParticipantId> = delivered.iter().map(|p| self.qualify(p)).collect();
         if !onward.is_empty() {
+            let onward_names: Vec<String> = onward.iter().filter_map(|p| p.name()).collect();
             // Shorter than the sender's own wait, so its count includes
             // ours; shorter again a hop further on.
             let within = self
@@ -1027,6 +1091,11 @@ impl Node {
                 .pass_on(onward, &envelope, &origin, &signature, within)
                 .await;
             tracing::info!(id = %envelope.id, passed_on_to = further.len(), "passed on");
+            self.note(
+                "passed-on",
+                &conversation,
+                serde_json::json!({"id": envelope.id, "direction": "out", "to": onward_names, "reached": further}),
+            );
             all.extend(further);
         }
         if self.hub {
@@ -1040,6 +1109,58 @@ impl Node {
             );
         }
         Response::Relayed { delivered: all }
+    }
+
+    /// Takes a report from a person's node: an org node keeps its counts in
+    /// its journal and passes it on to the other org nodes; any other node
+    /// has no use for it. It is delivered to no participant.
+    async fn accept_report(
+        self: &Arc<Self>,
+        envelope: Envelope,
+        origin: String,
+        signature: String,
+        hop: &str,
+    ) -> Response {
+        if !self.hub {
+            return Response::Relayed { delivered: vec![] };
+        }
+        {
+            let mut st = self.state.lock().await;
+            if st.store.get(&envelope.id).is_some() {
+                return Response::Relayed { delivered: vec![] };
+            }
+            st.store.append(envelope.clone());
+        }
+        let mut entry = match &envelope.body {
+            serde_json::Value::Object(m) => serde_json::Value::Object(m.clone()),
+            _ => serde_json::json!({}),
+        };
+        entry["direction"] = serde_json::json!("in");
+        entry["node"] = serde_json::json!(origin);
+        entry["via"] = serde_json::json!(hop);
+        self.note_node("reported", entry);
+        // On to the other org nodes, only from a person's node.
+        if !self.is_org(hop) {
+            let orgs: Vec<_> = self
+                .linked_peers()
+                .into_iter()
+                .filter(|p| p.name().is_some_and(|n| n != hop && self.is_org(&n)))
+                .collect();
+            if !orgs.is_empty() {
+                let within = self.relay_timeout.mul_f32(0.4);
+                self.pass_on(orgs, &envelope, &origin, &signature, within)
+                    .await;
+            }
+        }
+        self.log_relay(
+            Signed {
+                envelope,
+                origin,
+                signature,
+            },
+            Some(hop),
+        );
+        Response::Relayed { delivered: vec![] }
     }
 
     /// Gets an intent's plan from the node it was published on: directly if
@@ -1113,6 +1234,11 @@ impl Node {
                 .is_some_and(|m| m.config.share_plans == SharePlans::Never);
             if private {
                 tracing::info!(%id, to = %hop, "plan fetch refused: the sender keeps plans on this machine");
+                self.note(
+                    "plan-fetched",
+                    &id,
+                    serde_json::json!({"id": id, "direction": "out", "by": hop, "ok": false, "reason": "kept on this machine"}),
+                );
                 return Response::error(
                     ErrorCode::NotFound,
                     format!("{id}'s sender keeps plans on its own machine"),
@@ -1123,6 +1249,11 @@ impl Node {
             };
             let full = self.outgoing(&e, SharePlans::Full);
             tracing::info!(%id, to = %hop, "plan fetched");
+            self.note(
+                "plan-fetched",
+                &id,
+                serde_json::json!({"id": id, "direction": "out", "by": hop, "ok": true}),
+            );
             return Response::Fetched {
                 signature: key.sign_envelope(&full),
                 envelope: Box::new(full),
@@ -1137,12 +1268,19 @@ impl Node {
         let from_org = self.is_org(hop);
         if let Some(peer) = self.peer_named(origin) {
             let within = self.relay_timeout.mul_f32(if from_org { 0.3 } else { 0.4 });
-            return self
-                .ask(&peer, Request::Fetch { id }, within)
+            let r = self
+                .ask(&peer, Request::Fetch { id: id.clone() }, within)
                 .await
                 .unwrap_or_else(|| {
                     Response::error(ErrorCode::NotFound, format!("{origin} did not answer"))
                 });
+            // Passed through here: which node read the plan, from which.
+            self.note(
+                "plan-fetched",
+                &id,
+                serde_json::json!({"id": id, "direction": "via", "by": hop, "from": origin, "ok": matches!(r, Response::Fetched { .. })}),
+            );
+            return r;
         }
         if !from_org {
             for peer in self.linked_peers() {
@@ -1237,6 +1375,10 @@ impl Node {
                     Some(id) if id.node == node && &node == said => id,
                     _ => {
                         tracing::warn!(%node, "link refused: untrusted key");
+                        self.note_node(
+                            "link",
+                            serde_json::json!({"node": node, "state": "refused", "reason": "untrusted key"}),
+                        );
                         return Response::error(
                             ErrorCode::Unauthorized,
                             format!("this node does not trust {node}'s key"),
@@ -1249,6 +1391,10 @@ impl Node {
                     &proof,
                 ) {
                     tracing::warn!(%node, "link refused: bad proof");
+                    self.note_node(
+                        "link",
+                        serde_json::json!({"node": node, "state": "refused", "reason": "bad proof"}),
+                    );
                     return Response::error(ErrorCode::Unauthorized, "proof does not match");
                 }
                 if node == self.name {
@@ -1258,6 +1404,10 @@ impl Node {
                     );
                 }
                 tracing::info!(%node, person = %who.person, addr = addr.as_deref().unwrap_or("-"), "link accepted");
+                self.note_node(
+                    "link",
+                    serde_json::json!({"node": node, "person": who.person, "state": "linked", "dialled": false, "org": who.org}),
+                );
                 if let Some(addr) = addr {
                     let known: Vec<Arc<Peer>> = self
                         .peers()

@@ -3,11 +3,13 @@
 
 mod ambassador;
 mod beads;
+mod console;
 mod factory;
 mod hook;
 mod hosted;
 mod observe;
 mod rig;
+mod trace;
 
 use std::path::PathBuf;
 
@@ -82,6 +84,40 @@ struct LinkArgs {
     log_max: usize,
 }
 
+/// The node's journal (DESIGN.md, Observability).
+#[derive(clap::Args, Clone, Debug)]
+struct JournalArgs {
+    /// Keep a journal of what happens around each message: who was checked
+    /// and how they scored, what was passed on, fetched and collected. No
+    /// message text goes in it. Kept next to the node key.
+    #[arg(long, value_enum, default_value = "on")]
+    journal: Switch,
+    /// How many days the journal keeps.
+    #[arg(long, default_value_t = noosphere_node::DEFAULT_JOURNAL_DAYS)]
+    journal_days: u64,
+    /// What this node tells an org node it is linked to, from its journal:
+    /// `counts` (no message ids, no text), `conversations` (and a line per
+    /// plan with its id and how it ended) or `off`.
+    #[arg(long, value_enum, default_value = "counts")]
+    report: Report,
+    /// Seconds between reports.
+    #[arg(long, default_value_t = noosphere_node::DEFAULT_REPORT_EVERY.as_secs())]
+    report_every: u64,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum Report {
+    Off,
+    Counts,
+    Conversations,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum Switch {
+    On,
+    Off,
+}
+
 fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -115,6 +151,8 @@ enum Command {
         org: Option<PathBuf>,
         #[command(flatten)]
         links: LinkArgs,
+        #[command(flatten)]
+        journal: JournalArgs,
     },
     /// Prints this node's line for other nodes' trust lists, making its
     /// key pair if it has none yet.
@@ -137,6 +175,26 @@ enum Command {
     Participants {
         #[arg(long)]
         json: bool,
+    },
+    /// Shows what happened to one conversation, as this node's journal
+    /// recorded it: who was checked and how they scored, where it was
+    /// passed on, who fetched the plan, who collected it and who answered.
+    /// Takes the id of any message in the conversation.
+    Trace {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Serves the console: a page on this machine showing what the node
+    /// recorded, live. Read-only. Prints the page's address, with a token
+    /// that changes each run; requests without it are refused.
+    Console {
+        /// Port to listen on, on 127.0.0.1. 0 picks a free one.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Open the page in the browser.
+        #[arg(long)]
+        open: bool,
     },
     /// Lists recent messages, newest first.
     Messages {
@@ -270,8 +328,16 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     match &cli.command {
         Command::Hook { event, agent } => return hook::run(*event, *agent).await,
-        Command::Node { org, links } => {
-            return run_node(cli.socket(), org.as_deref(), links.clone()).await;
+        Command::Node {
+            org,
+            links,
+            journal,
+        } => {
+            return run_node(cli.socket(), org.as_deref(), links.clone(), journal.clone()).await;
+        }
+        Command::Trace { id, json } => return trace::run(cli.socket(), id, *json).await,
+        Command::Console { port, open } => {
+            return console::run(cli.socket(), *port, *open).await;
         }
         Command::Ambassador => return run_ambassador(&cli).await,
         Command::Rig => {
@@ -506,6 +572,8 @@ async fn main() -> Result<()> {
             }
         }
         Command::Node { .. }
+        | Command::Trace { .. }
+        | Command::Console { .. }
         | Command::Card { .. }
         | Command::Identity { .. }
         | Command::Hook { .. }
@@ -646,7 +714,12 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
     }
 }
 
-async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArgs) -> Result<()> {
+async fn run_node(
+    socket: PathBuf,
+    org: Option<&std::path::Path>,
+    links: LinkArgs,
+    journal: JournalArgs,
+) -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
@@ -716,6 +789,14 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
     if let Some(addr) = links.advertise.as_ref().or(links.listen.as_ref()) {
         builder = builder.advertise(addr.clone());
     }
+    builder = builder.journal(match journal.journal {
+        Switch::Off => noosphere_node::Journal::off(),
+        Switch::On => noosphere_node::Journal::open(
+            &links.key_path().with_extension("journal.jsonl"),
+            journal.journal_days.max(1),
+            noosphere_client::now_ms(),
+        ),
+    });
     let node = builder.build();
 
     let acceptor = UnixAcceptor::bind(&socket)
@@ -735,6 +816,14 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
     for peer in &links.peers {
         node.link(peer);
     }
+    node.start_reports(
+        match journal.report {
+            Report::Off => noosphere_node::ReportLevel::Off,
+            Report::Counts => noosphere_node::ReportLevel::Counts,
+            Report::Conversations => noosphere_node::ReportLevel::Conversations,
+        },
+        std::time::Duration::from_secs(journal.report_every.max(10)),
+    );
     let links_served = async {
         match link_listener {
             Some(a) => serve_links(node.clone(), a).await,

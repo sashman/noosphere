@@ -259,8 +259,21 @@ async fn deliver(project: &ProjectConfig, input: &Value, event: &str) -> Result<
     let items = format::worth_showing(&items);
     if !items.is_empty() {
         emit_items(event, &items);
+        shown(&mut conn, &items, event).await;
     }
     Ok(!items.is_empty())
+}
+
+/// Tells the journal what the person was just shown, and where.
+async fn shown(conn: &mut Connection, items: &[Delivered], how: &str) {
+    for d in items {
+        conn.note(
+            "shown",
+            Some(&d.envelope.id),
+            json!({"where": "session", "how": how, "category": d.envelope.category}),
+        )
+        .await;
+    }
 }
 
 fn emit_items(event: &str, items: &[Delivered]) {
@@ -820,9 +833,17 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path, agent: Ag
     let (id, delivered_to) = conn.publish(Recipient::Mesh, &intent, vec![], None).await?;
     remember_held(session, &hash);
     eprintln!("noosphere: published intent {id}, delivered to {delivered_to}");
-    if delivered_to == 0 || resolved.config.wait_window_secs == 0 {
+    let window = resolved.config.wait_window_secs;
+    if delivered_to == 0 || window == 0 {
+        conn.note(
+            "held",
+            Some(&id),
+            json!({"holder": "plan hook", "window_s": window, "ended": if delivered_to == 0 { "nobody-heard" } else { "no-window" }, "after_ms": 0}),
+        )
+        .await;
         return Ok(());
     }
+    let held_from = std::time::Instant::now();
 
     // Hold until every recipient has replied or the wait window closes.
     // A reply that stops the plan does not end the hold early: the plan is
@@ -844,12 +865,32 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path, agent: Ag
             break;
         }
     }
+    let answered = replies
+        .iter()
+        .map(|d| &d.envelope.from)
+        .collect::<BTreeSet<_>>()
+        .len();
+    let stops = replies.iter().any(noosphere_client::stops_plan);
+    conn.note(
+        "held",
+        Some(&id),
+        json!({
+            "holder": "plan hook",
+            "window_s": window,
+            "ended": if answered >= delivered_to { "all-answered" } else { "timed-out" },
+            "after_ms": held_from.elapsed().as_millis() as u64,
+            "waited_for": delivered_to,
+            "answered": answered,
+            "stopped": stops,
+        }),
+    )
+    .await;
     // Receipts saying "nothing from me" end the wait; nobody needs to see them.
     let replies = format::worth_showing(&replies);
     if replies.is_empty() {
         return Ok(());
     }
-    if !replies.iter().any(noosphere_client::stops_plan) {
+    if !stops {
         // Nothing that should change the plan: let it run, and hand the
         // replies over at the next pause.
         keep(session, &replies);
@@ -882,6 +923,7 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path, agent: Ag
             "permissionDecisionReason": reason,
         }
     }));
+    shown(&mut conn, &replies, "before the plan ran").await;
     Ok(())
 }
 

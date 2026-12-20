@@ -13,7 +13,9 @@ use noosphere_core::{
 use noosphere_node::store::{DEFAULT_STORE_MAX, FileStore};
 use noosphere_node::{IdentitySource, Node, NodeKey, TrustList, serve, serve_links};
 use noosphere_transport::memory::{self, MemoryDialer};
-use noosphere_transport::protocol::{Delivered, Draft, ErrorCode, ParticipantInfo, Seat};
+use noosphere_transport::protocol::{
+    Delivered, Draft, ErrorCode, JournalEntry, ParticipantInfo, Seat,
+};
 use noosphere_transport::tcp::{TcpAcceptor, TcpDialer};
 use noosphere_transport::{Client, Request, Response};
 use tokio::io::DuplexStream;
@@ -1327,5 +1329,344 @@ async fn a_node_that_restarts_delivers_only_what_was_not_collected() {
         ids,
         vec![second],
         "only what Bob had not collected; not {first}"
+    );
+}
+
+async fn journal(c: &mut C, conversation: Option<&MessageId>) -> Vec<JournalEntry> {
+    match c
+        .request(Request::Journal {
+            after: None,
+            wait_ms: 0,
+            conversation: conversation.cloned(),
+            limit: None,
+        })
+        .await
+        .unwrap()
+    {
+        Response::Journal { items, on, .. } => {
+            assert!(on);
+            items
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn kinds(entries: &[JournalEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .map(|e| match e.data.get("direction").and_then(|d| d.as_str()) {
+            Some(d) => format!("{} {d}", e.kind),
+            None => e.kind.clone(),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn both_journals_follow_one_conversation_across_two_nodes() {
+    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
+    let prime = start(&mut o, "prime", &[]).await;
+    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
+    let mut alice = join(&prime.local, "alice").await;
+    let carol = join(&prime.local, "carol").await;
+    let mut bob = join(&beauty.local, "bob").await;
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+    publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &InFlight {
+                summary: "Retry library with exponential backoff".into(),
+                repo: Some("github.com/alice/retry".into()),
+                paths: vec!["src".into()],
+                ..Default::default()
+            },
+            None,
+        ),
+    )
+    .await;
+
+    let (intent, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &retry_intent("Wrap send()."), None),
+    )
+    .await;
+    assert_eq!(n, 1);
+    assert_eq!(inbox(&mut alice, "alice", 1_000, None).await.len(), 1);
+    let finding = Finding {
+        kind: FindingKind::Overlap,
+        summary: "My retry library already does this.".into(),
+        recommendation: None,
+        about: vec![intent.clone()],
+        urgency: Urgency::Interrupt,
+        refs: vec![],
+    };
+    publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Participant(pid("bea/beauty/bob")),
+            &finding,
+            Some(&intent),
+        ),
+    )
+    .await;
+    assert_eq!(inbox(&mut bob, "bob", 2_000, None).await.len(), 1);
+
+    // On prime: the intent came in, was checked against both of its
+    // participants, its plan was fetched, Alice collected it and answered.
+    let here = journal(&mut alice, Some(&intent)).await;
+    let k = kinds(&here);
+    assert!(k.contains(&"plan-fetched in".to_owned()), "{k:?}");
+    assert!(k.contains(&"passed-on in".to_owned()), "{k:?}");
+    assert!(k.contains(&"collected".to_owned()), "{k:?}");
+    let checked = here.iter().find(|e| e.kind == "checked").expect("checked");
+    let checks = checked.data["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 2, "{checks:?}");
+    let outcome = |who: &str| {
+        checks
+            .iter()
+            .find(|c| c["to"] == who)
+            .map(|c| c["outcome"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(outcome("alice").as_deref(), Some("delivered"));
+    assert_eq!(outcome("carol").as_deref(), Some("below"));
+    assert!(checks.iter().all(|c| c.get("threshold").is_some()));
+    let answered = here
+        .iter()
+        .find(|e| e.kind == "published")
+        .expect("alice's answer is in the same conversation");
+    assert_eq!(answered.data["category"], "finding");
+    assert_eq!(answered.data["in_reply_to"], intent.as_str());
+    // No content: the plan and the finding's text are not in the journal.
+    let text = serde_json::to_string(&here).unwrap();
+    assert!(!text.contains("Wrap send") && !text.contains("already does"));
+
+    // On beauty: published, the plan went on a match, passed on to prime
+    // and reached Alice; prime fetched the plan; the finding came back.
+    let there = journal(&mut bob, Some(&intent)).await;
+    let k = kinds(&there);
+    assert_eq!(k[0], "published", "{k:?}");
+    assert_eq!(there[0].data["plan"], "on-match");
+    let out = there
+        .iter()
+        .find(|e| e.kind == "passed-on" && e.data["direction"] == "out")
+        .unwrap();
+    assert_eq!(out.data["reached"][0], "sash/prime/alice");
+    assert!(k.contains(&"plan-fetched out".to_owned()), "{k:?}");
+    assert!(
+        there.iter().any(|e| e.kind == "passed-on"
+            && e.data["direction"] == "in"
+            && e.data["category"] == "finding"),
+        "{k:?}"
+    );
+
+    // Both nodes noted the link; it belongs to no conversation.
+    let all = journal(&mut bob, None).await;
+    assert!(
+        all.iter()
+            .any(|e| e.kind == "link" && e.data["state"] == "linked" && e.conversation.is_none())
+    );
+    let _ = carol;
+}
+
+#[tokio::test]
+async fn a_journal_read_waits_for_the_next_entry() {
+    let mut o = org(&[("prime", "sash")]);
+    let prime = start(&mut o, "prime", &[]).await;
+    let mut alice = join(&prime.local, "alice").await;
+    let mut reader = Client::connect(&prime.local).await.unwrap();
+    let next = match reader
+        .request(Request::Journal {
+            after: None,
+            wait_ms: 0,
+            conversation: None,
+            limit: None,
+        })
+        .await
+        .unwrap()
+    {
+        Response::Journal { next, .. } => next,
+        other => panic!("{other:?}"),
+    };
+    let waiting = tokio::spawn(async move {
+        reader
+            .request(Request::Journal {
+                after: Some(next),
+                wait_ms: 5_000,
+                conversation: None,
+                limit: None,
+            })
+            .await
+            .unwrap()
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    publish(
+        &mut alice,
+        draft("alice", Recipient::Mesh, &retry_intent("Steps."), None),
+    )
+    .await;
+    match tokio::time::timeout(Duration::from_secs(2), waiting)
+        .await
+        .expect("woken by the publish")
+        .unwrap()
+    {
+        Response::Journal { items, .. } => assert_eq!(items[0].kind, "published"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_client_note_lands_in_its_conversation_and_cannot_pose_as_the_node() {
+    let mut o = org(&[("prime", "sash")]);
+    let prime = start(&mut o, "prime", &[]).await;
+    let mut alice = join(&prime.local, "alice").await;
+    let (intent, _) = publish(
+        &mut alice,
+        draft("alice", Recipient::Mesh, &retry_intent("Steps."), None),
+    )
+    .await;
+    let note = |kind: &str, data: serde_json::Value| Request::Note {
+        participant: pid("alice"),
+        kind: kind.into(),
+        about: Some(intent.clone()),
+        data,
+    };
+    let r = alice
+        .request(note(
+            "held",
+            serde_json::json!({"window_s": 20, "ended": "timed-out", "by": "forged"}),
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(r, Response::Noted { seq } if seq > 0), "{r:?}");
+    let entries = journal(&mut alice, Some(&intent)).await;
+    let held = entries.iter().find(|e| e.kind == "held").unwrap();
+    assert_eq!(held.data["by"], "alice", "the node says who reported it");
+    assert_eq!(held.data["ended"], "timed-out");
+
+    for kind in ["checked", "published", "Not A Kind"] {
+        let r = alice
+            .request(note(kind, serde_json::json!({})))
+            .await
+            .unwrap();
+        assert!(is_error(&r, ErrorCode::BadRequest), "{kind}: {r:?}");
+    }
+    let big = serde_json::json!({"x": "y".repeat(5_000)});
+    assert!(is_error(
+        &alice.request(note("held", big)).await.unwrap(),
+        ErrorCode::BadRequest
+    ));
+    let stranger = Request::Note {
+        participant: pid("mallory"),
+        kind: "held".into(),
+        about: None,
+        data: serde_json::Value::Null,
+    };
+    assert!(is_error(
+        &alice.request(stranger).await.unwrap(),
+        ErrorCode::NotJoined
+    ));
+}
+
+#[tokio::test]
+async fn reports_reach_the_org_node_and_no_one_else() {
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let mut bob = join(&beauty.local, "bob").await;
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+
+    let (intent, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 1);
+    assert_eq!(inbox(&mut alice, "alice", 1_000, None).await.len(), 1);
+    publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Participant(pid("bea/beauty/bob")),
+            &finding_for(&intent, "Use mine."),
+            Some(&intent),
+        ),
+    )
+    .await;
+    assert_eq!(inbox(&mut bob, "bob", 2_000, None).await.len(), 1);
+
+    // A participant cannot send a report of its own.
+    let r = bob
+        .request(Request::Publish {
+            draft: Draft {
+                from: pid("bob"),
+                to: Recipient::Mesh,
+                category: CategoryId::new("report").unwrap(),
+                concerns: vec![],
+                in_reply_to: None,
+                body: serde_json::json!({"plans": {"announced": 99}}),
+            },
+        })
+        .await
+        .unwrap();
+    assert!(is_error(&r, ErrorCode::BadRequest), "{r:?}");
+
+    beauty
+        .node
+        .report(noosphere_node::ReportLevel::Counts, 0)
+        .await;
+    let mut watch = Client::connect(&hub.local).await.unwrap();
+    let mut got = vec![];
+    for _ in 0..40 {
+        got = journal(&mut watch, None)
+            .await
+            .into_iter()
+            .filter(|e| e.kind == "reported")
+            .collect();
+        if !got.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(got.len(), 1, "the org node took one report");
+    let r = &got[0].data;
+    assert_eq!(r["node"], "beauty");
+    assert_eq!(r["plans"]["announced"], 1);
+    assert_eq!(r["plans"]["reached"], 1);
+    assert_eq!(r["plans"]["answered"], 1);
+    assert_eq!(r["findings"]["received"], 1);
+    assert!(
+        !serde_json::to_string(r).unwrap().contains(intent.as_str()),
+        "counts carry no ids"
+    );
+
+    // Prime is linked to the same org node and hears nothing of it.
+    let here = journal(&mut alice, None).await;
+    assert!(
+        here.iter().all(|e| e.kind != "reported"),
+        "{:?}",
+        kinds(&here)
+    );
+    assert!(
+        messages(&mut alice)
+            .await
+            .iter()
+            .all(|m| m.category.as_str() != "report")
     );
 }

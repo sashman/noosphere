@@ -136,6 +136,36 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         jku: Option<String>,
     },
+    /// Reads the node's journal: the entries after sequence number
+    /// `after` (all it keeps without one), oldest first, waiting up to
+    /// `wait_ms` for one to arrive. With `conversation`, only that
+    /// conversation's entries. Answered with [`Response::Journal`].
+    Journal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+        #[serde(default)]
+        wait_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conversation: Option<MessageId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+    /// Reports something a client did to the node's journal: a hold and
+    /// how it ended, a judgement and what it cost, a finding shown to a
+    /// person, a send approved or refused. `kind` names it (`held`,
+    /// `judged`, `shown`, `approval`, `door`, or any other kind the node
+    /// does not write itself); `about` is the message it concerns, which
+    /// places it in that message's conversation. `data` holds ids, timings
+    /// and kinds, never text: at most [`NOTE_MAX`] bytes. Answered with
+    /// [`Response::Noted`]; a client need not wait for it.
+    Note {
+        participant: ParticipantId,
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<MessageId>,
+        #[serde(default)]
+        data: serde_json::Value,
+    },
     /// Lists recent envelopes for inspection, newest first.
     Messages {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -215,6 +245,36 @@ pub struct ParticipantInfo {
     pub node: Option<String>,
 }
 
+/// Most bytes of `data` one `note` may carry.
+pub const NOTE_MAX: usize = 4_096;
+
+/// The journal entries only the node writes; a `note` may not claim them.
+pub const NODE_KINDS: &[&str] = &[
+    "reported",
+    "published",
+    "checked",
+    "passed-on",
+    "plan-fetched",
+    "collected",
+    "link",
+    "caught-up",
+];
+
+/// One line of a node's journal: something that happened, with ids,
+/// scores, reasons and timings but no content. `kind` is an open set,
+/// named like categories (`published`, `checked`, `passed-on`, ...).
+/// `conversation` is the id of the message the conversation started with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JournalEntry {
+    pub seq: u64,
+    pub at_ms: u64,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<MessageId>,
+    #[serde(flatten)]
+    pub data: serde_json::Map<String, serde_json::Value>,
+}
+
 /// Why a request failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -258,6 +318,28 @@ pub enum Response {
     },
     Messages {
         items: Vec<Logged>,
+    },
+    /// Answers `note`: the entry's sequence number, or 0 when the node
+    /// keeps no journal.
+    Noted {
+        seq: u64,
+    },
+    /// Answers `journal`. `first` is the oldest sequence number the node
+    /// still keeps, so a reader whose `after` is older knows it missed
+    /// entries; `next` is the `after` to ask with next time. `on` is false
+    /// when the node keeps no journal. `node` and `person` say whose
+    /// journal it is.
+    Journal {
+        node: String,
+        person: String,
+        /// Whether this is an org node, which passes plans on between
+        /// people's nodes and takes their reports.
+        #[serde(default)]
+        org: bool,
+        on: bool,
+        first: u64,
+        next: u64,
+        items: Vec<JournalEntry>,
     },
     /// Answers `sign-card`: the card as signed, and the key as a JWK set
     /// for serving at the signature's `jku`. A node with no key returns the

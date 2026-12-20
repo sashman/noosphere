@@ -222,7 +222,7 @@ Each machine runs its own node. Sessions, hooks, tools and ambassadors talk only
 
 ## Observability
 
-Designed 20 December 2026, from a survey of agent telemetry standards and of the dashboards built for agents, fleets of agents and service meshes. Not built. `design/console.html` is a clickable prototype of the front end, filled with sample data.
+Designed 20 December 2026, from a survey of agent telemetry standards and of the dashboards built for agents, fleets of agents and service meshes. Steps 1 to 4 of the build order are built: the node keeps the journal, clients report to it, `noosphere trace` reads it, `noosphere console` serves every view live, and people's nodes report counts to their org node, whose console shows the org scope. `design/console.html` is the page for both: served by the console it reads the node, opened on its own it shows every view with sample data.
 
 **What it has to answer.** Tools that watch agents answer "what did my agent do, and what did it cost". The mesh's question is different: what happened to a piece of work between factories, and was it worth the interruption. Three people ask it:
 
@@ -326,10 +326,10 @@ The org observer (Concepts) is a participant that reads what it is sent and may 
 
 ### Build order
 
-1. The journal, the `checked` event and the `journal` request, with `noosphere trace`.
-2. What clients report: holds, judgements, what was shown, approvals.
-3. The console against a live node: the prototype with its sample data swapped for the journal.
-4. The `report` category and the org views.
+1. The journal, the `checked` event and the `journal` request, with `noosphere trace`. **Built:** the node writes `published`, `checked`, `passed-on`, `plan-fetched`, `collected`, `link` and `caught-up`, next to its key (`--journal off`, `--journal-days 7`).
+2. What clients report: holds, judgements, what was shown, approvals. **Built:** `note { participant, kind, about, data }`, which a client sends with a short timeout and never waits on. The node records who sent it and files it in the conversation of the message it is about. It refuses the kinds the node writes itself, and data over 4 KiB. The plan hook and the MCP intent tool report `held` (window, how it ended, after how long, whether the plan stopped) and `shown`; the ambassador reports `judged` (engine, seconds, cost, answer); the MCP server reports `approval` (asked, approved, refused, with the kind of send and never its text).
+3. The console against a live node: the prototype with its sample data swapped for the journal. **First slice built:** loopback, token, `Host` and `Origin` checks, read-only, a snapshot and server-sent events; Every view is live for this node's own scope. Health shows the node's journal, its links from `link` and `caught-up`, and each door. The org views wait for step 4. Live, the page loads no web fonts, so opening it tells no other site anything. `&c=<id>` opens a conversation.
+4. The `report` category and the org views. **Built:** a person's node counts, from its journal, what happened in each period to its participants' plans and at its doors, and sends it to each linked org node as a signed `report` envelope (`--report counts|conversations|off`, every 15 minutes, `--report-every`). Each event counts in the period it happened in, so a late finding counts in a later report than its plan, and whether an answer came inside the hold counts once the hold has ended. A participant cannot send a report; an ordinary node ignores one; an org node keeps its counts in its journal as `reported` and passes it on only to other org nodes. The org node also journals a plan fetched through it. Its console takes the org scope: Conversations and Mesh from what crossed it, with a finding's kind and outcome but never its text, score or reasons (the console strips them from every message it serves); Noise from the summed reports; Health from its links, the reports and the doors listed to it, with nodes linked but not participating.
 5. The OpenTelemetry export.
 
 ## Configuration
@@ -385,7 +385,7 @@ Fourteen runs, from two sessions on one machine to four nodes across a container
 ## Not built yet
 
 - The org observer, embedding similarity, and feedback tuning of the filters.
-- The observability layer: the journal, the console, reports to the org node and the OpenTelemetry export (Observability).
+- The observability layer's telling a sender who did not match, the `door` reports from adapters, an org console reachable from other machines (behind the organisation's sign-in), and the OpenTelemetry export (Observability).
 - Granting a peer authority to instruct.
 - Live tests with a GitHub App, a Linear workspace and a Devin organisation; a framework's own A2A agent and exporter; a cluster on Kubernetes.
 - Encrypting a fetched plan for the node that asked; intents that expire for their receivers; routing by topic at the org node.

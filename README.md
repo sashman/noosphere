@@ -16,9 +16,14 @@ however many agents it has.
 - **Why it works this way?** [DESIGN.md](DESIGN.md) is the source of truth.
   The visual version is at <https://sashman.github.io/noosphere/>
   (from [`design/index.html`](design/index.html)).
-- **What would I see?** The [console prototype](https://sashman.github.io/noosphere/console.html)
-  (from [`design/console.html`](design/console.html)) is the observability
-  front end, clickable, with sample data.
+- **What would I see?** `noosphere console` serves the observability front
+  end on your machine, live from the node's journal; `noosphere trace <id>`
+  prints one conversation. Run on an org node, it shows the organisation's
+  view: what crossed it and the counts each node reported, never message
+  text. The
+  [console prototype](https://sashman.github.io/noosphere/console.html) (from
+  [`design/console.html`](design/console.html)) shows every view with sample
+  data.
 
 ## Quick start
 
@@ -68,6 +73,13 @@ noosphere participants
 
 Alice receives Bob's intent, with the reason it matched (`same repo:
 acme/payments; shared terms: refund`).
+
+To see what happened to it, from either side:
+
+```sh
+noosphere trace <the intent's id>   # who was checked, how they scored, who collected it
+noosphere console --open            # the same, live, in a page on this machine
+```
 
 To do this with real coding sessions, run the harness's setup script on each
 project, then start the harness there:

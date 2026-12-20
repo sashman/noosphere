@@ -564,6 +564,7 @@ pub async fn handle<J: Judge>(project: &ProjectConfig, judge: &J, item: Delivere
     say(&format!("judging {what}"));
     let started = Instant::now();
     let earlier = earlier_with(project, &item.envelope.from).await;
+    let engine = format!("{:?}", project.ambassador.engine).to_lowercase();
     let judged = match judge
         .judge(prompt_for(project, &item, earlier.as_deref()))
         .await
@@ -571,9 +572,22 @@ pub async fn handle<J: Judge>(project: &ProjectConfig, judge: &J, item: Delivere
         Ok(j) => j,
         Err(e) => {
             say(&format!("  could not judge {}: {e:#}", item.envelope.id));
+            noosphere_client::report(
+                project,
+                "judged",
+                Some(&item.envelope.id),
+                serde_json::json!({
+                    "engine": engine,
+                    "secs": started.elapsed().as_secs_f64(),
+                    "answer": "error",
+                    "error": format!("{e:#}").chars().take(200).collect::<String>(),
+                }),
+            )
+            .await;
             return;
         }
     };
+    let secs = started.elapsed().as_secs_f64();
     let took = format!(
         "{:.1} s{}",
         started.elapsed().as_secs_f64(),
@@ -582,7 +596,26 @@ pub async fn handle<J: Judge>(project: &ProjectConfig, judge: &J, item: Delivere
             .map(|c| format!(", ${c:.3}"))
             .unwrap_or_default()
     );
-    match act(project, &item, &judged.verdict, None).await {
+    let acted = act(project, &item, &judged.verdict, None).await;
+    let (answer, reply, note) = match &acted {
+        Ok(Outcome::Silent) => ("nothing", None, None),
+        Ok(Outcome::Replied { reply, note }) => ("replied", Some(reply), Some(note)),
+        Ok(Outcome::Drafted { note }) => ("drafted", None, Some(note)),
+        Ok(Outcome::Noted { note }) => ("noted", None, Some(note)),
+        Err(_) => ("error", None, None),
+    };
+    let mut data = serde_json::json!({"engine": engine, "secs": secs, "answer": answer});
+    if let Some(c) = judged.cost_usd {
+        data["cost_usd"] = c.into();
+    }
+    if let Some(r) = reply {
+        data["reply"] = serde_json::json!(r);
+    }
+    if let Some(n) = note {
+        data["note"] = serde_json::json!(n);
+    }
+    noosphere_client::report(project, "judged", Some(&item.envelope.id), data).await;
+    match acted {
         Ok(Outcome::Silent) => say(&format!("  nothing to say ({took})")),
         Ok(Outcome::Replied { reply, note }) => say(&format!(
             "  replied to {} with `{reply}`, noted `{note}` for the human ({took})",

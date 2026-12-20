@@ -141,6 +141,27 @@ fn harness_for(project: &ProjectConfig) -> Option<noosphere_core::Harness> {
     }
 }
 
+/// The longest a report to the journal may take. A journal that cannot be
+/// written never delays a session (DESIGN.md, Observability).
+pub const REPORT_WITHIN: std::time::Duration = std::time::Duration::from_millis(800);
+
+/// Reports something `project`'s participant did to the node's journal, on
+/// a connection of its own. Best effort: it never fails and never waits
+/// longer than [`REPORT_WITHIN`].
+pub async fn report(
+    project: &ProjectConfig,
+    kind: &str,
+    about: Option<&MessageId>,
+    data: serde_json::Value,
+) {
+    let send = async {
+        if let Ok(mut c) = Connection::open(project).await {
+            c.note(kind, about, data).await;
+        }
+    };
+    let _ = tokio::time::timeout(REPORT_WITHIN, send).await;
+}
+
 impl Connection {
     pub async fn open(project: &ProjectConfig) -> Result<Self, ClientError> {
         Ok(Self {
@@ -151,6 +172,20 @@ impl Connection {
 
     async fn call(&mut self, req: Request) -> Result<Response, ClientError> {
         call(&mut self.client, req).await
+    }
+
+    /// Reports something this participant did to the node's journal: a
+    /// hold, a judgement, a finding shown, an approval. Best effort: see
+    /// [`report`].
+    pub async fn note(&mut self, kind: &str, about: Option<&MessageId>, data: serde_json::Value) {
+        let req = Request::Note {
+            participant: self.me.clone(),
+            kind: kind.to_owned(),
+            about: about.cloned(),
+            data,
+        };
+        // A note the node refuses, or one that takes too long, is dropped.
+        let _ = tokio::time::timeout(REPORT_WITHIN, self.call(req)).await;
     }
 
     /// Joins, or refreshes presence and settings if already joined.

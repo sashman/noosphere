@@ -19,6 +19,7 @@ pub mod defaults {
     pub const ASK: &str = "ask";
     pub const FINDING: &str = "finding";
     pub const RECEIPT: &str = "receipt";
+    pub const REPORT: &str = "report";
 }
 
 /// What a category declares about itself.
@@ -113,6 +114,12 @@ impl CategoryRegistry {
                 false,
                 false,
             ),
+            CategoryDef::builtin(
+                REPORT,
+                "What a node counted at its edges, for its org node: counts, with no message text.",
+                false,
+                false,
+            ),
         ] {
             r.register(def);
         }
@@ -166,10 +173,11 @@ mod tests {
             "ask",
             "finding",
             "receipt",
+            "report",
         ] {
             assert!(ids.contains(&id), "missing {id}");
         }
-        assert_eq!(ids.len(), 7);
+        assert_eq!(ids.len(), 8);
         assert!(r.get(&cat("intent")).unwrap().relevance_checked);
         assert!(!r.get(&cat("finding")).unwrap().relevance_checked);
         let front: Vec<_> = r

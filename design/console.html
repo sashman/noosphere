@@ -253,6 +253,9 @@ th[data-tip] { cursor: help; }
 
 <script>
 'use strict';
+/* Served by `noosphere console`, the page is marked live: the same views, fed by
+   the node's journal and message store instead of the sample below. */
+const LIVE = !!document.querySelector('meta[name="noosphere-live"]');
 /* ------------------------------------------------------------------
    Sample data. The shapes are the ones the journal API would return:
    a conversation is one intent and everything that followed from it.
@@ -263,8 +266,8 @@ const R = rng(20261218);
 const pick = a => a[Math.floor(R() * a.length)];
 const between = (a, b) => a + R() * (b - a);
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
-const NOW = Date.UTC(2026, 11, 18, 16, 40);   // the sample's "now": Friday 18 December 2026
-const ME = 'bob/laptop';
+let NOW = Date.UTC(2026, 11, 18, 16, 40);   // the sample's "now": Friday 18 December 2026
+let ME = 'bob/laptop';
 const THRESHOLD = 0.35;
 const AWAY_SINCE = NOW - 19 * HOUR;
 
@@ -451,6 +454,11 @@ const FEATURED = {
 CONVS.push(...Object.values(FEATURED));
 CONVS.sort((a, b) => b.at - a.at);
 const PENDING_SEND = { at: NOW - 6 * MIN, who: 'bob/laptop/docs-site', text: 'Is anyone changing the webhook signature header? The guide is about to document X-Acme-Signature.' };
+/* Sends waiting for their person's approval. Live, only the kind of send is known: its text stays in the session. */
+const PENDING = [PENDING_SEND];
+/* How a session showed its person something, as its hook or tool reported it. */
+const SHOWN_HOW = { UserPromptSubmit: ' at their next prompt', Stop: ' when the turn ended', SessionStart: ' when the session started',
+  'before the plan ran': ', before the plan ran', 'intent tool': ', when the intent tool returned', 'replies tool': ', through the replies tool', 'inbox tool': ', through the inbox tool' };
 
 /* ------------------------------ helpers ------------------------------ */
 function make(ns, tag, attrs, kids) {
@@ -470,11 +478,14 @@ const h = (tag, attrs, ...kids) => make(null, tag, attrs, kids);
 const s = (tag, attrs, ...kids) => make('http://www.w3.org/2000/svg', tag, attrs, kids);
 const pad = n => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-function clock(at) { const d = new Date(at); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()); }
-function when(at) { const d = new Date(at); return (NOW - at < 20 * HOUR && d.getUTCDate() === new Date(NOW).getUTCDate() ? '' : DAYS[d.getUTCDay()] + ' ') + clock(at); }
+// The sample is told in UTC; a live page in the machine's own time.
+const part = (d, k) => LIVE ? d['get' + k]() : d['getUTC' + k]();
+function clock(at) { const d = new Date(at); return pad(part(d, 'Hours')) + ':' + pad(part(d, 'Minutes')); }
+function when(at) { const d = new Date(at); return (NOW - at < 20 * HOUR && part(d, 'Date') === part(new Date(NOW), 'Date') ? '' : DAYS[part(d, 'Day')] + ' ') + clock(at); }
 function ago(ms) { return ms < 90e3 ? Math.round(ms / 1e3) + ' s ago' : ms < 90 * MIN ? Math.round(ms / MIN) + ' min ago' : ms < 36 * HOUR ? Math.round(ms / HOUR) + ' h ago' : Math.round(ms / DAY) + ' days ago'; }
 function secs(t) { return t < 60 ? (t < 10 ? t.toFixed(1) : Math.round(t)) + ' s' : t < 3600 ? Math.round(t / 60) + ' min' : (t / 3600).toFixed(1) + ' h'; }
-const money = x => '$' + x.toFixed(2);
+// A judgement on a small model costs a tenth of a cent: show it rather than $0.00.
+const money = x => '$' + (x > 0 && x < 0.01 ? x.toFixed(3) : x.toFixed(2));
 const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : 'n/a';
 const med = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
 const cap = x => x[0].toUpperCase() + x.slice(1);
@@ -522,7 +533,7 @@ const TXT = new Map(); let txtSeq = 0;
 const SAMPLE = ['Sample data', ['Every name and number on this page is invented.']];
 const tipText = (title, ...lines) => { const k = 'txt:' + (txtSeq++); TXT.set(k, [title, lines]); return k; };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const fullTime = at => { const d = new Date(at); return DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ', ' + clock(at) + ' UTC'; };
+const fullTime = at => { const d = new Date(at); return DAYS[part(d, 'Day')] + ' ' + part(d, 'Date') + ' ' + MONTHS[part(d, 'Month')] + ', ' + clock(at) + (LIVE ? ':' + pad(part(d, 'Seconds')) : ' UTC'); };
 const dur = sec => sec < 90 ? sec + ' s' : Math.round(sec / 60) + ' min';
 const GLOSS = {
   'Overlap finding': 'Someone else is already building this, or something close to it. Compare plans before building.',
@@ -637,7 +648,7 @@ document.addEventListener('focusout', hideTip);
 addEventListener('scroll', hideTip, true);
 
 /* ------------------------------- state ------------------------------- */
-const state = { scope: 'me', period: 7, filter: 'all', q: '', sel: FEATURED.retry.id, door: 'bob/laptop/api-client', shown: 60 };
+const state = { scope: 'me', period: 7, filter: 'all', q: '', sel: LIVE ? null : FEATURED.retry.id, door: 'bob/laptop/api-client', shown: 60 };
 const mine = c => byId[c.from].node === ME || c.replies.some(r => byId[r.from].node === ME);
 function convs() { const since = NOW - state.period * DAY; return CONVS.filter(c => c.at >= since && (state.scope === 'org' || mine(c))); }
 const VIEWS = [
@@ -680,7 +691,7 @@ const nodeText = nid => nodeOf[nid].role === 'org' ? 'the org node' : isMe(nid) 
 const DOME = 'M0 64V57.5A36 36 0 0 1 64 57.5V64Z', ARC = 'M5.6 36.3A46 46 0 0 1 58.4 36.3';
 const orgSvg = size => `<svg viewBox="0 14 64 64" width="${size}" height="${size}" aria-hidden="true"><path d="${DOME}" fill="var(--ink2)"/><path d="${ARC}" fill="none" stroke="var(--ink2)" stroke-width="7" stroke-linecap="round"/></svg>`;
 function mark(nid, tipped = true) {
-  const org = nodeOf[nid].role === 'org';
+  const org = nid === 'org' || nodeOf[nid].role === 'org';
   const e = h('span', { class: 'mark' + (org ? ' org' : INIT[nid].length > 1 ? ' two' : '') + (isMe(nid) ? ' you' : ''), 'aria-hidden': 'true', 'data-tip': tipped ? 'node:' + nid : null, text: org ? '' : INIT[nid] });
   if (org) e.innerHTML = orgSvg(18);
   return e;
@@ -694,7 +705,7 @@ const doorId = (pid, o = {}) => { const p = byId[pid];
     o.machine ? h('span', { class: 'mach', 'data-tip': 'node:' + p.node, text: isMe(p.node) ? 'your ' + machine(p.node) : nodeOf[p.node].person + ', ' + machine(p.node) }) : null); };
 const who = pid => h('td', {}, doorId(pid, { machine: true }));
 function smark(nid, x, y, r = 9, o = {}) {
-  const org = nodeOf[nid].role === 'org', you = isMe(nid);
+  const org = nid === 'org' || nodeOf[nid].role === 'org', you = isMe(nid);
   if (org) { const k = 2.2 * r / 64; return [s('g', { 'data-tip': 'node:org', transform: 'translate(' + (x - 32 * k) + ' ' + (y - 46 * k) + ') scale(' + k + ')' },
     s('rect', { y: 14, width: 64, height: 64, fill: 'transparent' }), s('path', { d: DOME, fill: 'var(--ink2)' }),
     s('path', { d: ARC, fill: 'none', stroke: 'var(--ink2)', 'stroke-width': 1.6 / k, 'stroke-linecap': 'round' }))]; }
@@ -706,7 +717,7 @@ function smark(nid, x, y, r = 9, o = {}) {
 function viewNeeds() {
   const wait = waiting();
   const day = CONVS.filter(c => NOW - c.at < DAY);
-  const judged = day.flatMap(c => c.replies.filter(r => byId[r.from].node === ME && r.cost).map(r => ({ c, r })));
+  const judged = day.flatMap(c => c.replies.filter(r => byId[r.from].node === ME && (r.cost || r.judged)).map(r => ({ c, r })));
   const said = judged.filter(x => x.r.verdict === 'finding');
   const myPlans = day.filter(c => byId[c.from].node === ME);
   const unheard = [...new Map(myPlans.filter(c => !c.delivered).map(c => [c.summary, c])).values()];
@@ -716,9 +727,9 @@ function viewNeeds() {
       blocks: c.stopped ? tag('Plan stopped', 'finding') : tag(f.urgent ? 'Urgent' : 'For the digest', 'quiet'),
       more: () => [h('p', { text: 'Recommendation: ' + f.rec }),
         h('p', { class: 'meta' }, 'From ', doorId(f.from, { machine: true }), ', about your plan \u201C' + c.summary + '\u201D. Answer it in the session. ', linkTo('Open the conversation', c))] })),
-    { id: 'send', at: PENDING_SEND.at, kind: tag('Send to approve', 'signal'), what: '\u201C' + PENDING_SEND.text + '\u201D', where: doorId(PENDING_SEND.who),
+    ...PENDING.map((p, i) => ({ id: 'send' + i, at: p.at, kind: tag('Send to approve', 'signal'), what: LIVE ? p.text : '\u201C' + p.text + '\u201D', where: doorId(p.who),
       blocks: tag('Session waiting', 'quiet'),
-      more: () => [h('p', { class: 'meta', text: 'The session wants to ask the mesh. Nothing is sent until you approve it in the session\u2019s dialog.' })] },
+      more: () => [h('p', { class: 'meta', text: 'The session wants to send this to the mesh. Nothing is sent until you approve it in the session\u2019s dialog' + (LIVE ? ', which shows the text.' : '.') })] })),
   ].sort((a, b) => a.at - b.at);
   if (!queue.find(q => q.id === state.open)) state.open = queue[0] && queue[0].id;
   const row = q => {
@@ -738,12 +749,13 @@ function viewNeeds() {
     h('div', { class: 'tablewrap' }, h('table', { class: 'queue' },
       h('thead', {}, h('tr', {}, ['Waiting', 'What', '', 'Where', 'Holding up'].map(t => h('th', { text: t, 'data-tip': HEAD[t] ? 'th:' + t : null })))),
       h('tbody', {}, queue.map(row)))),
+    queue.length ? null : h('p', { class: 'empty', text: 'Nothing waits for you: no finding about your plans is unanswered, and no send waits for approval.' }),
     sect('Handled without you, last 24 hours',
       h('p', { class: 'strip' },
         h('span', {}, h('b', { text: judged.length }), ' plans judged by your ambassador'),
         h('span', {}, h('b', { text: said.length }), (said.length === 1 ? ' finding' : ' findings') + ' sent'),
         h('span', {}, h('b', { text: median == null ? 'n/a' : secs(median) }), ' median answer'),
-        h('span', {}, h('b', { text: money(judged.reduce((a, x) => a + x.r.cost, 0)) }), ' model cost')),
+        h('span', {}, h('b', { text: money(judged.reduce((a, x) => a + (x.r.cost || 0), 0)) }), ' model cost')),
       said.length ? table(['When', 'To', 'Their plan', 'What your ambassador said', 'They'], said.map(({ c, r }) => h('tr', {},
         h('td', { class: 'num', style: 'white-space:nowrap', 'data-tip': 'at:' + c.at, text: when(c.at) }),
         h('td', {}, doorId(c.from)),
@@ -792,16 +804,19 @@ function viewConversations() {
 function steps(c) {
   const from = byId[c.from], N = 'n:' + from.node, person = personOf(c.from);
   const shown = c.replies.slice(0, 4);
-  const lanes = [{ id: c.from, nid: from.node, label: from.name, sub: machine(from.node) }, { id: N, nid: from.node, label: 'Node', sub: machine(from.node) }, { id: 'org', nid: 'org', label: 'Org node', sub: 'passes it on' },
+  // Live, the org lane shows only when an org node is linked; else plans go node to node.
+  const viaOrg = !LIVE || HAS_ORG, hop = viaOrg ? 'org' : N, passed = !LIVE || c.passed;
+  const lanes = [{ id: c.from, nid: from.node, label: from.name, sub: machine(from.node) }, { id: N, nid: from.node, label: 'Node', sub: machine(from.node) },
+    ...(viaOrg && passed ? [{ id: 'org', nid: 'org', label: 'Org node', sub: 'passes it on' }] : []),
     ...shown.map(r => ({ id: r.from, nid: byId[r.from].node, label: byId[r.from].name, sub: machine(byId[r.from].node) }))];
   const st = [];
   st.push({ t: 0, a: c.from, b: N, text: 'announces the plan', tone: 'signal' });
   const local = c.checks.filter(k => byId[k.to].node === from.node);
   if (local.length) st.push({ t: 0.05, at: N, text: 'relevance check here: ' + local.filter(k => k.outcome === 'delivered').length + ' of ' + local.length + ' matched' });
-  st.push({ t: 0.1, a: N, b: 'org', text: c.share === 'never' ? 'interests only; the plan never leaves' : 'interests only; plan held back', tone: 'signal' });
+  if (passed && viaOrg) st.push({ t: 0.1, a: N, b: 'org', text: c.share === 'never' ? 'interests only; the plan never leaves' : c.share === 'sent' ? 'passed on with its plan' : 'interests only; plan held back', tone: 'signal' });
   for (const r of shown) {
     const k = c.checks.find(x => x.to === r.from), cross = byId[r.from].node !== from.node;
-    st.push({ t: r.t0, a: cross ? 'org' : N, b: r.from, text: 'matched ' + k.score.toFixed(2) + ': ' + k.reasons[0], tone: 'signal' });
+    st.push({ t: r.t0, a: cross ? hop : N, b: r.from, text: k && k.score != null ? 'matched ' + k.score.toFixed(2) + ': ' + k.reasons[0] : 'matched on its own node', tone: 'signal' });
     if (r.fetched) st.push({ t: r.t0 + 0.3, a: r.from, b: N, text: 'its node fetches the plan text', tone: 'muted', dash: true });
     if (r.t == null) { st.push({ t: 1e6, at: r.from, text: 'no answer yet: a person answers here', tone: 'muted' }); continue; }
     if (r.cost) st.push({ t: r.t - 0.01, at: r.from, text: 'judged in ' + secs(r.t) + ', ' + money(r.cost) });
@@ -809,12 +824,16 @@ function steps(c) {
       ? { t: r.t, a: r.from, b: c.from, text: cap(r.kind) + ' finding' + (r.urgent ? ', urgent' : ''), tone: 'finding' }
       : { t: r.t, a: r.from, b: c.from, text: 'nothing to say', tone: 'muted', dash: true });
   }
-  if (c.hold) st.push({ t: c.hold.after + 0.001, at: c.from, tone: c.stopped ? 'finding' : 'good',
+  // The hold ends after the answer that ended it, whichever clock measured it.
+  if (c.hold) st.push({ t: Math.max(c.hold.after, ...c.replies.filter(r => r.t != null && r.t <= c.hold.window).map(r => r.t)) + 0.001, at: c.from, tone: c.stopped ? 'finding' : 'good',
     text: (c.hold.ended === 'all-answered' ? 'hold ends after ' + secs(c.hold.after) + ': everyone answered' : 'hold ends at ' + secs(c.hold.window) + ': not everyone answered') + (c.stopped ? '; plan stopped' : '; plan runs') });
   for (const f of c.findings) {
     const t = Math.max(f.t, c.hold ? c.hold.after : 0) + 0.002;
-    st.push({ t, at: c.from, tone: 'finding', text: 'shown to ' + person + ' ' + WHERE[from.door] + (f.late ? ', after the plan ran' : '') });
-    st.push({ t: t + 0.001, at: c.from, tone: f.outcome === 'accepted' ? 'good' : 'muted', text: f.outcome ? person + ' ' + f.outcome + ' it' : 'waiting for ' + person });
+    // Live, what a person was shown is reported by their session, which is not recorded yet.
+    if (!LIVE) st.push({ t, at: c.from, tone: 'finding', text: 'shown to ' + person + ' ' + WHERE[from.door] + (f.late ? ', after the plan ran' : '') });
+    else if (f.shown) st.push({ t: f.shown.at, at: c.from, tone: 'finding', text: 'shown to ' + person + ' in the session' + (SHOWN_HOW[f.shown.how] || '') + (f.late ? ', after the plan ran' : '') });
+    if (LIVE && !f.outcome) continue;
+    st.push({ t: LIVE ? f.answeredAt : t + 0.001, at: c.from, tone: f.outcome === 'accepted' ? 'good' : 'muted', text: f.outcome ? person + ' ' + f.outcome + ' it' : 'waiting for ' + person });
   }
   st.sort((x, y) => x.t - y.t);
   return { lanes, st, more: c.replies.length - shown.length };
@@ -865,16 +884,19 @@ function seqDiagram(c) {
 }
 function detail(c) {
   const from = byId[c.from], st = STATUS[c.status], org = state.scope === 'org';
-  const OUT = { delivered: ['Heard it', 'ink'], below: ['Below its threshold', 'quiet'], nothing: ['Nothing in common', 'quiet'], away: ['Node away; will catch up', 'warn'] };
-  const order = { delivered: 0, below: 1, away: 2, nothing: 3 };
+  const OUT = { delivered: ['Heard it', 'ink'], below: ['Below its threshold', 'quiet'], nothing: ['Nothing in common', 'quiet'], away: ['Node away; will catch up', 'warn'],
+    'over-budget': ['Over its hourly budget', 'warn'], excluded: ['Left out by its own rule', 'quiet'] };
+  const order = { delivered: 0, below: 1, 'over-budget': 1, away: 2, nothing: 3, excluded: 3 };
   const checks = [...c.checks].sort((a, b) => order[a.outcome] - order[b.outcome] || (b.score || 0) - (a.score || 0));
   const fetchers = c.replies.filter(r => r.fetched).map(r => byId[r.from].node);
   return [
     h('div', { class: 'stack' },
       h('div', {}, tag(st[0], st[1]), h('span', { class: 'meta', 'data-tip': 'at:' + c.at, text: when(c.at) }), h('span', { class: 'meta', text: ' \u00B7 ' }), h('span', { class: 'meta mono', 'data-tip': tipText('Conversation id', 'Use it with noosphere trace ' + c.id), text: c.id })),
       h('h2', { text: c.summary }),
-      h('p', { class: 'meta' }, 'From ', doorId(c.from, { strong: true, machine: true }), ' in ',
-        h('span', { class: 'mono', text: c.repo }), ', touching ', h('span', { class: 'mono', text: c.paths.join(', ') }), '. Topics: ' + c.topics.join(', ') + '.')),
+      h('p', { class: 'meta' }, 'From ', doorId(c.from, { strong: true, machine: true }),
+        c.repo ? [' in ', h('span', { class: 'mono', text: c.repo })] : null,
+        c.paths.length ? [', touching ', h('span', { class: 'mono', text: c.paths.join(', ') })] : null,
+        '.' + (c.topics.length ? ' Topics: ' + c.topics.join(', ') + '.' : ''))),
     seqDiagram(c),
     c.findings.length ? h('section', { class: 'stack' }, h('h3', { text: c.findings.length === 1 ? 'The finding' : 'The findings' }),
       c.findings.map(f => h('div', { class: 'said' },
@@ -884,17 +906,19 @@ function detail(c) {
     h('section', { class: 'stack' }, h('h3', { text: 'Who heard it, and why' }),
       table(['Participant', 'Relevance check', org ? null : 'Score', org ? null : 'Reasons', 'Answer'].filter(Boolean), checks.map(k => {
         const r = c.replies.find(x => x.from === k.to), o = OUT[k.outcome];
-        const bar = k.score == null ? '' : [h('span', { class: 'score' + (k.outcome === 'below' ? ' below' : ''), 'data-tip': tipText('Score ' + k.score.toFixed(2), 'Threshold ' + THRESHOLD + (k.outcome === 'below' ? ': under it, so nobody was asked' : ': over it, so its ambassador was asked')) },
-          h('i', { style: 'width:' + k.score * 100 + '%' }), h('b', { style: 'left:' + THRESHOLD * 100 + '%' })), h('span', { class: 'num', text: k.score.toFixed(2) })];
+        const th = k.threshold ?? THRESHOLD;
+        const bar = k.score == null ? '' : [h('span', { class: 'score' + (k.outcome === 'below' ? ' below' : ''), 'data-tip': tipText('Score ' + k.score.toFixed(2), 'Threshold ' + th + (k.outcome === 'below' ? ': under it, so nobody was asked' : ': over it, so its ambassador was asked')) },
+          h('i', { style: 'width:' + Math.min(1, k.score) * 100 + '%' }), h('b', { style: 'left:' + th * 100 + '%' })), h('span', { class: 'num', text: k.score.toFixed(2) })];
         return h('tr', {}, h('td', {}, doorId(k.to)), h('td', {}, tag(o[0], o[1])),
           org ? null : h('td', { style: 'white-space:nowrap' }, bar),
           org ? null : h('td', { class: 'why', text: k.reasons.join('; ') || '\u2013' }),
           h('td', {}, !r ? '\u2013' : r.t == null ? tag('No answer yet', 'quiet') : [r.verdict === 'finding' ? tag(cap(r.kind) + ' finding', 'finding') : 'Nothing to say', h('div', { class: 'sub num', text: 'after ' + secs(r.t) })]));
       })),
       h('p', { class: 'meta', text: org ? 'The org console shows who was reached, never why: scores and reasons stay on the node that ran the check.'
+        : LIVE ? 'A plan is delivered at a score of its receiver\u2019s threshold or more; the tick on each bar is that threshold. A receiver on another machine is checked there, so its score stays on its own node.'
         : 'A plan is delivered at a score of ' + THRESHOLD + ' or more; the tick on each bar is that threshold. Each receiver\u2019s node runs its own check, and a mute or a private rule there reads as no match here.' })),
     h('section', { class: 'stack' }, h('h3', {}, 'What left ', nodeId(from.node)),
-      h('p', { class: 'prose', text: 'Summary, repo, paths and topics went to every linked node. ' + (c.share === 'never' ? 'The plan text never leaves this factory (share-plans: never).'
+      h('p', { class: 'prose', text: LIVE && !c.passed ? 'Nothing: no other node was linked when it was published.' : 'Summary, repo, paths and topics went to every linked node. ' + (c.share === 'sent' ? 'The plan text went with it (share-plans: full).' : c.share === 'never' ? 'The plan text never leaves this factory (share-plans: never).'
         : fetchers.length ? 'The plan text was fetched by ' + [...new Set(fetchers)].map(nodeText).join(' and ') + ', where someone matched.' : 'The plan text stayed on the machine: nobody on another machine matched.') })),
   ];
 }
@@ -948,7 +972,9 @@ function viewMesh() {
     hit.removeAttribute('tabindex');
     svg.append(hit);
   }
-  svg.append(s('circle', { cx, cy, r: 19, fill: 'var(--bg)', stroke: 'var(--line)' }), ...smark('org', cx, cy + 1, 12), s('text', { x: cx, y: cy + 34, 'text-anchor': 'middle', 'font-size': 11.5, style: 'fill:var(--muted);paint-order:stroke;stroke:var(--bg);stroke-width:4px', text: 'org node' }));
+  // Live with no org node linked, the nodes link to each other directly and the middle is empty.
+  if (!LIVE || HAS_ORG) svg.append(s('circle', { cx, cy, r: 19, fill: 'var(--bg)', stroke: 'var(--line)' }), ...smark('org', cx, cy + 1, 12), s('text', { x: cx, y: cy + 34, 'text-anchor': 'middle', 'font-size': 11.5, style: 'fill:var(--muted);paint-order:stroke;stroke:var(--bg);stroke-width:4px', text: 'org node' }));
+  else svg.append(s('text', { x: cx, y: cy + 4, 'text-anchor': 'middle', 'font-size': 11.5, style: 'fill:var(--muted)', text: 'linked directly' }));
   // labels
   const label = (t, r, l1, l2, tone2) => {
     const [x, y] = pt(t, r), c = Math.cos(t), sn = Math.sin(t);
@@ -1028,6 +1054,7 @@ function viewMesh() {
 }
 
 function viewNoise() {
+  if (LIVE && ORG) return viewNoiseOrg();
   const list = convs(), n = list.length;
   const reached = list.filter(c => c.delivered), withF = list.filter(c => c.findings.length), stopped = list.filter(c => c.stopped);
   const fs = list.flatMap(c => c.findings), acc = fs.filter(f => f.outcome === 'accepted').length, dec = fs.filter(f => f.outcome === 'declined').length, non = fs.length - acc - dec;
@@ -1036,15 +1063,16 @@ function viewNoise() {
   const first = reached.map(c => c.replies[0].t).filter(t => t != null);
   const stage = (label, sub, v, prev, tone) => [h('div', { class: 'fl' }, label, h('small', { text: sub })),
     h('div', { class: 'fb' }, h('i', { style: 'width:' + (n ? 72 * v / n : 0) + '%;background:' + tone }), h('span', { class: 'num' }, h('b', { text: v }), prev == null ? '' : h('span', { class: 'meta', text: ' \u00B7 ' + pct(v, prev) + ' of the line above' })))];
-  const times = list.flatMap(c => byId[c.from].hold === 20 ? c.replies.map(r => r.t).filter(t => t != null) : []);
+  const times = list.flatMap(c => (LIVE ? c.hold && c.hold.window === 20 : byId[c.from].hold === 20) ? c.replies.map(r => r.t).filter(t => t != null) : []);
   const bins = Array.from({ length: 16 }, (_, i) => ({ lo: i * 2, n: 0 }));
   times.forEach(t => { bins[Math.min(15, Math.floor(t / 2))].n++; });
   const bmax = Math.max(1, ...bins.map(b => b.n));
   const hist = barChart(bins.map((b, i) => ({ v: b.n, label: i === 15 ? 'over 30 s' : b.lo + ' to ' + (b.lo + 2) + ' s', tone: i >= 10 ? 'var(--faint)' : 'var(--bar)' })), bmax,
     { ticks: [[0, '0'], [5, '10 s'], [10, '20 s'], [15, '30 s']], mark: [10, 'hold ends'], unit: 'answers' });
-  const days = []; for (let d = state.period - 1; d >= 0; d--) { const a = Date.UTC(2026, 11, 18 - d); const cs = list.filter(c => c.at >= a && c.at < a + DAY); days.push({ a, plans: cs.length, finds: cs.reduce((x, c) => x + c.findings.length, 0) }); }
-  const cls = { repo: ['Same repo', 0, 0, 0, 0], uses: ['Uses the repo', 0, 0, 0, 0], words: ['Shared words only', 0, 0, 0, 0] };
-  for (const c of list) for (const r of c.replies) { const k = cls[c.checks.find(x => x.to === r.from).cls]; k[1]++; if (r.verdict === 'finding') { k[2]++; if (r.outcome === 'accepted') k[3]++; if (r.outcome === 'declined') k[4]++; } }
+  const today = LIVE ? new Date(NOW).setHours(0, 0, 0, 0) : Date.UTC(2026, 11, 18);
+  const days = []; for (let d = state.period - 1; d >= 0; d--) { const a = today - d * DAY; const cs = list.filter(c => c.at >= a && c.at < a + DAY); days.push({ a, plans: cs.length, finds: cs.reduce((x, c) => x + c.findings.length, 0) }); }
+  const cls = { repo: ['Same repo', 0, 0, 0, 0], uses: ['Uses the repo', 0, 0, 0, 0], words: ['Shared words only', 0, 0, 0, 0], ...(LIVE ? { other: ['Checked on its own node', 0, 0, 0, 0] } : {}) };
+  for (const c of list) for (const r of c.replies) { const k = cls[(c.checks.find(x => x.to === r.from) || {}).cls || 'other']; if (!k) continue; k[1]++; if (r.verdict === 'finding') { k[2]++; if (r.outcome === 'accepted') k[3]++; if (r.outcome === 'declined') k[4]++; } }
   const w = cls.words;
   return h('div', { class: 'view' },
     h('div', { class: 'head' }, h('h1', { text: 'Noise' }),
@@ -1101,7 +1129,7 @@ function groupChart(days) {
   const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Plans announced and findings per day' });
   axis(svg, W, L, y, max);
   days.forEach((d, i) => {
-    const c = L + (i + 0.5) * gw, day = DAYS[new Date(d.a).getUTCDay()] + ' ' + new Date(d.a).getUTCDate();
+    const c = L + (i + 0.5) * gw, day = DAYS[part(new Date(d.a), 'Day')] + ' ' + part(new Date(d.a), 'Date');
     [[d.plans, 'var(--bar)', 'plans announced', -bw - 1], [d.finds, 'var(--finding)', 'findings', 1]].forEach(([v, col, l, dx]) => {
       if (!v) return; const r = s('path', { class: 'bar', fill: col, d: roundTop(c + dx, y(v), bw, y(0) - y(v), 2) }); tip(r, v + ' ' + l, day); svg.append(r);
     });
@@ -1138,7 +1166,136 @@ function viewDisclosure() {
         : h('p', { class: 'empty', text: 'Your ambassador sent nothing in this period.' })));
 }
 
+function viewHealthLive() {
+  const parts = PARTS.filter(p => p.node === ME), list = CONVS.filter(c => NOW - c.at < DAY);
+  const errors = list.flatMap(c => c.replies.filter(r => r.error && byId[r.from].node === ME));
+  const warns = [
+    ...parts.filter(p => p.amb === 'none').map(p => ['warn', [doorId(p.id), ' answers through its person: no ambassador is collecting for it, so answers wait for them.']]),
+    ...LINKS.filter(l => l.state === 'lost').map(l => ['warn', [h('b', { text: l.node }), ' was linked and was lost ' + ago(NOW - l.at_ms) + '; the node dials it again.']]),
+    ...LINKS.filter(l => l.refused).map(l => ['crit', [h('b', { text: l.node }), ' was refused ' + pl(l.refused, 'time', 'times') + ' in the last 24 hours.']]),
+    ...(errors.length ? [['crit', ['Your ambassador could not judge ' + pl(errors.length, 'message', 'messages') + ' in the last 24 hours. Its own output says why.']]] : []),
+    ...(JOURNAL.on ? [] : [['warn', ['The node keeps no journal (', h('span', { class: 'mono', text: '--journal off' }), '), so only messages show here.']]]),
+  ];
+  const WT = { crit: ['Error', 'crit'], warn: ['Check', 'warn'], '': ['Note', 'quiet'] };
+  const ST = { linked: ['Linked', 'quiet'], lost: ['Lost', 'warn'], refused: ['Refused', 'crit'] };
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'Health' }), h('p', { text: 'This machine\u2019s node, its links and the front doors on it.' })),
+    h('div', { class: 'two' },
+      sect('This node',
+        h('dl', { class: 'kv' },
+          h('dt', { text: 'Name' }), h('dd', {}, nodeId(ME)),
+          h('dt', { text: 'Messages read' }), h('dd', { class: 'num', text: JOURNAL.messages + ', the newest the console asks for' }),
+          h('dt', { text: 'Journal' }), h('dd', { text: JOURNAL.on ? pl(JOURNAL.entries, 'entry', 'entries') + (JOURNAL.oldest ? ', the oldest ' + ago(NOW - JOURNAL.oldest) : '') : 'off' }),
+          h('dt', { text: 'Console' }), h('dd', { text: 'read-only, on this machine only' }))),
+      sect('Worth a look', warns.length
+        ? h('ul', { class: 'items' }, warns.map(w => h('li', { style: 'flex-direction:row;gap:12px;padding:8px 0' }, h('span', { style: 'min-width:3.2em' }, tag(...WT[w[0]])), h('span', {}, w[1]))))
+        : h('p', { class: 'empty', text: 'Nothing: the links are up and every door has an ambassador.' }))),
+    sect('Links', LINKS.length
+      ? table(['Node', 'State', 'Since', ['Entries caught up', 'r'], ['Refused, 24 h', 'r']], LINKS.map(l => h('tr', {},
+          h('td', {}, h('b', { text: l.node }), l.org ? h('span', { class: 'meta', text: ' org node' }) : null),
+          h('td', {}, tag(...(ST[l.state] || [l.state, 'quiet']))), h('td', { 'data-tip': 'at:' + l.at_ms, text: ago(NOW - l.at_ms) }),
+          h('td', { class: 'r num', text: l.caught }), h('td', { class: 'r num' }, l.refused ? tag(String(l.refused), 'crit') : '0'))), true)
+      : h('p', { class: 'empty', text: 'No links: this node talks only to sessions on this machine.' })),
+    sect('Front doors',
+      table(['Participant', 'Door', 'Answers with', ['Heard, 24 h', 'r'], ['Median answer', 'r'], ['Unanswered', 'r']], parts.map(p => {
+        const inn = list.flatMap(c => c.replies.filter(r => r.from === p.id)), ans = inn.filter(r => r.t != null);
+        return h('tr', {}, who(p.id), h('td', { text: 'Session, ' + p.harness }), h('td', { text: cap(AMB[p.amb]) }),
+          h('td', { class: 'r num', text: inn.length }), h('td', { class: 'r num', text: ans.length ? secs(med(ans.map(r => r.t))) : 'n/a' }), h('td', { class: 'r num', text: inn.length - ans.length }));
+      }), true)));
+}
+/* The org node's own Noise and Health, from the reports people's nodes send it. */
+const sum = (rs, f) => rs.reduce((a, r) => a + (+f(r) || 0), 0);
+const reportsIn = () => REPORTS.filter(r => r.until_ms >= NOW - state.period * DAY);
+function viewNoiseOrg() {
+  const rs = reportsIn(), from = new Set(rs.map(r => r.node));
+  const P = k => sum(rs, r => r.plans && r.plans[k]), F = k => sum(rs, r => r.findings && r.findings[k]);
+  const n = P('announced'), reached = P('reached'), answered = P('answered'), stopped = P('stopped');
+  const fsN = F('received'), acc = F('accepted'), dec = F('declined'), non = Math.max(0, fsN - acc - dec), late = F('late');
+  const inH = sum(rs, r => r.answers && r.answers.inside_hold), withH = sum(rs, r => r.answers && r.answers.with_hold);
+  const first = rs.flatMap(r => (r.answers && r.answers.first_s) || []), all = rs.flatMap(r => (r.answers && r.answers.all_s) || []);
+  const stage = (label, sub, v, prev, tone) => [h('div', { class: 'fl' }, label, h('small', { text: sub })),
+    h('div', { class: 'fb' }, h('i', { style: 'width:' + (n ? 72 * v / n : 0) + '%;background:' + tone }), h('span', { class: 'num' }, h('b', { text: v }), prev == null ? '' : h('span', { class: 'meta', text: ' \u00B7 ' + pct(v, prev) + ' of the line above' })))];
+  const bins = Array.from({ length: 16 }, (_, i) => ({ lo: i * 2, n: 0 }));
+  all.forEach(t => { bins[Math.min(15, Math.floor(t / 2))].n++; });
+  const hist = barChart(bins.map((b, i) => ({ v: b.n, label: i === 15 ? 'over 30 s' : b.lo + ' to ' + (b.lo + 2) + ' s', tone: i >= 10 ? 'var(--faint)' : 'var(--bar)' })), Math.max(1, ...bins.map(b => b.n)),
+    { ticks: [[0, '0'], [5, '10 s'], [10, '20 s'], [15, '30 s']], mark: [10, '20 s'], unit: 'answers' });
+  const today = new Date(NOW).setHours(0, 0, 0, 0);
+  const days = []; for (let d = state.period - 1; d >= 0; d--) { const a = today - d * DAY; const ds = rs.filter(r => r.until_ms >= a && r.until_ms < a + DAY); days.push({ a, plans: sum(ds, r => r.plans && r.plans.announced), finds: sum(ds, r => r.findings && r.findings.received) }); }
+  const latest = rs.length ? Math.max(...rs.map(r => r.until_ms)) : null;
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'Noise' }),
+      h('p', { text: 'Counted on each person\u2019s node and sent here as counts, with no message ids and no text.' + (rs.length ? ' ' + pl(rs.length, 'report', 'reports') + ' from ' + pl(from.size, 'node', 'nodes') + ', the latest ' + ago(NOW - latest) + '.' : '') })),
+    rs.length ? null : h('p', { class: 'empty', text: 'No reports yet. A node linked here sends one every 15 minutes in which its participants did something (report: counts).' }),
+    h('div', { class: 'facts' },
+      fact(pct(acc, acc + dec), 'of answered findings were accepted (' + acc + ' of ' + (acc + dec) + ')'),
+      fact(pct(inH, withH), 'of answers came inside the sender\u2019s hold'),
+      fact(late, (late === 1 ? 'finding' : 'findings') + ' came after the plan had already run'),
+      fact(first.length ? secs(med(first)) : 'n/a', 'median wait for the first answer')),
+    sect('From plan to interruption',
+      h('div', { class: 'funnel' },
+        stage('Plans announced', 'every plan, before any check', n, null, 'var(--bar)'),
+        stage('Reached another factory', 'a relevance check matched', reached, n, 'var(--bar)'),
+        stage('Got more than silence', 'a finding came back', answered, reached, 'var(--finding)'),
+        stage('Stopped a plan', 'an urgent finding inside the hold', stopped, answered, 'var(--finding)')),
+      h('p', { class: 'meta', text: 'Orange is where a person was interrupted.' })),
+    sect('What people did with ' + pl(fsN, 'finding', 'findings'),
+      fsN ? [h('div', { class: 'stackbar' }, [[acc, 'var(--ink2)', 'Accepted'], [dec, 'var(--bar)', 'Declined'], [non, 'var(--line)', 'Not answered yet']].filter(x => x[0]).map(([v, col, l]) => { const i = h('i', { style: 'flex:' + v + ';background:' + col }); tip(i, l, v + ' of ' + fsN); return i; })),
+        h('div', { class: 'stacklabels' }, [[acc, 'accepted'], [dec, 'declined'], [non, 'not answered yet']].filter(x => x[0]).map(([v, l]) => h('span', { style: 'flex:' + v }, h('b', { text: v }), l)))]
+        : h('p', { class: 'empty', text: 'No findings in this period.' })),
+    h('div', { class: 'two' },
+      sect('Time to answer', hist, h('p', { class: 'meta', text: 'Every answer to a plan, by how long after the plan it came. The line is the default 20-second hold.' })),
+      sect('Per day', groupChart(days),
+        h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sq', style: 'background:var(--bar)' }), 'plans announced'), h('span', {}, h('i', { class: 'sq', style: 'background:var(--finding)' }), 'findings')))),
+    h('p', { class: 'meta', text: 'Why each plan matched stays on the node that checked it, so the org console cannot say which kinds of match were worth delivering.' }));
+}
+function viewHealthOrg() {
+  const ST = { linked: ['Linked', 'quiet'], away: ['Away', 'quiet'] }, WT = { crit: ['Error', 'crit'], warn: ['Check', 'warn'], '': ['Note', 'quiet'] };
+  const lastFrom = new Map(); for (const r of REPORTS) lastFrom.set(r.node, r.until_ms);
+  const today = REPORTS.filter(r => NOW - r.until_ms < DAY), doors = new Map();
+  for (const r of today) for (const d of r.doors || []) {
+    const x = doors.get(d.participant) || { heard: 0, ans: [], judged: 0, errors: 0 };
+    x.heard += d.heard || 0; x.ans.push(...(d.answer_s || [])); x.judged += d.judged || 0; x.errors += d.errors || 0; doors.set(d.participant, x);
+  }
+  const nodes = NODES.filter(n => n.role !== 'org'), link = n => LINKS.find(l => l.node === machine(n.id)) || {};
+  const warns = [
+    ...nodes.filter(n => n.state === 'away').map(n => ['', [nodeSay(n.id), ' has been away for ' + ago(n.seen).replace(' ago', '') + '. What is meant for it waits here.']]),
+    ...LINKS.filter(l => l.refused).map(l => ['crit', [h('b', { text: l.node }), ' was refused ' + pl(l.refused, 'time', 'times') + ' in the last 24 hours.']]),
+    ...(IDLE.length ? [['', [...IDLE.flatMap((n, i) => [i ? ' and ' : '', nodeSay(n.id)]), IDLE.length === 1 ? ' is linked but has no participant: nobody on it has opted in.' : ' are linked but have no participant: nobody on them has opted in.']]] : []),
+    ...PARTS.filter(p => p.amb === 'none').map(p => ['warn', [doorId(p.id, { machine: true }), ' answers through its person: no ambassador is collecting for it, so answers wait for them.']]),
+    ...[...doors].filter(([, d]) => d.errors).map(([pid, d]) => ['crit', [byId[pid] ? doorId(pid, { machine: true }) : pid, '\u2019s ambassador could not judge ' + pl(d.errors, 'message', 'messages') + ' in the last 24 hours.']]),
+  ];
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'Health' }), h('p', { text: 'Every node linked to the org node, and every front door that reports to it.' })),
+    h('div', { class: 'two' },
+      sect('Org node',
+        h('dl', { class: 'kv' },
+          h('dt', { text: 'Name' }), h('dd', {}, nodeId('org'), h('span', { class: 'meta', text: ' ' + JOURNAL.node })),
+          h('dt', { text: 'Journal' }), h('dd', { text: JOURNAL.on ? pl(JOURNAL.entries, 'entry', 'entries') + (JOURNAL.oldest ? ', the oldest ' + ago(NOW - JOURNAL.oldest) : '') : 'off' }),
+          h('dt', { text: 'Reports, 24 h' }), h('dd', { text: pl(today.length, 'report', 'reports') + ' from ' + pl(new Set(today.map(r => r.node)).size, 'node', 'nodes') }),
+          h('dt', { text: 'Console' }), h('dd', { text: 'read-only, on this machine only' }))),
+      sect('Worth a look', warns.length
+        ? h('ul', { class: 'items' }, warns.map(w => h('li', { style: 'flex-direction:row;gap:12px;padding:8px 0' }, h('span', { style: 'min-width:3.2em' }, tag(...WT[w[0]])), h('span', {}, w[1]))))
+        : h('p', { class: 'empty', text: 'Nothing: every node is linked and every door has an ambassador.' }))),
+    sect('Links', nodes.length
+      ? table(['Node', 'State', 'Since', ['Doors', 'r'], 'Last report', ['Refused, 24 h', 'r']], nodes.map(n => {
+          const d = PARTS.filter(p => p.node === n.id).length, l = link(n), lr = lastFrom.get(machine(n.id));
+          return h('tr', {}, h('td', {}, nodeId(n.id)),
+            h('td', {}, d === 0 && n.state === 'linked' ? tag('Linked, not participating', 'quiet') : tag(...(ST[n.state] || [n.state, 'quiet']))),
+            h('td', { 'data-tip': 'at:' + (NOW - n.seen), text: ago(n.seen) }), h('td', { class: 'r num', text: d || '\u2013' }),
+            h('td', lr ? { 'data-tip': 'at:' + lr, text: ago(NOW - lr) } : { class: 'meta', text: 'none yet' }),
+            h('td', { class: 'r num' }, l.refused ? tag(String(l.refused), 'crit') : '0'));
+        }), true)
+      : h('p', { class: 'empty', text: 'No node has linked to this org node yet.' })),
+    sect('Front doors',
+      PARTS.length ? table(['Participant', 'Answers with', ['Heard, 24 h', 'r'], ['Median answer', 'r'], ['Judged', 'r']], PARTS.map(p => {
+        const d = doors.get(p.id);
+        return h('tr', {}, who(p.id), h('td', { text: cap(AMB[p.amb]) }),
+          h('td', { class: 'r num', text: d ? d.heard : '\u2013' }), h('td', { class: 'r num', text: d && d.ans.length ? secs(med(d.ans)) : 'n/a' }), h('td', { class: 'r num', text: d ? d.judged : '\u2013' }));
+      }), true) : h('p', { class: 'empty', text: 'No front doors listed yet.' }),
+      h('p', { class: 'meta', text: 'Heard and answered come from the reports each node sends; a node reports only when its participants did something.' })));
+}
 function viewHealth() {
+  if (LIVE) return ORG ? viewHealthOrg() : viewHealthLive();
   const org = state.scope === 'org';
   const links = org ? NODES.filter(n => n.role !== 'org') : [{ id: 'org', person: 'Organisation', state: 'linked', seen: 2e3, behind: 0, refused: 0 }];
   const parts = PARTS.filter(p => org || p.node === ME);
@@ -1216,16 +1373,17 @@ function seg(id, opts, key) {
 }
 function render() {
   TXT.clear(); txtSeq = 0;
+  if (LIVE) state.scope = ORG ? 'org' : 'me';
   const v = route(), main = document.getElementById('main');
   const keep = v === main.dataset.view ? main.scrollTop : 0;
-  seg('scope', [['me', h('span', { class: 'who', 'data-tip': tipText('My node', 'What this machine\u2019s node saw: your plans, what reached you, and what left here.', h('span', { class: 'id', text: ME })) }, h('span', { class: 'mark you', 'aria-hidden': 'true', text: INIT[ME] }), 'My node')], ['org', h('span', { class: 'who', 'data-tip': tipText('Org node', 'What passed through the org node and the counts each node chose to report. Never scores, reasons or code.') }, mark('org', false), 'Org node')]], 'scope');
+  seg('scope', [['me', h('span', { class: 'who', 'data-tip': tipText('My node', 'What this machine\u2019s node saw: your plans, what reached you, and what left here.', h('span', { class: 'id', text: ME })) }, h('span', { class: 'mark you', 'aria-hidden': 'true', text: INIT[ME] }), 'My node')], ['org', h('span', { class: 'who', 'data-tip': tipText('Org node', 'What passed through the org node and the counts each node chose to report. Never scores, reasons or code.') }, mark('org', false), 'Org node')]].slice(LIVE && ORG ? 1 : 0, LIVE && !ORG ? 1 : 2), 'scope');
   seg('period', [[1, '24 hours'], [7, '7 days']], 'period');
-  const counts = { 'needs-you': waiting().length + 1, conversations: convs().length };
+  const counts = { 'needs-you': waiting().length + PENDING.length, conversations: convs().length };
   brandMark(counts['needs-you']);
   document.getElementById('rail').replaceChildren(
     ...VIEWS.filter(x => !x[2] || state.scope === 'me').map(([id, label]) => h('a', { href: '#' + id, 'aria-current': id === v ? 'page' : null }, label,
       id in counts ? h('span', { class: 'count' + (id === 'needs-you' ? ' hot' : ''), text: counts[id] }) : null)),
-    h('p', { class: 'note', text: state.scope === 'me' ? 'Read from the node on this machine. Nothing here leaves it.' : 'What passed through the org node, and the counts each node chose to report.' }));
+    h('p', { class: 'note', text: LIVE ? (ORG ? 'Live from the org node: what passed through it, and the counts each node reported. No message text.' : 'Live from the node on this machine. Nothing here leaves it.') : state.scope === 'me' ? 'Read from the node on this machine. Nothing here leaves it.' : 'What passed through the org node, and the counts each node chose to report.' }));
   hideTip();
   const out = RENDER[v]();
   main.replaceChildren(out);
@@ -1236,10 +1394,174 @@ addEventListener('claude:export', e => e.detail.setRows('#rows', convs().filter(
   When: new Date(c.at).toISOString().slice(0, 16).replace('T', ' '), From: c.from, Plan: c.summary, Repo: c.repo,
   Reached: c.delivered + ' of ' + c.checks.length, Result: STATUS[c.status][0], Findings: c.findings.map(f => f.kind).join(', '),
 }))));
+
+/* ------------------------------- live -------------------------------
+   `noosphere console` serves this page with a token in its address. The
+   snapshot is the node's journal, the messages it refers to and who is on
+   the mesh; it is mapped onto the sample's shapes, so every view reads the
+   same either way. A server-sent event per journal entry asks for a fresh one. */
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const LINKS = [], JOURNAL = {}, REPORTS = [];
+let HAS_ORG = false, ORG = false;
+function refill(target, src) {
+  if (Array.isArray(target)) { target.length = 0; target.push(...src); return; }
+  for (const k of Object.keys(target)) delete target[k];
+  Object.assign(target, src);
+}
+const parentOf = m => m.in_reply_to || ((m.body && Array.isArray(m.body.refs) ? m.body.refs : []).find(r => r && r.kind === 'noosphere/intent') || {}).id || null;
+function applyLive(snap) {
+  // An org node's console shows the org scope: what crossed it and what nodes reported.
+  ORG = !!snap.org;
+  NOW = snap.now_ms; ME = ORG ? 'org' : snap.person + '/' + snap.node;
+  const q = id => id.split('/').length >= 3 ? id : ME + '/' + id;
+  const links = new Map(), people = new Map();
+  for (const e of snap.journal) if (e.kind === 'link' && e.node) { links.set(e.node, e); if (e.person) people.set(e.node, e.person); }
+  HAS_ORG = ORG || [...links.values()].some(e => e.org && e.state === 'linked');
+  const nodes = new Map(ORG ? [] : [[ME, { id: ME, person: cap(snap.person), state: 'linked', seen: 0, behind: 0, refused: 0 }]]);
+  const addNode = nid => {
+    if (nodes.has(nid)) return;
+    const [person, name] = nid.split('/'), l = links.get(name);
+    nodes.set(nid, { id: nid, person: cap(person), state: l && l.state !== 'linked' ? 'away' : 'linked', seen: l ? NOW - l.at_ms : 0, behind: 0, refused: 0 });
+  };
+  const parts = new Map();
+  const addPart = (pid, info) => {
+    pid = q(pid);
+    if (parts.has(pid) && !info) return pid;
+    const nid = pid.split('/').slice(0, 2).join('/'), pr = (info && info.presence) || {};
+    addNode(nid);
+    parts.set(pid, { id: pid, node: nid, name: pr.name || pid.split('/')[2], door: 'session', harness: (pr.harness && pr.harness.name) || 'harness not declared',
+      amb: info && info.ambassador ? 'headless' : 'none', repos: pr.repos || [], uses: pr.uses || [], terms: [], hold: 0, w: 0 });
+    return pid;
+  };
+  for (const p of snap.participants) addPart(p.id, p);
+  // On an org node: every linked person's node, with a door or without one.
+  if (ORG) for (const [name, l] of links) if (!l.org && people.has(name)) addNode(people.get(name) + '/' + name);
+  const reports = snap.journal.filter(e => e.kind === 'reported' && e.direction === 'in');
+  // A node reporting at `conversations` says how each of its plans' holds ended.
+  const heldBy = new Map();
+  for (const r of reports) for (const l of r.conversations || []) heldBy.set(l.id, l);
+  const byConv = new Map(), answers = new Map();
+  for (const e of snap.journal) if (e.conversation) { if (!byConv.has(e.conversation)) byConv.set(e.conversation, []); byConv.get(e.conversation).push(e); }
+  for (const m of snap.messages) if (m.in_reply_to) { if (!answers.has(m.in_reply_to)) answers.set(m.in_reply_to, []); answers.get(m.in_reply_to).push(m); }
+  const out = [];
+  for (const m of snap.messages) {
+    const b = m.body || {};
+    if (parentOf(m) || !['intent', 'ask'].includes(m.category) || b.progress === 'withdrawn' || (m.to && m.to.kind !== 'mesh')) continue;
+    const from = addPart(m.from), ev = byConv.get(m.id) || [];
+    const pub = ev.find(e => e.kind === 'published' && e.id === m.id);
+    const c = { id: m.id, at: m.sent_at_ms, from, summary: b.summary || b.question || '(no summary)', repo: b.repo || '', paths: b.paths || [], topics: b.topics || [],
+      share: pub && pub.plan === 'kept' ? 'never' : pub && pub.plan === 'sent' ? 'sent' : 'on-match', checks: [], replies: [], hold: null,
+      passed: ev.some(e => e.kind === 'passed-on' && e.id === m.id) };
+    const checked = ev.find(e => e.kind === 'checked' && e.id === m.id);
+    for (const k of (checked && checked.checks) || []) {
+      const rs = k.reasons || [];
+      c.checks.push({ to: addPart(k.to), outcome: k.outcome, score: k.score ?? null, threshold: k.threshold, reasons: rs, at: checked.at_ms,
+        cls: rs.includes('same repo') ? 'repo' : rs.some(r => r.startsWith('uses')) ? 'uses' : 'words' });
+    }
+    const remote = (to, at) => { if (to !== from && !c.checks.some(k => k.to === to)) c.checks.push({ to, outcome: 'delivered', score: null, reasons: ['checked on its own node'], cls: null, at }); };
+    for (const o of ev.filter(e => e.kind === 'passed-on' && e.direction === 'out' && e.id === m.id)) for (const r of o.reached || []) remote(addPart(r), o.at_ms);
+    for (const a of answers.get(m.id) || []) remote(addPart(a.from), null);
+    // Fetched by a node, as its sender's node saw it, or fetched here, as this node saw it.
+    const fetchedBy = new Set(ev.filter(e => e.kind === 'plan-fetched' && ['out', 'via'].includes(e.direction) && e.ok).map(e => e.by));
+    if (ev.some(e => e.kind === 'plan-fetched' && e.direction === 'in' && e.ok && e.id === m.id)) fetchedBy.add(snap.node);
+    for (const k of c.checks.filter(k => k.outcome === 'delivered')) {
+      const got = ev.find(e => e.kind === 'collected' && e.id === m.id && q(e.by) === k.to);
+      const said = (answers.get(m.id) || []).filter(a => q(a.from) === k.to).sort((x, y) => x.sent_at_ms - y.sent_at_ms);
+      const r = { from: k.to, t0: Math.max(0, ((k.at || (got && got.at_ms) || c.at) - c.at) / 1e3), fetched: fetchedBy.has(k.to.split('/')[1]), t: null, verdict: null };
+      const f = said.find(a => a.category === 'finding'), first = said[0];
+      if (f) {
+        const fb = f.body || {};
+        const rc = (answers.get(f.id) || []).filter(a => a.category === 'receipt').pop();
+        Object.assign(r, { id: f.id, t: (f.sent_at_ms - c.at) / 1e3, verdict: 'finding', answeredAt: rc ? (rc.sent_at_ms - c.at) / 1e3 : null, kind: typeof fb.kind === 'string' ? fb.kind : 'other', urgent: fb.urgency === 'interrupt',
+          summary: fb.summary || '', rec: fb.recommendation || 'none given', late: false,
+          outcome: rc && ['accepted', 'declined'].includes(rc.body && rc.body.status) ? rc.body.status : null });
+      } else if (first) Object.assign(r, { t: (first.sent_at_ms - c.at) / 1e3, verdict: 'nothing' });
+      // What its ambassador reported: how long the judgement took and what it cost.
+      const j = ev.filter(e => e.kind === 'judged' && e.id === m.id && q(e.by) === k.to).pop();
+      if (j) Object.assign(r, { judged: true, cost: j.cost_usd ?? 0, engine: j.engine, error: j.answer === 'error' });
+      if (r.id) { const sh = ev.find(e => e.kind === 'shown' && e.id === r.id); if (sh) r.shown = { at: (sh.at_ms - c.at) / 1e3, how: sh.how }; }
+      c.replies.push(r);
+    }
+    c.replies.sort((a, b) => (a.t == null ? 1e9 : a.t) - (b.t == null ? 1e9 : b.t));
+    c.delivered = c.replies.length;
+    c.findings = c.replies.filter(r => r.verdict === 'finding');
+    // How the sender's hold ended, as its hook or tool reported it.
+    let held = ev.filter(e => e.kind === 'held' && e.id === m.id).pop();
+    const line = heldBy.get(m.id);
+    if (!held && line && line.held) held = { ...line.held, stopped: line.stopped, holder: 'reported' };
+    if (held && ['all-answered', 'timed-out'].includes(held.ended))
+      c.hold = { window: held.window_s, by: held.holder === 'intent tool' ? 'the intent tool' : held.holder === 'reported' ? 'its sender\u2019s hold' : 'the plan hook', ended: held.ended, after: held.after_ms / 1e3 };
+    c.findings.forEach(r => { r.late = !!c.hold && r.t > c.hold.window; });
+    c.stopped = !!(held && held.stopped);
+    c.late = c.findings.some(r => r.late);
+    c.status = !c.delivered ? 'unheard' : c.stopped ? 'stopped' : c.late ? 'late' : c.findings.length ? 'finding' : c.replies.some(r => r.t == null) ? 'waiting' : 'silent';
+    out.push(c);
+  }
+  out.sort((a, b) => b.at - a.at);
+  // Sends a session asked its person to approve, and no answer yet.
+  const asked = new Map();
+  for (const e of snap.journal) if (e.kind === 'approval') {
+    const k = q(e.by);
+    if (e.answer === 'asked') asked.set(k, { at: e.at_ms, who: addPart(e.by), text: e.send || 'A message' });
+    else asked.delete(k);
+  }
+  refill(PENDING, [...asked.values()]);
+  // The links and what this node knows of them, for Health.
+  refill(LINKS, [...links.values()].map(l => ({ ...l, refused: snap.journal.filter(e => e.kind === 'link' && e.node === l.node && e.state === 'refused' && NOW - e.at_ms < DAY).length,
+    caught: snap.journal.filter(e => e.kind === 'caught-up' && e.node === l.node).reduce((a, e) => a + (e.taken || 0), 0) })));
+  refill(REPORTS, reports);
+  refill(JOURNAL, { node: snap.node, on: snap.on, entries: snap.journal.length, oldest: snap.journal.length ? snap.journal[0].at_ms : null, messages: snap.messages.length });
+  const nodeList = [...nodes.values()];
+  if (HAS_ORG) nodeList.unshift({ id: 'org', person: 'Organisation', role: 'org', state: 'up', name: ORG ? snap.node : null });
+  refill(NODES, nodeList); refill(nodeOf, Object.fromEntries(nodeList.map(n => [n.id, n])));
+  refill(PARTS, [...parts.values()]); refill(byId, Object.fromEntries([...parts.values()].map(p => [p.id, p])));
+  refill(CONVS, out);
+  refill(PARTICIPATING, nodeList.filter(n => n.role !== 'org' && PARTS.some(p => p.node === n.id)));
+  refill(IDLE, nodeList.filter(n => n.role !== 'org' && !PARTS.some(p => p.node === n.id)));
+  refill(INIT, {});
+  nodeList.forEach(n => { if (n.role === 'org') return; let k = n.person[0]; if (Object.values(INIT).includes(k)) k = n.person.slice(0, 2); INIT[n.id] = k; });
+  SAMPLE[0] = 'Live';
+  SAMPLE[1] = ORG ? ['Read from the org node ' + snap.node + ': what passed through it, and the counts each node reported.',
+    'Message text, scores and reasons stay on people\u2019s nodes; this console shows a plan\u2019s scope and what happened to it.'] : ['Read from the node ' + snap.node + ' on this machine, as it writes its journal' + (snap.on ? '.' : ': the node was started with --journal off, so only messages show.'),
+    'Holds, judgements, what was shown and approvals come from what sessions and ambassadors report.'];
+  const badge = document.querySelector('.sample');
+  if (badge) badge.textContent = 'Live from ' + (ORG ? 'the org node ' : '') + snap.node + (snap.on ? '' : ', no journal');
+}
+async function liveLoad() {
+  const r = await fetch('/api/snapshot?t=' + encodeURIComponent(TOKEN));
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  const snap = await r.json();
+  applyLive(snap);
+  return snap.next;
+}
+function liveDown(why) {
+  const badge = document.querySelector('.sample');
+  if (badge) badge.textContent = 'Node not answering';
+  if (why) document.getElementById('main').replaceChildren(h('div', { class: 'view' }, h('div', { class: 'head' }, h('h1', { text: 'The node did not answer' }),
+    h('p', { text: String(why.message || why) + '. Is `noosphere node` running? Open the address `noosphere console` printed.' }))));
+}
+async function liveStart() {
+  let next;
+  try { next = await liveLoad(); } catch (e) { liveDown(e); return; }
+  // `&c=<id>` opens a conversation, by the id of any message in it.
+  const want = new URLSearchParams(location.search).get('c');
+  if (want) { const c = CONVS.find(c => c.id === want || c.replies.some(r => r.id === want)); state.sel = c ? c.id : want; }
+  render();
+  const events = new EventSource('/api/events?t=' + encodeURIComponent(TOKEN) + '&after=' + next);
+  let timer = null;
+  const refresh = () => liveLoad().then(() => {
+    const focus = document.activeElement && document.activeElement.id;
+    render();
+    if (focus) { const n = document.getElementById(focus); if (n) n.focus(); }
+  }, () => liveDown());
+  events.addEventListener('entry', () => { clearTimeout(timer); timer = setTimeout(refresh, 250); });
+  events.addEventListener('down', () => liveDown());
+}
 function start(saved) { Object.assign(state, saved && saved.scope ? saved : {}); if (/scope=org/.test(location.search)) state.scope = 'org'; render(); }
 const hot = window.claude && window.claude.hot;
 if (hot && hot.snapshot) hot.snapshot(() => state);
-if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+if (LIVE) liveStart();
+else if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
 </script>
 </body>
 </html>
