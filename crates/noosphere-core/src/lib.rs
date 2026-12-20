@@ -4,6 +4,7 @@
 //! depend on it.
 
 pub mod body;
+pub mod card;
 pub mod category;
 pub mod config;
 pub mod envelope;

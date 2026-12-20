@@ -121,6 +121,15 @@ enum Command {
         #[command(flatten)]
         links: LinkArgs,
     },
+    /// Checks an A2A Agent Card: whether it is signed, by which node, and
+    /// whether that node is in the trust list. Takes the card's URL, a
+    /// site (its /.well-known/agent-card.json is read), or a file.
+    Card {
+        source: String,
+        /// The trusted nodes. Defaults to ~/.config/noosphere/trusted-nodes.
+        #[arg(long)]
+        trust: Option<PathBuf>,
+    },
     /// Checks the node is running.
     Ping,
     /// Lists participants on the mesh.
@@ -266,6 +275,25 @@ async fn main() -> Result<()> {
             let ask: noosphere_client::gate::Ask =
                 serde_json::from_str(&s).context("the request is not a gate request")?;
             println!("{}", noosphere_client::gate::handle(&project, &ask).await);
+            return Ok(());
+        }
+        Command::Card { source, trust } => {
+            let card = read_card(source).await?;
+            let trust_path = trust
+                .clone()
+                .unwrap_or_else(|| config_dir().join("trusted-nodes"));
+            let list = match TrustList::load(&trust_path) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("{e}; checking the signature only");
+                    TrustList::default()
+                }
+            };
+            let (trusted, report) = card_report(&card, &list);
+            println!("{report}");
+            if !trusted {
+                std::process::exit(1);
+            }
             return Ok(());
         }
         Command::Github => {
@@ -456,6 +484,7 @@ async fn main() -> Result<()> {
             }
         }
         Command::Node { .. }
+        | Command::Card { .. }
         | Command::Identity { .. }
         | Command::Hook { .. }
         | Command::Ambassador
@@ -466,6 +495,81 @@ async fn main() -> Result<()> {
         | Command::Gate => unreachable!(),
     }
     Ok(())
+}
+
+/// Reads an A2A card from a URL, a site, or a file.
+async fn read_card(source: &str) -> Result<serde_json::Value> {
+    let text = if source.starts_with("http://") || source.starts_with("https://") {
+        let url = if source.trim_end_matches('/').ends_with(".json") {
+            source.to_owned()
+        } else {
+            format!(
+                "{}/.well-known/agent-card.json",
+                source.trim_end_matches('/')
+            )
+        };
+        reqwest::get(&url)
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .with_context(|| format!("fetching {url}"))?
+            .text()
+            .await?
+    } else {
+        std::fs::read_to_string(source).with_context(|| format!("reading {source}"))?
+    };
+    serde_json::from_str(&text).context("the card is not JSON")
+}
+
+/// What a card's signatures say, and whether a trusted node signed it for
+/// the participant its Noosphere extension names.
+fn card_report(card: &serde_json::Value, trust: &TrustList) -> (bool, String) {
+    let name = card["name"].as_str().unwrap_or("(no name)");
+    let signers = noosphere_node::card_signers(card);
+    let params = noosphere_core::card::extension_params(card);
+    let says = |f: &str| params.and_then(|p| p[f].as_str()).map(str::to_owned);
+    let mut out = format!("Card: {name}");
+    if let Some(p) = says("participant") {
+        out.push_str(&format!("\nNoosphere participant: {p}"));
+    } else {
+        out.push_str("\nNo Noosphere extension: not a Noosphere participant's card.");
+    }
+    if card["signatures"].as_array().is_none_or(Vec::is_empty) {
+        out.push_str("\nNot signed.");
+        return (false, out);
+    }
+    if signers.is_empty() {
+        out.push_str("\nSigned, but no signature holds for this card as it reads now (or none is a node's EdDSA signature).");
+        return (false, out);
+    }
+    let mut trusted = false;
+    for key in &signers {
+        match trust.by_key(key) {
+            Some(id) => {
+                out.push_str(&format!(
+                    "\nSigned by node {} ({}), which the trust list has.",
+                    id.node, id.person
+                ));
+                let named = id.prefix();
+                match says("participant") {
+                    Some(p) if p.starts_with(&named) && says("key").as_deref() == Some(key) => {
+                        trusted = true;
+                    }
+                    Some(p) => out.push_str(&format!(
+                        "\nBut the card names {p}, not a participant of {}: do not trust it.",
+                        named.trim_end_matches('/')
+                    )),
+                    None => {}
+                }
+            }
+            None => out.push_str(&format!(
+                "\nSigned by key {key}, which is not in the trust list."
+            )),
+        }
+    }
+    if trusted {
+        out.push_str("\nTrusted.");
+    }
+    (trusted, out)
 }
 
 /// Resolves when the process is asked to stop: Ctrl-C, SIGTERM, or SIGHUP
@@ -577,6 +681,13 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
                 key_path.with_extension("messages.jsonl"),
                 noosphere_node::store::DEFAULT_STORE_MAX,
             )));
+    } else if links.key_path().exists() {
+        // Not linking, but the node has a key (`noosphere identity` made
+        // one): it signs its participants' A2A cards with it.
+        let key_path = links.key_path();
+        let key = NodeKey::load_or_create(&key_path)
+            .with_context(|| format!("reading {}", key_path.display()))?;
+        builder = builder.key(key);
     }
     if let Some(addr) = links.advertise.as_ref().or(links.listen.as_ref()) {
         builder = builder.advertise(addr.clone());
@@ -614,4 +725,34 @@ async fn run_node(socket: PathBuf, org: Option<&std::path::Path>, links: LinkArg
     // Returning drops the acceptor, which removes the socket file.
     tracing::info!("stopping");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_is_trusted_only_when_a_listed_node_signed_it_for_its_own_participant() {
+        let key = NodeKey::generate();
+        let list = TrustList::parse(&format!("{} sash beauty\n", key.public()), "test").unwrap();
+        let mut card = serde_json::json!({"name": "dan", "capabilities": {"extensions": [{
+            "uri": noosphere_core::card::A2A_EXTENSION,
+            "params": {"participant": "sash/beauty/dan", "key": key.public()}}]}});
+        let (ok, report) = card_report(&card, &list);
+        assert!(!ok && report.contains("Not signed"), "{report}");
+        card["signatures"] = serde_json::json!([key.sign_card(&card, None)]);
+        let (ok, report) = card_report(&card, &list);
+        assert!(ok, "{report}");
+        // Signed for someone else's participant: not trusted.
+        let mut other = card.clone();
+        other["capabilities"]["extensions"][0]["params"]["participant"] = "eve/laptop/dan".into();
+        other["signatures"] = serde_json::json!([key.sign_card(&other, None)]);
+        assert!(!card_report(&other, &list).0);
+        // Changed after signing.
+        card["name"] = "mallory".into();
+        assert!(!card_report(&card, &list).0);
+        // A node not in the list.
+        let (ok, report) = card_report(&other, &TrustList::default());
+        assert!(!ok && report.contains("not in the trust list"), "{report}");
+    }
 }

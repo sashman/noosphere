@@ -7,7 +7,7 @@ mod link;
 pub mod relevance;
 pub mod store;
 
-pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustList};
+pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustList, card_signers};
 pub use link::{DEFAULT_LOG_MAX, serve_links};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -403,6 +403,55 @@ impl Node {
         }
     }
 
+    /// Signs a participant's A2A card after writing in who it is and
+    /// which key signs for it.
+    async fn sign_card(
+        &self,
+        participant: ParticipantId,
+        mut card: serde_json::Value,
+        jku: Option<String>,
+    ) -> Response {
+        if !self.state.lock().await.members.contains_key(&participant) {
+            return not_joined(&participant);
+        }
+        if !card.is_object() {
+            return Response::error(ErrorCode::BadRequest, "a card is a JSON object");
+        }
+        if let Some(map) = card.as_object_mut() {
+            map.remove("signatures");
+        }
+        let mut params = serde_json::json!({
+            "participant": format!("{}{participant}", self.identity().prefix()),
+        });
+        if let Some(key) = &self.key {
+            params["key"] = key.public().into();
+        }
+        let caps = &mut card["capabilities"];
+        if !caps.is_object() {
+            *caps = serde_json::json!({});
+        }
+        let exts = &mut caps["extensions"];
+        if !exts.is_array() {
+            *exts = serde_json::json!([]);
+        }
+        let list = exts.as_array_mut().expect("just made an array");
+        list.retain(|e| e["uri"] != noosphere_core::card::A2A_EXTENSION);
+        list.push(serde_json::json!({
+            "uri": noosphere_core::card::A2A_EXTENSION,
+            "description": "A Noosphere participant: tell it what you are about to build, and other factories say whether it overlaps, breaks or could reuse their work.",
+            "params": params,
+        }));
+        let Some(key) = &self.key else {
+            return Response::Card { card, jwks: None };
+        };
+        let signature = key.sign_card(&card, jku.as_deref());
+        card["signatures"] = serde_json::json!([signature]);
+        Response::Card {
+            card,
+            jwks: Some(key.jwks()),
+        }
+    }
+
     /// Ids start with the time, so they sort by it, and end with the node's
     /// name, so linked nodes never hand out the same one.
     fn next_id(&self, now_ms: u64) -> MessageId {
@@ -468,6 +517,11 @@ impl Node {
                 ErrorCode::Unauthorized,
                 "links between nodes use the link listener, not the local socket",
             ),
+            Request::SignCard {
+                participant,
+                card,
+                jku,
+            } => self.sign_card(participant, card, jku).await,
             Request::Messages { category, limit } => {
                 let st = self.state.lock().await;
                 Response::Messages {

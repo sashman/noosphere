@@ -204,11 +204,11 @@ pub fn matches(pattern: &str, name: &str) -> bool {
     true
 }
 
-fn is_me(id: &str, me: &str) -> bool {
+pub(crate) fn is_me(id: &str, me: &str) -> bool {
     id == me || id.rsplit('/').next() == Some(me)
 }
 
-fn to_me(e: &Envelope, me: &str) -> bool {
+pub(crate) fn to_me(e: &Envelope, me: &str) -> bool {
     matches!(&e.to, Recipient::Participant(p) if is_me(p.as_str(), me))
 }
 
@@ -311,7 +311,7 @@ pub fn judge(
     Decision::allow()
 }
 
-async fn recent(
+pub(crate) async fn recent(
     c: &mut noosphere_transport::Client<tokio::net::UnixStream>,
     category: &str,
 ) -> Result<Vec<Envelope>, String> {

@@ -956,14 +956,22 @@ async fn serve_http(
         hosts.push(addr.ip().to_string());
     }
     hosts.extend(allow_host);
+    let hosts_for_card = hosts.clone();
     let config = StreamableHttpServerConfig::default().with_allowed_hosts(hosts);
     let project = mesh.project.clone();
+    let a2a_dir = mesh.dir.clone();
     let service = StreamableHttpService::new(
         move || Ok(mesh.clone()),
         LocalSessionManager::default().into(),
         config,
     );
+    let bearer = token.is_some();
     let token = std::sync::Arc::new(token);
+    let a2a_project = project.clone();
+    let card_project = project.clone();
+    let card_hosts = std::sync::Arc::new(hosts_for_card.clone());
+    let jwks_project = project.clone();
+    let jwks_hosts = card_hosts.clone();
     let app = axum::Router::new()
         .nest_service("/mcp", service)
         .route(
@@ -981,6 +989,48 @@ async fn serve_http(
                 },
             ),
         )
+        .route(
+            "/a2a",
+            axum::routing::post(
+                move |headers: axum::http::HeaderMap,
+                      axum::Json(body): axum::Json<serde_json::Value>| {
+                    let project = a2a_project.clone();
+                    let dir = a2a_dir.clone();
+                    async move {
+                        let answer = match &project {
+                            Ok(p) => {
+                                let version =
+                                    headers.get("a2a-version").and_then(|v| v.to_str().ok());
+                                noosphere_client::a2a::Endpoint::new(p, &dir)
+                                    .handle(version, &body)
+                                    .await
+                            }
+                            Err(e) => serde_json::json!({
+                                "jsonrpc": "2.0", "id": body.get("id"),
+                                "error": {"code": -32603, "message": e},
+                            }),
+                        };
+                        let activated = headers
+                            .get("a2a-extensions")
+                            .and_then(|v| v.to_str().ok())
+                            .is_some_and(|v| {
+                                v.split(',')
+                                    .any(|u| u.trim() == noosphere_client::a2a::EXTENSION)
+                            });
+                        let mut response = axum::Json(answer).into_response();
+                        if activated {
+                            response.headers_mut().insert(
+                                "a2a-extensions",
+                                axum::http::HeaderValue::from_static(
+                                    noosphere_client::a2a::EXTENSION,
+                                ),
+                            );
+                        }
+                        response
+                    }
+                },
+            ),
+        )
         .layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
                 let token = token.clone();
@@ -993,15 +1043,104 @@ async fn serve_http(
                     next.run(req).await
                 }
             },
-        ));
+        ))
+        // The card is public, as A2A expects; it says how to authenticate.
+        .route(
+            "/.well-known/agent-card.json",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let project = card_project.clone();
+                let hosts = card_hosts.clone();
+                async move {
+                    let (project, url) = match card_url(&project, &headers, &hosts) {
+                        Ok(x) => x,
+                        Err(r) => return r,
+                    };
+                    match noosphere_client::a2a::signed_card(&project, &url, bearer).await {
+                        Ok((card, _)) => axum::Json(card).into_response(),
+                        Err(e) => (axum::http::StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/.well-known/jwks.json",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let project = jwks_project.clone();
+                let hosts = jwks_hosts.clone();
+                async move {
+                    let (project, url) = match card_url(&project, &headers, &hosts) {
+                        Ok(x) => x,
+                        Err(r) => return r,
+                    };
+                    match noosphere_client::a2a::signed_card(&project, &url, bearer).await {
+                        Ok((_, Some(jwks))) => axum::Json(jwks).into_response(),
+                        Ok((_, None)) => (
+                            axum::http::StatusCode::NOT_FOUND,
+                            "this node has no key: run `noosphere identity` and restart the node",
+                        )
+                            .into_response(),
+                        Err(e) => (axum::http::StatusCode::SERVICE_UNAVAILABLE, e).into_response(),
+                    }
+                }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    eprintln!("noosphere-mcp: serving MCP on http://{addr}/mcp and the gate on http://{addr}/gate");
+    eprintln!(
+        "noosphere-mcp: serving MCP on http://{addr}/mcp, the gate on http://{addr}/gate, and A2A on http://{addr}/a2a (card at /.well-known/agent-card.json)"
+    );
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
     Ok(())
+}
+
+/// The project and the JSON-RPC URL a card names: the `a2a.url` set in
+/// the project, or `http(s)://<Host>/a2a`, with the Host one this server
+/// accepts, so nobody can have the node sign a card naming another place.
+#[allow(clippy::result_large_err)]
+fn card_url(
+    project: &Result<ProjectConfig, String>,
+    headers: &axum::http::HeaderMap,
+    hosts: &[String],
+) -> Result<(ProjectConfig, String), axum::response::Response> {
+    let project = project
+        .clone()
+        .map_err(|e| (axum::http::StatusCode::SERVICE_UNAVAILABLE, e).into_response())?;
+    if let Some(url) = project.a2a.as_ref().and_then(|a| a.url.clone()) {
+        return Ok((project, url));
+    }
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    if !host_allowed(&host, hosts) {
+        return Err((
+            axum::http::StatusCode::MISDIRECTED_REQUEST,
+            "unknown Host: set a2a.url in .noosphere.json, or --allow-host",
+        )
+            .into_response());
+    }
+    let scheme = match headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+    {
+        Some("https") => "https",
+        _ => "http",
+    };
+    Ok((project, format!("{scheme}://{host}/a2a")))
+}
+
+/// Whether a Host header (with or without a port) names an allowed host.
+fn host_allowed(host: &str, hosts: &[String]) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or_default()
+    } else {
+        host.rsplit_once(':').map_or(host, |(h, _)| h)
+    };
+    !name.is_empty() && hosts.iter().any(|h| h.eq_ignore_ascii_case(name))
 }
 
 /// Whether the request carries `Authorization: Bearer <token>`, compared in
@@ -1030,6 +1169,20 @@ mod tests {
         assert!(bearer_matches(&h, "s3cret-token-0123"));
         assert!(!bearer_matches(&h, "s3cret-token-0124"));
         assert!(!bearer_matches(&h, "s3cret-token-012"));
+    }
+
+    #[test]
+    fn only_allowed_hosts_get_a_card() {
+        let hosts = vec![
+            "localhost".to_owned(),
+            "::1".to_owned(),
+            "mesh.example".to_owned(),
+        ];
+        assert!(host_allowed("localhost:8787", &hosts));
+        assert!(host_allowed("[::1]:8787", &hosts));
+        assert!(host_allowed("MESH.example", &hosts));
+        assert!(!host_allowed("evil.example:8787", &hosts));
+        assert!(!host_allowed("", &hosts));
     }
 
     #[test]

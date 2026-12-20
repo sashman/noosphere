@@ -40,6 +40,18 @@ Built and tested with each framework's run loop and a scripted model
 - [ ] Restore a saved OpenAI run state from a string in a new process, not
       only serialize it.
 
+## A2A endpoint (`/a2a` on `noosphere-mcp --listen`)
+
+Built and tested with the A2A Python SDK against a scratch node (DESIGN.md,
+Pattern 6; `docs/a2a.md`). Left:
+
+- [ ] A peer built on a framework's own A2A support (Google ADK, Microsoft
+      Agent Framework) announcing work from a real model.
+- [ ] Two nodes: a card served on one, checked with `noosphere card` on the
+      other, findings crossing the link.
+- [ ] Push notifications or streaming, so a peer hears findings without
+      polling `GetTask`.
+
 ## GitHub and Linear together
 
 - [ ] A judge for hosted factories: something that reads other factories'

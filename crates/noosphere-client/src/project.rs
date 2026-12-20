@@ -67,6 +67,10 @@ pub struct ProjectConfig {
     /// (`noosphere gate`, and `/gate` on `noosphere-mcp --listen`).
     #[serde(default)]
     pub gate: Option<crate::gate::GateConfig>,
+    /// How the A2A endpoint on `noosphere-mcp --listen` speaks for this
+    /// participant.
+    #[serde(default)]
+    pub a2a: Option<crate::a2a::A2aConfig>,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

@@ -2,6 +2,7 @@
 //! server: finding a participant's config, talking to the node, and turning
 //! delivered messages into text for an agent session.
 
+pub mod a2a;
 pub mod beads;
 pub mod claude_tasks;
 pub mod format;

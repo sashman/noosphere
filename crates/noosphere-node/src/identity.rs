@@ -15,6 +15,7 @@ use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD as B64;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use noosphere_core::Envelope;
 
@@ -83,6 +84,88 @@ impl NodeKey {
     pub fn sign_envelope(&self, envelope: &Envelope) -> String {
         self.sign(&envelope_bytes(envelope))
     }
+
+    /// The key's id in a JWS: the public key itself, base64url.
+    pub fn kid(&self) -> String {
+        B64URL.encode(self.signing.verifying_key().to_bytes())
+    }
+
+    /// Signs an A2A Agent Card: a detached JWS (EdDSA) over the card's
+    /// canonical payload, as an `AgentCardSignature` with `protected` and
+    /// `signature`. `jku` says where the key can be fetched as a JWK set.
+    ///
+    /// What is signed starts with base64url text, so it can never be taken
+    /// for an envelope or a link handshake, which start with `noosphere-`.
+    pub fn sign_card(&self, card: &serde_json::Value, jku: Option<&str>) -> serde_json::Value {
+        let mut header = serde_json::json!({"alg": "EdDSA", "typ": "JOSE", "kid": self.kid()});
+        if let Some(u) = jku {
+            header["jku"] = u.into();
+        }
+        let protected = B64URL.encode(header.to_string());
+        let input = format!(
+            "{protected}.{}",
+            B64URL.encode(noosphere_core::card::payload(card))
+        );
+        let signature = B64URL.encode(self.signing.sign(input.as_bytes()).to_bytes());
+        serde_json::json!({"protected": protected, "signature": signature})
+    }
+
+    /// The key as a JWK set, for a card's `jku`.
+    pub fn jwks(&self) -> serde_json::Value {
+        serde_json::json!({"keys": [{
+            "kty": "OKP", "crv": "Ed25519", "x": self.kid(),
+            "kid": self.kid(), "use": "sig", "alg": "EdDSA"
+        }]})
+    }
+}
+
+/// Checks an A2A Agent Card's signatures. Returns the key, as a trust list
+/// writes it, of each EdDSA signature that holds, whose key id is the key
+/// itself (as a node signs). Whether that key is trusted, and whether it is
+/// the key the card's Noosphere extension names, is for the caller to say.
+pub fn card_signers(card: &serde_json::Value) -> Vec<String> {
+    let payload = B64URL.encode(noosphere_core::card::payload(card));
+    let mut keys = Vec::new();
+    for sig in card["signatures"].as_array().into_iter().flatten() {
+        let (Some(protected), Some(signature)) =
+            (sig["protected"].as_str(), sig["signature"].as_str())
+        else {
+            continue;
+        };
+        let Some(header) = B64URL
+            .decode(protected)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        else {
+            continue;
+        };
+        if header["alg"] != "EdDSA" {
+            continue;
+        }
+        let Some(key) = header["kid"]
+            .as_str()
+            .and_then(|k| B64URL.decode(k).ok())
+            .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+        else {
+            continue;
+        };
+        let Some(sig) = B64URL
+            .decode(signature)
+            .ok()
+            .and_then(|b| <[u8; 64]>::try_from(b).ok())
+        else {
+            continue;
+        };
+        let input = format!("{protected}.{payload}");
+        if key
+            .verify(input.as_bytes(), &Signature::from_bytes(&sig))
+            .is_ok()
+        {
+            keys.push(B64.encode(key.to_bytes()));
+        }
+    }
+    keys
 }
 
 #[cfg(unix)]
@@ -321,6 +404,20 @@ pub fn dial_message(accepting_nonce: &str, calling: &str, accepting: &str) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signed_card_checks_out_and_a_changed_one_does_not() {
+        let key = NodeKey::generate();
+        let mut card = serde_json::json!({"name": "dan", "skills": [{"id": "announce"}]});
+        let sig = key.sign_card(&card, Some("http://x/.well-known/jwks.json"));
+        card["signatures"] = serde_json::json!([sig]);
+        assert_eq!(card_signers(&card), vec![key.public()]);
+        // Empty values and key order do not change what is signed.
+        card["description"] = "".into();
+        assert_eq!(card_signers(&card), vec![key.public()]);
+        card["name"] = "eve".into();
+        assert!(card_signers(&card).is_empty());
+    }
     use noosphere_core::{Header, Intent, MessageId, ParticipantId, Recipient};
 
     fn envelope(plan: &str) -> Envelope {

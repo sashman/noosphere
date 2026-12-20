@@ -116,6 +116,17 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<Cursor>,
     },
+    /// Signs an A2A Agent Card for a participant joined here, with this
+    /// node's key (DESIGN.md, Pattern 6). The node writes the card's
+    /// Noosphere extension itself: the participant as other machines know
+    /// it (`person/node/id`) and this node's key. `jku` goes in the
+    /// signature's header. Answered with [`Response::Card`].
+    SignCard {
+        participant: ParticipantId,
+        card: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jku: Option<String>,
+    },
     /// Lists recent envelopes for inspection, newest first.
     Messages {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,6 +249,14 @@ pub enum Response {
     },
     Messages {
         items: Vec<Logged>,
+    },
+    /// Answers `sign-card`: the card as signed, and the key as a JWK set
+    /// for serving at the signature's `jku`. A node with no key returns the
+    /// card unsigned, with no key set.
+    Card {
+        card: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jwks: Option<serde_json::Value>,
     },
     /// Answers `hello`: this node's name and public key, its signature
     /// over the caller's nonce, and a nonce for the caller to sign.
