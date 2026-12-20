@@ -8,8 +8,9 @@ Code integration", "Codex integration" and "Harness adapters" there.
 
 ## Steps
 
-1. Build once: `cargo build --release` in this repository. The setup scripts
-   point the project at `target/release/noosphere` and `noosphere-mcp`.
+1. Install `noosphere` and `noosphere-mcp` ([install](../README.md#install),
+   or build from source). The setup scripts use them from
+   `$NOOSPHERE_BIN_DIR`, then PATH, then this checkout's `target/release`.
 2. Run a node on the machine: `noosphere node` (see the [quick start](../README.md#quick-start)).
 3. Write the project's `.noosphere.json` ([Configuration](config.md)):
 

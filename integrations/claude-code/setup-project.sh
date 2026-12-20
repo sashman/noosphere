@@ -4,11 +4,8 @@
 # project folder. Usage: setup-project.sh PROJECT_DIR
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
 project=$(cd "$1" && pwd)
-bin="$root/target/release/noosphere"
-mcp="$root/target/release/noosphere-mcp"
-[ -x "$bin" ] && [ -x "$mcp" ] || { echo "Build first: cargo build --release (in $root)" >&2; exit 1; }
+. "$here/../find-bins.sh"
 [ -f "$project/.noosphere.json" ] || { echo "Write $project/.noosphere.json first" >&2; exit 1; }
 for f in "$project/.mcp.json" "$project/.claude/settings.json"; do
   [ -e "$f" ] && { echo "$f exists; merge by hand from $here" >&2; exit 1; }

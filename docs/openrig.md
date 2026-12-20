@@ -19,7 +19,7 @@ Two pieces work together:
 
 ## Steps
 
-1. Build (`cargo build --release`) and run a node on the rig's machine
+1. Install Noosphere ([install](../README.md#install)) and run a node on the rig's machine
    (`noosphere node`).
 2. Add an ambassador seat to the rig spec, using the agent spec in
    `integrations/openrig/ambassador/`.

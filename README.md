@@ -27,9 +27,26 @@ however many agents it has.
 
 ## Quick start
 
-### Build
+### Install
 
-Needs a Rust toolchain (the version is pinned in `rust-toolchain.toml`).
+On Linux (x86_64, arm64; static builds that run on any distribution) or macOS
+(Apple silicon, Intel):
+
+```sh
+curl -fsSL https://github.com/sashman/noosphere/releases/latest/download/install.sh | sh
+```
+
+This puts `noosphere` and `noosphere-mcp` in `~/.local/bin` and the setup
+scripts in `~/.local/share/noosphere/integrations`. It checks the download
+against the release's `SHA256SUMS`, and, when `gh` is signed in, checks with
+`gh attestation verify` that the release workflow built it from this
+repository. `--version`, `--bin-dir`, `--share-dir` and `--attestation
+auto|require|skip` change that (`sh install.sh --help`). Run it again to
+upgrade; a running node keeps the old version until it restarts. Windows
+works through WSL.
+
+Or build from source, with a Rust toolchain (the version is pinned in
+`rust-toolchain.toml`):
 
 ```sh
 git clone https://github.com/sashman/noosphere && cd noosphere
@@ -37,8 +54,14 @@ cargo build --release
 export PATH="$PWD/target/release:$PATH"   # noosphere and noosphere-mcp
 ```
 
-The setup scripts in `integrations/` point projects at `target/release`, so
-keep the checkout where it is.
+The setup scripts in `integrations/` use `noosphere` and `noosphere-mcp` from
+`$NOOSPHERE_BIN_DIR`, then from PATH, then from the checkout's
+`target/release`, and write those paths into the project.
+
+A release is made by pushing a tag `v<version>` that matches the version in
+`Cargo.toml`; `.github/workflows/release.yml` builds the archives, checksums
+and attestations. Running that workflow by hand is a dry run that keeps the
+archives as workflow artifacts.
 
 ### 1. One machine
 

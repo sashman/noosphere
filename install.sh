@@ -1,0 +1,106 @@
+#!/bin/sh
+# Installs Noosphere from a GitHub release: noosphere and noosphere-mcp into
+# ~/.local/bin, the integration setup scripts into
+# ~/.local/share/noosphere/integrations. Checks the archive's SHA-256
+# against the release's SHA256SUMS, and its build provenance with
+# `gh attestation verify` when gh is signed in. Writes nothing outside the
+# two install folders.
+#
+#   curl -fsSL https://github.com/sashman/noosphere/releases/latest/download/install.sh | sh
+#   sh install.sh --version v0.1.0 --bin-dir /usr/local/bin
+#
+# Every option also has an environment variable:
+#   --version V          NOOSPHERE_VERSION      default: the latest release
+#   --bin-dir DIR        NOOSPHERE_BIN_DIR      default: ~/.local/bin
+#   --share-dir DIR      NOOSPHERE_SHARE_DIR    default: $XDG_DATA_HOME/noosphere
+#   --attestation MODE   NOOSPHERE_ATTESTATION  auto (default), require or skip
+#   --from URL           NOOSPHERE_RELEASES_URL default: the GitHub releases page
+set -eu
+
+repo=sashman/noosphere
+version=${NOOSPHERE_VERSION:-latest}
+bin_dir=${NOOSPHERE_BIN_DIR:-$HOME/.local/bin}
+share_dir=${NOOSPHERE_SHARE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/noosphere}
+attestation=${NOOSPHERE_ATTESTATION:-auto}
+releases=${NOOSPHERE_RELEASES_URL:-https://github.com/$repo/releases}
+
+die() { echo "install.sh: $*" >&2; exit 1; }
+need_value() { [ $# -ge 2 ] || die "$1 needs a value"; }
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --version) need_value "$@"; version=$2; shift 2 ;;
+    --bin-dir) need_value "$@"; bin_dir=$2; shift 2 ;;
+    --share-dir) need_value "$@"; share_dir=$2; shift 2 ;;
+    --attestation) need_value "$@"; attestation=$2; shift 2 ;;
+    --from) need_value "$@"; releases=$2; shift 2 ;;
+    -h|--help) sed -n '2,17p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+done
+case $attestation in auto|require|skip) ;; *) die "--attestation is auto, require or skip" ;; esac
+case $version in latest|v*) ;; *) version=v$version ;; esac
+
+case $(uname -s) in
+  Linux) os=unknown-linux-musl ;;
+  Darwin) os=apple-darwin ;;
+  *) die "no build for $(uname -s); Noosphere runs on Linux and macOS (on Windows, use WSL)" ;;
+esac
+case $(uname -m) in
+  x86_64|amd64) arch=x86_64 ;;
+  aarch64|arm64) arch=aarch64 ;;
+  *) die "no build for $(uname -m); build from source instead (see README.md)" ;;
+esac
+target=$arch-$os
+asset=noosphere-$target.tar.gz
+if [ "$version" = latest ]; then base=$releases/latest/download
+else base=$releases/download/$version; fi
+
+if command -v curl >/dev/null 2>&1; then fetch() { curl -fsSL "$1" -o "$2"; }
+elif command -v wget >/dev/null 2>&1; then fetch() { wget -q "$1" -O "$2"; }
+else die "needs curl or wget"; fi
+if command -v sha256sum >/dev/null 2>&1; then sha256() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else die "needs sha256sum or shasum to check the download"; fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+echo "Downloading $asset ($version)"
+fetch "$base/$asset" "$tmp/$asset" || die "could not download $base/$asset"
+fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA256SUMS")
+[ -n "$want" ] || die "SHA256SUMS has no line for $asset"
+[ "$(sha256 "$tmp/$asset")" = "$want" ] || die "checksum mismatch for $asset; not installing"
+echo "Checksum OK"
+
+if [ "$attestation" != skip ]; then
+  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    gh attestation verify "$tmp/$asset" --repo "$repo" >/dev/null \
+      || die "build provenance did not verify for $asset; not installing"
+    echo "Build provenance OK (built by $repo's release workflow)"
+  elif [ "$attestation" = require ]; then
+    die "--attestation require needs gh, signed in (gh auth login)"
+  else
+    echo "Skipped the build-provenance check (needs gh, signed in); the checksum still matched"
+  fi
+fi
+
+tar -xzf "$tmp/$asset" -C "$tmp"
+src=$tmp/noosphere-$target
+[ -x "$src/noosphere" ] && [ -x "$src/noosphere-mcp" ] || die "the archive is missing its binaries"
+
+mkdir -p "$bin_dir" "$share_dir"
+for b in noosphere noosphere-mcp; do
+  # Copy then rename, so a running node keeps its old file until it restarts.
+  cp "$src/$b" "$bin_dir/.$b.new" && chmod 755 "$bin_dir/.$b.new" && mv -f "$bin_dir/.$b.new" "$bin_dir/$b"
+done
+rm -rf "$share_dir/integrations"
+cp -R "$src/integrations" "$share_dir/integrations"
+
+echo "Installed $("$bin_dir/noosphere" --version) to $bin_dir"
+echo "Setup scripts: $share_dir/integrations"
+case ":$PATH:" in
+  *":$bin_dir:"*) ;;
+  *) echo "Add $bin_dir to PATH, for example: export PATH=\"$bin_dir:\$PATH\"" ;;
+esac

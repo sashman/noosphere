@@ -6,10 +6,8 @@
 # "openrig" section, must exist first. Usage: setup-seat.sh SEAT_DIR
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
 seat=$(cd "$1" && pwd)
-mcp="$root/target/release/noosphere-mcp"
-[ -x "$mcp" ] || { echo "Build first: cargo build --release (in $root)" >&2; exit 1; }
+. "$here/../find-bins.sh"
 grep -q '"openrig"' "$seat/.noosphere.json" 2>/dev/null || {
   echo "Write $seat/.noosphere.json first, with an \"openrig\" section (rig, seat, human)" >&2; exit 1; }
 for f in "$seat/.mcp.json" "$seat/.claude/settings.json" "$seat/CLAUDE.md"; do

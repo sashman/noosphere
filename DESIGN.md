@@ -367,6 +367,8 @@ Rust from the start, modular enough that only the outer pieces know what environ
 | `noosphere-cli` | The `noosphere` command: the node, inspection, the headless ambassador, the hooks, and the adapters (`rig`, `beads`, `github`, `linear`, `devin`, `gate`, `card`, `observe`). |
 | `noosphere-client` | What the CLI and the MCP server share: config, talking to the node, formatting for a session, the work-queue driver and adapters. |
 
+Releases are binaries, so joining needs no Rust toolchain: a tag `v*` builds static Linux (x86_64, arm64) and macOS (arm64, x86_64) archives, each holding both commands and the setup scripts, with `SHA256SUMS` and GitHub build-provenance attestations. `install.sh` picks the archive, checks it, and installs to `~/.local/bin`; every choice it makes has a flag and an environment variable. Linux builds use musl so that one archive runs on every distribution. Every node runs one tagged version, which keeps an organisation's nodes speaking the same protocol.
+
 ## What the field tests taught
 
 Fourteen runs, from two sessions on one machine to four nodes across a container boundary (`FIELD-TESTS.md`).
@@ -387,6 +389,7 @@ Fourteen runs, from two sessions on one machine to four nodes across a container
 - The org observer, embedding similarity, and feedback tuning of the filters.
 - The observability layer's telling a sender who did not match, the `door` reports from adapters, an org console reachable from other machines (behind the organisation's sign-in), and the OpenTelemetry export (Observability).
 - Granting a peer authority to instruct.
+- A service unit the node installs for itself (systemd, launchd), a Homebrew tap, and signed and notarised macOS binaries.
 - Live tests with a GitHub App, a Linear workspace and a Devin organisation; a framework's own A2A agent and exporter; a cluster on Kubernetes.
 - Encrypting a fetched plan for the node that asked; intents that expire for their receivers; routing by topic at the org node.
 
