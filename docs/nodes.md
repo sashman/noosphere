@@ -108,3 +108,6 @@ On each node, `noosphere participants` lists the participants of linked nodes
 with their full names within about five seconds of linking. Then run the
 checks in the [guide index](README.md#check-it-works), with the probe on a
 different machine from the factory.
+
+For a first run with an org node and two laptops, step by step, see the
+[field test](field-test.md).

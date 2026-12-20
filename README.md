@@ -58,10 +58,14 @@ The setup scripts in `integrations/` use `noosphere` and `noosphere-mcp` from
 `$NOOSPHERE_BIN_DIR`, then from PATH, then from the checkout's
 `target/release`, and write those paths into the project.
 
-A release is made by pushing a tag `v<version>` that matches the version in
-`Cargo.toml`; `.github/workflows/release.yml` builds the archives, checksums
-and attestations. Running that workflow by hand is a dry run that keeps the
-archives as workflow artifacts.
+To make a release, run `scripts/release.sh patch` (or `minor`, `major`, or a
+version such as `0.2.0-rc.1`; a hyphen makes a pre-release). On a clean,
+up-to-date main it sets the version in `Cargo.toml` and `Cargo.lock`, runs
+the checks, commits, tags `v<version>`, and asks before pushing.
+`--dry-run`, `--no-push`, `--skip-checks` and `--yes` change that. The pushed
+tag starts `.github/workflows/release.yml`, which builds the archives,
+checksums and attestations and creates the GitHub release. Running that
+workflow by hand is a dry run that keeps the archives as workflow artifacts.
 
 ### 1. One machine
 
