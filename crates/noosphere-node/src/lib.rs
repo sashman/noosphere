@@ -34,6 +34,8 @@ use store::{MemoryStore, Store};
 pub const MAX_HELD: usize = 1_000;
 /// How many of a participant's own recent envelopes make up its profile.
 const PROFILE_DEPTH: usize = 50;
+/// How long an observation of a participant's work counts in its profile.
+const OBSERVED_FOR_MS: u64 = 24 * 3_600_000;
 const HOUR_MS: u64 = 3_600_000;
 /// How long an ambassador counts as present after it last stopped
 /// collecting: long enough to cover one slow answer between collections.
@@ -403,6 +405,49 @@ impl Node {
         }
     }
 
+    /// Keeps an observation of a participant's work for the relevance
+    /// check, without delivering it.
+    async fn observe(&self, participant: ParticipantId, mut body: serde_json::Value) -> Response {
+        let category =
+            noosphere_core::CategoryId::new(defaults::IN_FLIGHT).expect("a valid category");
+        body["observed"] = true.into();
+        if let Err(e) = check_body(&category, &body) {
+            return Response::error(
+                ErrorCode::BadRequest,
+                format!("an observation is in-flight work: {e}"),
+            );
+        }
+        let now = self.clock.now_ms();
+        let mut st = self.state.lock().await;
+        match st.members.get(&participant) {
+            None => return not_joined(&participant),
+            Some(m) if !m.config.participate => {
+                return Response::error(
+                    ErrorCode::NotParticipating,
+                    format!("{participant} has joined but not opted in"),
+                );
+            }
+            Some(_) => {}
+        }
+        let envelope = Envelope {
+            id: self.next_id(now),
+            from: participant.clone(),
+            to: Recipient::Participant(participant),
+            category,
+            concerns: vec![],
+            in_reply_to: None,
+            sent_at_ms: now,
+            body,
+        };
+        let id = envelope.id.clone();
+        st.store.append(envelope);
+        tracing::info!(%id, "observed");
+        Response::Published {
+            id,
+            delivered_to: 0,
+        }
+    }
+
     /// Signs a participant's A2A card after writing in who it is and
     /// which key signs for it.
     async fn sign_card(
@@ -522,6 +567,7 @@ impl Node {
                 card,
                 jku,
             } => self.sign_card(participant, card, jku).await,
+            Request::Observe { participant, body } => self.observe(participant, body).await,
             Request::Messages { category, limit } => {
                 let st = self.state.lock().await;
                 Response::Messages {
@@ -815,7 +861,7 @@ impl Node {
         &self,
         st: &State,
         envelope: &Envelope,
-        _now: u64,
+        now: u64,
     ) -> Result<Vec<(ParticipantId, Delivered)>, Response> {
         let def = self.registry.get(&envelope.category);
         let checked = def.is_none_or(|d| d.relevance_checked);
@@ -844,7 +890,15 @@ impl Node {
                         continue;
                     }
                     let published = st.store.published_by(id, PROFILE_DEPTH);
-                    let refs: Vec<&Envelope> = published.iter().collect();
+                    // Observations say what a factory was doing, so they
+                    // stop counting once they are a day old.
+                    let refs: Vec<&Envelope> = published
+                        .iter()
+                        .filter(|e| {
+                            e.body.get("observed") != Some(&serde_json::Value::Bool(true))
+                                || now.saturating_sub(e.sent_at_ms) <= OBSERVED_FOR_MS
+                        })
+                        .collect();
                     let profile = Profile {
                         presence: &m.presence,
                         published: &refs,

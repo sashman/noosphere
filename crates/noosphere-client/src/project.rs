@@ -71,6 +71,9 @@ pub struct ProjectConfig {
     /// participant.
     #[serde(default)]
     pub a2a: Option<crate::a2a::A2aConfig>,
+    /// How `noosphere observe` reads this factory's telemetry.
+    #[serde(default)]
+    pub observe: Option<crate::observe::ObserveConfig>,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

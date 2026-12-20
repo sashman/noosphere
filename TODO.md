@@ -52,6 +52,18 @@ Pattern 6; `docs/a2a.md`). Left:
 - [ ] Push notifications or streaming, so a peer hears findings without
       polling `GetTask`.
 
+## Observer (`noosphere observe`)
+
+Built and tested with a real headless Claude Code run, recorded spans and a
+CloudEvent (DESIGN.md, Pattern 7; `docs/observe.md`). Left:
+
+- [ ] OTLP's protobuf encoding, the default for most exporters (JSON only
+      now).
+- [ ] A framework's own exporter (OpenAI Agents SDK, LangGraph through
+      OpenInference or OpenLLMetry) and Codex, to see what paths they carry.
+- [ ] The org observer: a participant that records findings across the org
+      and catches the third factory planning the same thing.
+
 ## GitHub and Linear together
 
 - [ ] A judge for hosted factories: something that reads other factories'

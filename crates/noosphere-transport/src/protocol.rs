@@ -116,6 +116,15 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after: Option<Cursor>,
     },
+    /// Records what a participant was seen working on, inferred from its
+    /// factory's telemetry (DESIGN.md, Pattern 7). The node keeps it as
+    /// in-flight work published by the participant, for the relevance check
+    /// to match others' intents against, and delivers it to nobody.
+    /// Answered with [`Response::Published`], reaching 0.
+    Observe {
+        participant: ParticipantId,
+        body: serde_json::Value,
+    },
     /// Signs an A2A Agent Card for a participant joined here, with this
     /// node's key (DESIGN.md, Pattern 6). The node writes the card's
     /// Noosphere extension itself: the participant as other machines know

@@ -469,6 +469,7 @@ mod tests {
                 repo: Some("github.com/alice/retry".into()),
                 paths: vec![],
                 intent: None,
+                ..Default::default()
             },
             &[],
         );
@@ -533,6 +534,7 @@ mod tests {
                 repo: None,
                 paths: vec![],
                 intent: None,
+                ..Default::default()
             },
             &[],
         );

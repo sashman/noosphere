@@ -821,7 +821,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><span class="n">4</span><strong>Git-host app</strong><span>Built as a GitHub App: work assigned to an agent is announced, answers are posted on the issue, and a check run can hold a pull request. Next: GitLab.</span><span class="led">Widest reach, latest view; blocks only at merge, and only if the org requires the check.</span></li>
     <li><span class="n">5</span><strong>Gate shim</strong><span>Built for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph: a framework's check before an agent acts, with one set of answers: allow, deny, ask, defer. Next: changing the call.</span><span class="led">The only one that blocks without a person, because the factory installs it.</span></li>
     <li><span class="n">6</span><strong>A2A peer</strong><span>Built: a factory that speaks A2A talks to one endpoint. Its intents are tasks whose findings come back as artifacts. Its Agent Card is signed by the node's key, so peers check it against their trust lists. Next: push notifications.</span><span class="led">Neither A2A nor MCP covers presence, topics, trust or intents: Noosphere declares them as an extension.</span></li>
-    <li><span class="n">7</span><strong>Observer</strong><span>OpenTelemetry spans and CloudEvents, after the fact.</span><span class="led">Feeds relevance; never holds.</span></li>
+    <li><span class="n">7</span><strong>Observer</strong><span>Built: a factory's OpenTelemetry and CloudEvents, after the fact, reduced to the repository and folders it worked in. Kept for a day, so intents touching the same place reach a factory that never announced. Next: protobuf OTLP.</span><span class="led">Feeds relevance; never holds, and keeps no prompts or code.</span></li>
   </ol>
   <p><strong>Work events assume no workflow.</strong> Tickets, branches and pull requests are one way of working, not the protocol's. An adapter reports what the work touches, which is all the mesh matches on, and at most a coarse hint of how far along it is: planned, active, changed, proposed, landed, withdrawn, or any other word, in no fixed order and all optional. The factory's own event and items travel with it, namespaced, so a finding can name the ticket or work item its human knows. The hint may make a finding louder or quieter; it never decides whether two pieces of work relate. OpenRig now runs behind this work-queue interface, holding new work by default or only annotating it, as configured.</p>
   <p><strong>Prior art: Gas Town's Wasteland.</strong> Factories fork a shared DoltHub database to post, claim and complete work, and a maintainer's merge decides. It has no coordination before building, unsigned identity and trust levels never enforced, and nearly all its work items are imported GitHub pull requests; it stalled in mid-2026. Worth taking: findings with confidence and evidence, and no rating your own work. Worth avoiding: one party everything waits on, optional signatures, padded numbers. No peer link; at most a read-only adapter, last.</p>
@@ -1084,6 +1084,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>A GitHub App and a Linear agent for hosted factories. Work given to an agent is announced, and what comes back is posted on the issue. They annotate by default.</li>
         <li>Gate shims for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph: a consequential tool call waits for a person while a finding from the mesh is unanswered.</li>
         <li>An A2A endpoint with a signed Agent Card: a factory that speaks A2A announces work as a task and reads findings as its artifacts.</li>
+        <li>An observer of a factory's telemetry: what it was seen working on feeds the relevance check, so other factories' intents reach it though it never announced.</li>
       </ul>
     </div>
     <div>
@@ -1092,7 +1093,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <ul>
         <li>An OpenRig human address per person, not per machine; a rig on a remote OpenRig host.</li>
         <li>Cursor and pi adapters; opencode as an ambassador engine.</li>
-        <li>More factories joining at the seams they already have: an observer of what they did.</li>
+        <li>Vendor session adapters, once their APIs leave preview.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
         <li>The org node in a cluster: several copies sharing what they hold.</li>

@@ -119,6 +119,7 @@ async fn alice_and_bob() {
                 repo: Some("github.com/alice/retry".into()),
                 paths: vec!["src".into()],
                 intent: None,
+                ..Default::default()
             },
             None,
         ),
@@ -137,6 +138,7 @@ async fn alice_and_bob() {
                 repo: Some("github.com/carol/web".into()),
                 paths: vec![],
                 intent: None,
+                ..Default::default()
             },
             None,
         ),
@@ -643,4 +645,97 @@ async fn a_closed_wait_collects_nothing() {
     let mut again = Client::connect(&dialer).await.unwrap();
     let items = inbox(&mut again, "alice", 1_000, None).await;
     assert_eq!(items.len(), 1, "{items:?}");
+}
+
+/// What a factory was seen doing feeds the relevance check: an intent that
+/// touches it reaches the factory, though it never announced anything. The
+/// observation itself reaches nobody, and stops counting after a day.
+#[tokio::test]
+async fn observed_work_feeds_the_relevance_check() {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    let clock = Arc::new(ManualClock(1_000_000.into()));
+    let (dialer, acceptor) = memory::pair();
+    tokio::spawn(serve(
+        Node::builder().clock(clock.clone()).build(),
+        acceptor,
+    ));
+    let mut fac = join(&dialer, "fac", true).await;
+    let mut bob = join(&dialer, "bob", true).await;
+    let intent = |summary: &str| Intent {
+        summary: summary.into(),
+        repo: Some("github.com/acme/payments".into()),
+        paths: vec!["src/refunds/api.rs".into()],
+        ..Default::default()
+    };
+
+    // Before anything is observed, fac says nothing that matches.
+    let (_, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &intent("Partial refunds"), None),
+    )
+    .await;
+    assert_eq!(n, 0);
+
+    let seen = InFlight {
+        summary: "Observed: edited 3 files in src/refunds".into(),
+        repo: Some("https://github.com/acme/payments.git".into()),
+        paths: vec!["src/refunds".into()],
+        ..Default::default()
+    };
+    let r = fac
+        .request(Request::Observe {
+            participant: pid("fac"),
+            body: serde_json::to_value(&seen).unwrap(),
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            r,
+            Response::Published {
+                delivered_to: 0,
+                ..
+            }
+        ),
+        "{r:?}"
+    );
+    assert!(inbox(&mut bob, "bob", 0, None).await.is_empty());
+    assert!(inbox(&mut fac, "fac", 0, None).await.is_empty());
+
+    let (_, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &intent("Refund reasons"), None),
+    )
+    .await;
+    assert_eq!(n, 1);
+    let got = inbox(&mut fac, "fac", 0, None).await;
+    assert_eq!(got.len(), 1);
+    assert!(
+        got[0]
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("paths overlap")),
+        "{:?}",
+        got[0].reasons
+    );
+
+    // A day later the observation no longer counts.
+    clock.0.fetch_add(24 * 3_600_000 + 1, Ordering::SeqCst);
+    let (_, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &intent("Refund webhooks"), None),
+    )
+    .await;
+    assert_eq!(n, 0);
+
+    // Someone who has not joined cannot be observed.
+    let r = fac
+        .request(Request::Observe {
+            participant: pid("nobody"),
+            body: serde_json::to_value(&seen).unwrap(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(r, Response::Error { .. }), "{r:?}");
 }

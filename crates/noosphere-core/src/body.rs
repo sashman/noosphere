@@ -83,7 +83,7 @@ impl Body for Intent {
 }
 
 /// What a participant is working on now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InFlight {
     pub summary: String,
     #[serde(default)]
@@ -93,6 +93,13 @@ pub struct InFlight {
     /// The intent this work came from, if it was published.
     #[serde(default)]
     pub intent: Option<MessageId>,
+    /// Short terms for what the work touches, as in an intent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
+    /// Inferred from what the factory did (its telemetry), not said by it.
+    /// The node keeps an observation for the relevance check for a day.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub observed: bool,
 }
 
 impl Body for InFlight {

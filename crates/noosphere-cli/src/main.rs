@@ -6,6 +6,7 @@ mod beads;
 mod factory;
 mod hook;
 mod hosted;
+mod observe;
 mod rig;
 
 use std::path::PathBuf;
@@ -202,6 +203,12 @@ enum Command {
     /// the webhook secret in $NOOSPHERE_LINEAR_WEBHOOK_SECRET. Runs until
     /// stopped.
     Linear,
+    /// Receives this factory's telemetry (OpenTelemetry over OTLP/HTTP as
+    /// JSON, and CloudEvents) and tells the node every few minutes which
+    /// repository and folders the factory was seen working in, so other
+    /// factories' intents that touch them reach it. Settings in an
+    /// "observe" section of .noosphere.json. Runs until stopped.
+    Observe,
     /// Answers a framework's check before a tool call: reads one JSON
     /// request on stdin (`{"tool", "args"}`, or `{"op": "answer",
     /// "findings", "approved"}`) and prints the answer. What the shims in
@@ -299,6 +306,10 @@ async fn main() -> Result<()> {
         Command::Github => {
             let (file, project) = cli.project_found()?;
             return hosted::github(file, project).await;
+        }
+        Command::Observe => {
+            let (file, project) = cli.project_found()?;
+            return observe::run(file, project).await;
         }
         Command::Linear => {
             let (file, project) = cli.project_found()?;
@@ -492,6 +503,7 @@ async fn main() -> Result<()> {
         | Command::Beads
         | Command::Github
         | Command::Linear
+        | Command::Observe
         | Command::Gate => unreachable!(),
     }
     Ok(())

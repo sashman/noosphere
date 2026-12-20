@@ -302,6 +302,7 @@ async fn an_overlap_is_caught_across_two_nodes() {
                 repo: Some("github.com/alice/retry".into()),
                 paths: vec!["src".into()],
                 intent: None,
+                ..Default::default()
             },
             None,
         ),

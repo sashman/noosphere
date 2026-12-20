@@ -10,6 +10,7 @@ pub mod gate;
 pub mod github;
 pub mod hosted;
 pub mod linear;
+pub mod observe;
 pub mod openrig;
 pub mod project;
 pub mod queue;
@@ -229,6 +230,24 @@ impl Connection {
         reply_to: Option<MessageId>,
     ) -> Result<Vec<Delivered>, ClientError> {
         self.inbox_request(seat, wait_ms, reply_to, false).await
+    }
+
+    /// Hands the node what the participant was seen working on (DESIGN.md,
+    /// Pattern 7), for its relevance check; delivered to nobody.
+    pub async fn observe(
+        &mut self,
+        seen: &noosphere_core::InFlight,
+    ) -> Result<MessageId, ClientError> {
+        match self
+            .call(Request::Observe {
+                participant: self.me.clone(),
+                body: serde_json::to_value(seen).expect("bodies serialize"),
+            })
+            .await?
+        {
+            Response::Published { id, .. } => Ok(id),
+            other => Err(ClientError::Unexpected(Box::new(other))),
+        }
     }
 
     /// Waits up to `wait_ms` for something the session would collect, and
