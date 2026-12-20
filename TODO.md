@@ -49,8 +49,7 @@ Pattern 6; `docs/a2a.md`). Left:
       Agent Framework) announcing work from a real model.
 - [ ] Two nodes: a card served on one, checked with `noosphere card` on the
       other, findings crossing the link.
-- [ ] Push notifications or streaming, so a peer hears findings without
-      polling `GetTask`.
+- [ ] Streaming (`SendStreamingMessage`); push notifications are built.
 
 ## Observer (`noosphere observe`)
 

@@ -967,7 +967,19 @@ async fn serve_http(
     );
     let bearer = token.is_some();
     let token = std::sync::Arc::new(token);
-    let a2a_project = project.clone();
+    let endpoint = std::sync::Arc::new(
+        project
+            .clone()
+            .map(|p| noosphere_client::a2a::Endpoint::new(p, &a2a_dir)),
+    );
+    {
+        let endpoint = endpoint.clone();
+        tokio::spawn(async move {
+            if let Ok(e) = &*endpoint {
+                e.push_forever().await;
+            }
+        });
+    }
     let card_project = project.clone();
     let card_hosts = std::sync::Arc::new(hosts_for_card.clone());
     let jwks_project = project.clone();
@@ -994,16 +1006,13 @@ async fn serve_http(
             axum::routing::post(
                 move |headers: axum::http::HeaderMap,
                       axum::Json(body): axum::Json<serde_json::Value>| {
-                    let project = a2a_project.clone();
-                    let dir = a2a_dir.clone();
+                    let endpoint = endpoint.clone();
                     async move {
-                        let answer = match &project {
-                            Ok(p) => {
+                        let answer = match &*endpoint {
+                            Ok(e) => {
                                 let version =
                                     headers.get("a2a-version").and_then(|v| v.to_str().ok());
-                                noosphere_client::a2a::Endpoint::new(p, &dir)
-                                    .handle(version, &body)
-                                    .await
+                                e.handle(version, &body).await
                             }
                             Err(e) => serde_json::json!({
                                 "jsonrpc": "2.0", "id": body.get("id"),

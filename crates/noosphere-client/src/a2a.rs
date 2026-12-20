@@ -66,6 +66,17 @@ pub struct A2aConfig {
     /// findings arrive as artifacts the peer reads with `GetTask`.
     #[serde(default)]
     pub wait_secs: u32,
+    /// The only hosts pushes may go to. Default: any host that a peer
+    /// holding the token names.
+    #[serde(default)]
+    pub push_hosts: Option<Vec<String>>,
+    /// How often to look for task changes to push, in seconds.
+    #[serde(default = "default_push_secs")]
+    pub push_every_secs: u32,
+}
+
+fn default_push_secs() -> u32 {
+    15
 }
 
 fn default_task_hours() -> u32 {
@@ -118,7 +129,7 @@ pub fn card(project: &ProjectConfig, url: &str, bearer: bool) -> Value {
             {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},
             {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "0.3"},
         ],
-        "capabilities": {},
+        "capabilities": {"pushNotifications": true},
         "defaultInputModes": modes,
         "defaultOutputModes": modes,
         "skills": [
@@ -505,6 +516,172 @@ enum Kept {
         task: Option<String>,
         reply: Option<Value>,
     },
+    /// Where to push a task's changes (kept as `push:<task>`), and what was
+    /// last pushed.
+    Push {
+        configs: Vec<Value>,
+        #[serde(default)]
+        sent: Option<String>,
+    },
+}
+
+/// The host a URL names, without port or brackets.
+fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let hostport = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let hostport = hostport.rsplit_once('@').map_or(hostport, |(_, h)| h);
+    if let Some(v6) = hostport.strip_prefix('[') {
+        return v6.split(']').next().unwrap_or_default();
+    }
+    hostport.split(':').next().unwrap_or_default()
+}
+
+impl Endpoint {
+    fn push_configs(&self, task: &str) -> Vec<Value> {
+        match self.kept.get(&format!("push:{task}")) {
+            Some(Kept::Push { configs, .. }) => configs,
+            _ => vec![],
+        }
+    }
+
+    fn push_sent(&self, task: &str) -> Option<String> {
+        match self.kept.get(&format!("push:{task}")) {
+            Some(Kept::Push { sent, .. }) => sent,
+            _ => None,
+        }
+    }
+
+    fn set_push(&self, task: &str, configs: Vec<Value>, sent: Option<String>) {
+        self.kept
+            .put(&format!("push:{task}"), Kept::Push { configs, sent });
+    }
+
+    /// Adds where to push a task's changes, and returns the config as kept.
+    fn push_add(&self, task: &str, mut config: Value) -> Result<Value, RpcError> {
+        let url = config["url"].as_str().unwrap_or_default();
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url_host(url).is_empty()
+        {
+            return Err(RpcError::invalid("a push config needs an http(s) url"));
+        }
+        if let Some(allowed) = &self.cfg.push_hosts {
+            let host = url_host(url);
+            if !allowed.iter().any(|a| a.eq_ignore_ascii_case(host)) {
+                return Err(RpcError::invalid(format!(
+                    "pushes go only to {} (a2a.push-hosts)",
+                    allowed.join(", ")
+                )));
+            }
+        }
+        if config["id"].as_str().is_none_or(str::is_empty) {
+            config["id"] = new_task_id().replacen("a2a-", "push-", 1).into();
+        }
+        config["taskId"] = task.into();
+        if let Some(m) = config.as_object_mut() {
+            m.remove("tenant");
+        }
+        let mut configs = self.push_configs(task);
+        configs.retain(|c| c["id"] != config["id"]);
+        configs.push(config.clone());
+        let sent = self.push_sent(task);
+        self.set_push(task, configs, sent);
+        Ok(config)
+    }
+
+    async fn push_create(&self, params: &Value) -> Result<Value, RpcError> {
+        let task = params["taskId"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| RpcError::invalid("params.taskId is required"))?
+            .to_owned();
+        // Only a task this participant has.
+        self.get_task(&task, false).await?;
+        self.push_add(&task, params.clone())
+    }
+
+    /// Runs [`Self::push_round`] every `push-every-secs`, for the server's life.
+    pub async fn push_forever(&self) {
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
+        let every = std::time::Duration::from_secs(u64::from(self.cfg.push_every_secs.max(1)));
+        loop {
+            tokio::time::sleep(every).await;
+            self.push_round(&http).await;
+        }
+    }
+
+    /// Pushes each task that changed since it was last pushed to the URLs
+    /// its peer gave, as `{"task": …}`. The server runs this every
+    /// `push-every-secs`. A task that has ended is pushed once more, then
+    /// its configs are dropped.
+    pub async fn push_round(&self, http: &reqwest::Client) {
+        for key in self.kept.keys_with_prefix("push:") {
+            let task = &key["push:".len()..];
+            let configs = self.push_configs(task);
+            if configs.is_empty() {
+                continue;
+            }
+            let Ok(t) = self.get_task(task, true).await else {
+                continue;
+            };
+            let state = t["status"]["state"].as_str().unwrap_or_default().to_owned();
+            let artifacts: Vec<&str> = t["artifacts"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x["artifactId"].as_str()).collect())
+                .unwrap_or_default();
+            let print = format!("{state}|{}", artifacts.join(","));
+            if self.push_sent(task).as_deref() == Some(print.as_str()) {
+                continue;
+            }
+            let mut delivered = false;
+            for c in &configs {
+                let Some(url) = c["url"].as_str() else {
+                    continue;
+                };
+                let mut req = http.post(url).json(&json!({"task": t}));
+                if let Some(tok) = c["token"].as_str().filter(|t| !t.is_empty()) {
+                    req = req.header("X-A2A-Notification-Token", tok);
+                }
+                let auth = &c["authentication"];
+                if let (Some(scheme), Some(cred)) =
+                    (auth["scheme"].as_str(), auth["credentials"].as_str())
+                {
+                    req = req.header("Authorization", format!("{scheme} {cred}"));
+                }
+                match req
+                    .send()
+                    .await
+                    .and_then(reqwest::Response::error_for_status)
+                {
+                    Ok(_) => delivered = true,
+                    Err(e) => eprintln!("noosphere-mcp: pushing task {task} to {url}: {e}"),
+                }
+            }
+            if delivered {
+                let ended = matches!(
+                    state.as_str(),
+                    "TASK_STATE_COMPLETED"
+                        | "TASK_STATE_CANCELED"
+                        | "TASK_STATE_FAILED"
+                        | "TASK_STATE_REJECTED"
+                );
+                self.set_push(task, if ended { vec![] } else { configs }, Some(print));
+            }
+        }
+    }
+}
+
+fn push_ids(params: &Value) -> Result<(String, String), RpcError> {
+    let s = |k: &str| {
+        params[k]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| RpcError::invalid(format!("params.{k} is required")))
+    };
+    Ok((s("taskId")?, s("id")?))
 }
 
 fn new_task_id() -> String {
@@ -768,18 +945,20 @@ impl RpcError {
 }
 
 /// The endpoint for one project.
-pub struct Endpoint<'a> {
-    pub project: &'a ProjectConfig,
+pub struct Endpoint {
+    pub project: ProjectConfig,
     kept: Targets<Kept>,
     cfg: A2aConfig,
 }
 
-impl<'a> Endpoint<'a> {
-    pub fn new(project: &'a ProjectConfig, dir: &Path) -> Self {
+impl Endpoint {
+    /// One endpoint for the server's life: what it keeps is shared by
+    /// every request, so concurrent requests do not overwrite each other.
+    pub fn new(project: ProjectConfig, dir: &Path) -> Self {
         Self {
-            project,
-            kept: Targets::load(dir, "a2a"),
             cfg: project.a2a.clone().unwrap_or_default(),
+            kept: Targets::load(dir, "a2a"),
+            project,
         }
     }
 
@@ -788,11 +967,11 @@ impl<'a> Endpoint<'a> {
     }
 
     async fn conn(&self) -> Result<(Connection, bool), RpcError> {
-        let mut conn = Connection::open(self.project)
+        let mut conn = Connection::open(&self.project)
             .await
             .map_err(|e| RpcError(-32603, format!("the mesh cannot be reached: {e}")))?;
         let resolved = conn
-            .join(self.project)
+            .join(&self.project)
             .await
             .map_err(|e| RpcError(-32603, e.to_string()))?;
         if !resolved.config.participate {
@@ -859,10 +1038,33 @@ impl<'a> Endpoint<'a> {
                     "streaming is not offered: poll GetTask for findings".into(),
                 ));
             }
+            "CreateTaskPushNotificationConfig" => self.push_create(params).await?,
+            "GetTaskPushNotificationConfig" => {
+                let (task, id) = push_ids(params)?;
+                self.push_configs(&task)
+                    .into_iter()
+                    .find(|c| c["id"] == id.as_str())
+                    .ok_or_else(|| RpcError::not_found(&format!("{task} push config {id}")))?
+            }
+            "ListTaskPushNotificationConfigs" => {
+                let task = params["taskId"]
+                    .as_str()
+                    .filter(|t| !t.is_empty())
+                    .ok_or_else(|| RpcError::invalid("params.taskId is required"))?;
+                json!({"configs": self.push_configs(task), "nextPageToken": ""})
+            }
+            "DeleteTaskPushNotificationConfig" => {
+                let (task, id) = push_ids(params)?;
+                let mut configs = self.push_configs(&task);
+                configs.retain(|c| c["id"] != id.as_str());
+                let sent = self.push_sent(&task);
+                self.set_push(&task, configs, sent);
+                json!({})
+            }
             m if m.contains("PushNotificationConfig") || m.contains("pushNotificationConfig") => {
                 return Err(RpcError(
                     -32003,
-                    "push notifications are not offered".into(),
+                    "push notifications are offered in A2A 1.0 only".into(),
                 ));
             }
             "GetExtendedAgentCard" | "agent/getAuthenticatedExtendedCard" => {
@@ -911,9 +1113,16 @@ impl<'a> Endpoint<'a> {
             Want::Inbox { wait_secs } => return self.inbox(wait_secs, context).await,
             Want::Send(s) => s,
         };
+        let push = config
+            .get("taskPushNotificationConfig")
+            .filter(|c| c.is_object())
+            .cloned();
         let (mut conn, ask) = self.conn().await?;
         if ask {
             let task = new_task_id();
+            if let Some(p) = &push {
+                self.push_add(&task, p.clone())?;
+            }
             let context = context.unwrap_or_else(|| task.clone());
             let kept = Kept::Pending {
                 context,
@@ -924,10 +1133,13 @@ impl<'a> Endpoint<'a> {
             self.remember(message_id, Some(task.clone()), None);
             return Ok(json!({"task": kept_task(&task, &kept)}));
         }
-        let (id, n) = publish(&mut conn, self.project, &send, context.as_deref())
+        let (id, n) = publish(&mut conn, &self.project, &send, context.as_deref())
             .await
             .map_err(|e| RpcError(-32603, e))?;
         if let Send::Intent(_) = send {
+            if let Some(p) = &push {
+                self.push_add(id.as_str(), p.clone())?;
+            }
             self.remember(message_id, Some(id.to_string()), None);
             if !immediate {
                 self.wait(&mut conn, &id, n).await;
@@ -991,7 +1203,7 @@ impl<'a> Endpoint<'a> {
                     return Ok(json!({"task": kept_task(task, &kept)}));
                 }
                 let (mut conn, _) = self.conn().await?;
-                let (id, n) = publish(&mut conn, self.project, &send, Some(context.as_str()))
+                let (id, n) = publish(&mut conn, &self.project, &send, Some(context.as_str()))
                     .await
                     .map_err(|e| RpcError(-32603, e))?;
                 if let Send::Intent(_) = send {
@@ -1027,7 +1239,7 @@ impl<'a> Endpoint<'a> {
             }
             _ => shown.to_owned(),
         };
-        let log = read_log(self.project)
+        let log = read_log(&self.project)
             .await
             .map_err(|e| RpcError(-32603, e))?;
         let e = log
@@ -1053,7 +1265,7 @@ impl<'a> Endpoint<'a> {
         );
         // What the task shows has been handed over: collect it, so the
         // inbox does not hand it over again.
-        if let Ok(mut conn) = Connection::open(self.project).await
+        if let Ok(mut conn) = Connection::open(&self.project).await
             && let Ok(id) = MessageId::new(intent.as_str())
         {
             let _ = conn.inbox(0, Some(id)).await;
@@ -1062,7 +1274,7 @@ impl<'a> Endpoint<'a> {
     }
 
     async fn list_tasks(&self, params: &Value) -> Result<Value, RpcError> {
-        let log = read_log(self.project)
+        let log = read_log(&self.project)
             .await
             .map_err(|e| RpcError(-32603, e))?;
         let now = now_ms();
@@ -1144,7 +1356,7 @@ impl<'a> Endpoint<'a> {
     /// Tells the mesh an intent's work is dropped: the same scope again,
     /// marked withdrawn, naming the intent.
     async fn withdraw(&self, intent: &str) -> Result<(), RpcError> {
-        let log = read_log(self.project)
+        let log = read_log(&self.project)
             .await
             .map_err(|e| RpcError(-32603, e))?;
         let Some(e) = log.intents.iter().find(|e| e.id.as_str() == intent) else {
@@ -1372,6 +1584,57 @@ mod tests {
         // checks the signature, except the empty scope list.
         let cleaned = noosphere_core::card::clean(&c).unwrap();
         assert_eq!(cleaned["skills"], c["skills"]);
+    }
+
+    #[test]
+    fn push_configs_are_kept_per_task_and_hosts_can_be_limited() {
+        assert_eq!(
+            url_host("https://user@hook.example:8443/p?q"),
+            "hook.example"
+        );
+        assert_eq!(url_host("http://[::1]:9/"), "::1");
+        let dir = tempfile::tempdir().unwrap();
+        let p: ProjectConfig = serde_json::from_value(json!({"participant": "dan"})).unwrap();
+        let e = Endpoint::new(p, dir.path());
+        let kept = e
+            .push_add(
+                "t1",
+                json!({"url": "https://hook.example/a", "token": "x", "tenant": "z"}),
+            )
+            .unwrap();
+        assert_eq!(kept["taskId"], "t1");
+        assert!(kept["id"].as_str().unwrap().starts_with("push-"));
+        assert!(kept.get("tenant").is_none());
+        // The same id replaces, another adds.
+        e.push_add(
+            "t1",
+            json!({"url": "https://hook.example/b", "id": kept["id"]}),
+        )
+        .unwrap();
+        e.push_add("t1", json!({"url": "https://other.example/", "id": "mine"}))
+            .unwrap();
+        let configs = e.push_configs("t1");
+        assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0]["url"], "https://hook.example/b");
+        assert!(e.push_configs("t2").is_empty());
+        assert!(
+            e.push_add("t1", json!({"url": "file:///etc/passwd"}))
+                .is_err()
+        );
+
+        let p: ProjectConfig = serde_json::from_value(
+            json!({"participant": "dan", "a2a": {"push-hosts": ["hook.example"]}}),
+        )
+        .unwrap();
+        let e = Endpoint::new(p, dir.path());
+        assert!(
+            e.push_add("t3", json!({"url": "https://hook.example/"}))
+                .is_ok()
+        );
+        let err = e
+            .push_add("t3", json!({"url": "https://169.254.169.254/"}))
+            .unwrap_err();
+        assert!(err.1.contains("hook.example"), "{}", err.1);
     }
 
     #[test]

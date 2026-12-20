@@ -100,6 +100,19 @@ impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
         }
     }
 
+    /// The handles that start with `prefix`.
+    pub fn keys_with_prefix(&self, prefix: &str) -> Vec<String> {
+        self.map
+            .lock()
+            .map(|m| {
+                m.keys()
+                    .filter(|k| k.starts_with(prefix))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn get(&self, handle: &str) -> Option<T> {
         self.map.lock().ok()?.get(handle).cloned()
     }

@@ -19,11 +19,29 @@ noosphere-mcp --project <folder> --listen 0.0.0.0:8787 --token-file <file> --all
   public, as A2A expects, and says how to authenticate.
 - `GET /.well-known/jwks.json`: the key that signs the card, as a JWK set.
 - `POST /a2a`: JSON-RPC, A2A 1.0 (`SendMessage`, `GetTask`, `ListTasks`,
-  `CancelTask`) and 0.3 (`message/send`, `tasks/get`, `tasks/cancel`).
-  Behind the bearer token when one is set, as `/mcp` is.
+  `CancelTask` and the four `TaskPushNotificationConfig` methods) and 0.3
+  (`message/send`, `tasks/get`, `tasks/cancel`). Behind the bearer token
+  when one is set, as `/mcp` is.
 
-Streaming and push notifications are not offered yet: a peer reads findings
-with `GetTask`.
+Streaming is not offered. A peer hears of findings by reading the task with
+`GetTask`, or by giving a URL to push to (below).
+
+## Push notifications
+
+A peer that gives a push config, in `SendMessage`'s
+`configuration.taskPushNotificationConfig` or with
+`CreateTaskPushNotificationConfig`, is sent the task, as `{"task": …}`,
+whenever its state or its artifacts change: once when it starts working,
+once per finding or answer, and once when it ends. After that last push the
+task's configs are dropped. Each push carries the config's `token` as
+`X-A2A-Notification-Token` and its `authentication` as `Authorization`.
+Nothing is pushed while the task is unchanged.
+
+The server looks for changes every `push-every-secs` (15 by default), so a
+finding reaches the peer within that. A push that fails is tried again at
+the next look. Only a peer holding the bearer token can give a URL, but the
+endpoint posts to whatever host it names; `push-hosts` limits that to a
+list. Push configs are for A2A 1.0 only.
 
 ## The card is signed by the node
 
@@ -137,7 +155,9 @@ An `a2a` section in `.noosphere.json`, all optional:
     "description": "Payments team's factory.",
     "task-hours": 24,
     "withdraw-on-cancel": true,
-    "wait-secs": 0
+    "wait-secs": 0,
+    "push-hosts": ["hooks.example.com"],
+    "push-every-secs": 15
   }
 }
 ```
@@ -152,9 +172,11 @@ An `a2a` section in `.noosphere.json`, all optional:
   returns. The default, 0, returns at once. A2A's blocking call waits for a
   task to finish, but an intent's task lasts as long as the work, and A2A
   clients time out within seconds.
+- `push-hosts`: the only hosts pushes may go to. Default: any.
+- `push-every-secs`: how often to look for task changes to push.
 
-The endpoint keeps what waits for approval, cancellations and the message
-ids it has handled in `.noosphere/a2a-targets.json`. Everything else is read
+The endpoint keeps what waits for approval, cancellations, push configs and
+the message ids it has handled in `.noosphere/a2a-targets.json`. Everything else is read
 from the node.
 
 ## Extension v1
