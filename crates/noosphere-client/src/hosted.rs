@@ -73,6 +73,7 @@ pub fn intent_of(work: &WorkEvent, repo: Option<&str>) -> Intent {
             .map(|d| d.chars().take(8000).collect()),
         topics: work.scope.topics.clone(),
         plan_withheld: false,
+        plan_private: false,
         progress: work.progress.clone(),
         refs: work.refs.clone(),
     }

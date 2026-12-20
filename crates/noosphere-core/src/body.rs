@@ -69,6 +69,11 @@ pub struct Intent {
     /// the plan back until a participant there matches.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_withheld: bool,
+    /// Set on the copy another machine receives when the sender never lets
+    /// a plan leave its machine (`share-plans: never`): there is nothing to
+    /// fetch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_private: bool,
     /// How far along the work is, if the sender says. A hint for how
     /// loudly to raise a finding, never for whether one applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -804,7 +804,7 @@ async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path, agent: Ag
     }
     let summary = summary_of(&plan);
     // Other machines match on the topics while the plan stays here.
-    let topics = if resolved.config.share_plans == SharePlans::OnMatch {
+    let topics = if resolved.config.share_plans != SharePlans::Full {
         noosphere_client::topics::topics_for(project.topics, &summary, &plan).await
     } else {
         vec![]

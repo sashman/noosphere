@@ -787,18 +787,19 @@ impl Node {
     }
 
     /// The copy of a local participant's envelope that leaves this machine:
-    /// ids carry this node's prefix, and an intent loses its plan when the
-    /// sender shares plans only on a match.
+    /// ids carry this node's prefix, and an intent loses its plan unless
+    /// the sender shares plans in full: kept back until a match, or for good.
     pub(crate) fn outgoing(&self, envelope: &Envelope, share: SharePlans) -> Envelope {
         let mut out = envelope.clone();
         out.from = self.qualify(&envelope.from);
-        if share == SharePlans::OnMatch
+        if share != SharePlans::Full
             && out.category.as_str() == defaults::INTENT
             && let Ok(mut intent) = out.body_as::<Intent>()
             && intent.plan.is_some()
         {
             intent.plan = None;
-            intent.plan_withheld = true;
+            intent.plan_withheld = share == SharePlans::OnMatch;
+            intent.plan_private = share == SharePlans::Never;
             out.body = serde_json::to_value(intent).expect("intents serialise");
         }
         out
@@ -1103,6 +1104,20 @@ impl Node {
             return Response::error(ErrorCode::BadRequest, format!("{id} is not an intent"));
         }
         if id.as_str().ends_with(&format!("-{}", self.id_tag)) {
+            let private = self
+                .state
+                .lock()
+                .await
+                .members
+                .get(&e.from)
+                .is_some_and(|m| m.config.share_plans == SharePlans::Never);
+            if private {
+                tracing::info!(%id, to = %hop, "plan fetch refused: the sender keeps plans on this machine");
+                return Response::error(
+                    ErrorCode::NotFound,
+                    format!("{id}'s sender keeps plans on its own machine"),
+                );
+            }
             let Some(key) = &self.key else {
                 return Response::error(ErrorCode::Internal, "this node has no key");
             };

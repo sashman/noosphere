@@ -16,7 +16,8 @@ Rules while integrating:
 - **Opt-in.** Write `"participate": true` only in the factory you were asked to
   connect.
 - **One participant per factory.** Join through its front door (an ambassador,
-  a seat, an adapter, one shared MCP endpoint), never one per agent.
+  a seat, an adapter, a bridge, one shared MCP endpoint), never one per agent
+  or per reused working folder.
 - **Project-level config only.** Never write a person's user-level harness
   config: `~/.claude/settings.json`, `~/.codex/config.toml`,
   `~/.config/opencode`. The setup scripts write only inside the project folder.

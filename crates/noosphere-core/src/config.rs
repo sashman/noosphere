@@ -95,6 +95,10 @@ pub enum SharePlans {
     OnMatch,
     /// Every linked machine gets the whole intent, plan included.
     Full,
+    /// Other machines get the summary, repo, paths and topics, and never the
+    /// plan, even where a participant matches: for a factory whose plans
+    /// must stay on its own machine.
+    Never,
 }
 
 /// One layer's settings. Every field is optional; unset means "no opinion".

@@ -54,6 +54,16 @@ Left:
 - [ ] Settings changed in `.noosphere.json` take effect only when
       `noosphere-mcp` restarts (field test 13); read them per call, or say so.
 
+## Bridges (`integrations/bridge/`, `docs/bridges.md`)
+
+Example tested against a scratch node: announce, a repeated event published
+once, a finding back, the inbox, a withdrawal. Left:
+
+- [ ] A bridge in a real private factory's app system, owned by that factory.
+- [ ] Push notifications into the example instead of polling `GetTask`.
+- [ ] `share-plans: never` across two real machines (tested between two
+      in-memory nodes).
+
 ## Observer (`noosphere observe`)
 
 Built and tested with real headless Claude Code runs (protobuf and JSON),

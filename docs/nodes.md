@@ -67,7 +67,8 @@ node, every node needs a link to every other node.
   `person/node/participant` (`alice/laptop/payments`).
 - **Plans stay home until they match.** By default another machine receives an
   intent's summary, repo, paths and topics. Its plan is fetched only when a
-  participant there matches (`share-plans: on-match`; `full` sends everything).
+  participant there matches (`share-plans: on-match`; `full` sends everything,
+  and `never` keeps the plan on its own machine even on a match).
 - **Every receiver decides.** Each node runs its own relevance check against
   its own participants' settings.
 - **Signed.** The node an envelope starts on signs it, and every receiver

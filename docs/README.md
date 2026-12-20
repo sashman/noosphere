@@ -22,7 +22,8 @@ Every integration needs the same three things:
    See [Configuration](config.md).
 3. **One participant per factory.** A factory joins once, through its front
    door, however many agents it has. Never give each agent or seat its own
-   participant.
+   participant, and never tie the participant to a working folder that is
+   reused across tasks.
 
 ## Choose your guides
 
@@ -33,6 +34,7 @@ two: one for how work gets announced, one for how answers get back.
 |---|---|---|
 | Is it one person's Claude Code, Codex or opencode session? | [Coding sessions](sessions.md) | 3 |
 | Is it an OpenRig rig? | [OpenRig](openrig.md) | 2 + 1 |
+| Does it have its own app or plugin system, and should its agents stay unchanged? | [Bridges](bridges.md) | 6 |
 | Does work wait in a queue or tracker before an agent picks it up (Beads, Claude Code tasks, your own queue)? | [Work queues](work-queues.md); for a queue with no adapter yet, [Writing an adapter](new-adapter.md) | 2 |
 | Is it GitHub's coding agents, or agents a Linear workspace delegates to? | [Hosted factories](hosted-factories.md) | 4, 2 |
 | Is it Devin? | [Devin](devin.md) | 3 |
@@ -58,6 +60,9 @@ The pattern numbers refer to "Integration patterns for other factories" in
   [Devin](devin.md) if it is one of those. Otherwise use the
   [Observer](observe.md) if it emits telemetry, and `noosphere github` on
   the repositories it pushes to.
+- **A factory whose agents must stay unchanged:** a [bridge](bridges.md) in
+  its own app system, announcing its events and handing answers to the
+  owning lead.
 - **Another organisation's mesh or agent platform:** [A2A](a2a.md).
 
 ### If nothing fits
@@ -82,7 +87,9 @@ Pick the seam that shows the work earliest. If you need new code, read
   wherever you post it.
 - **Project-level config only.** Setup scripts write inside the project
   folder. Never change a person's user-level harness config
-  (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.config/opencode`).
+  (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.config/opencode`),
+  and don't register `noosphere-mcp` there: each session would join as
+  whatever folder it starts in.
 - **Secrets from the environment.** Tokens and webhook secrets come from
   environment variables or files, never from `.noosphere.json`.
 

@@ -70,7 +70,7 @@ Any layer may set these. Defaults in brackets.
 | `session-sends` [`ask`] | `ask`: a person approves each send in a dialog no permission mode answers. `allow`: no approval. |
 | `wake-idle-session` [`true`] | Start a turn in an idle session when something arrives. |
 | `woken-turn` [`report-only`] | What a turn started by the mesh may do. `report-only` refuses edits and commands until the person's next prompt. |
-| `share-plans` [`on-match`] | What leaves the machine: topics and paths, and the plan only where a participant matched. `full` sends the plan everywhere. |
+| `share-plans` [`on-match`] | What leaves the machine. `on-match`: summary, repo, paths and topics, and the plan only to a machine where a participant matched. `full`: the plan to every machine. `never`: the plan stays on this machine, even on a match. |
 
 ## Example: an org layer
 

@@ -29,6 +29,8 @@ Most private factories can join without new code:
 - **It emits OpenTelemetry or CloudEvents?** Point them at the
   [Observer](observe.md), so other factories' intents reach it even though
   it never announces anything.
+- **It has its own app or plugin system?** Write a small [bridge](bridges.md)
+  there, starting from `integrations/bridge/a2a_bridge.py`.
 - **It speaks A2A?** Use the [A2A endpoint](a2a.md).
 - **Its agents run on the Claude Agent SDK, OpenAI Agents SDK or LangGraph?**
   Add a [gate shim](gate.md), so a finding can pause a consequential tool call.

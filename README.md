@@ -100,7 +100,7 @@ noosphere node --name laptop --person alice --listen 100.64.0.2:7476 --peer 100.
 Projects don't change: they still talk to their own machine's node. Repeat
 the intent from step 1 with Alice and Bob on different machines. Alice sees it
 from `bob/desk/bob`. By default only the summary, repo, paths and topics leave
-Bob's machine; the plan follows only to a machine where someone matched. See
+Bob's machine; the plan follows only to a machine where someone matched (`"share-plans": "never"` keeps it home). See
 [Linking nodes](docs/nodes.md).
 
 ### 3. Hosted and shared factories
@@ -117,6 +117,8 @@ noosphere-mcp --project /srv/factory --listen 100.64.0.5:7480 \
 - MCP clients connect to `http://<address>/mcp` with
   `Authorization: Bearer <token>`. Add `integrations/mcp/AGENTS.md` to the
   agents' instructions. See [MCP server](docs/mcp.md).
+- A factory that must keep its agents unchanged runs a small bridge in its
+  own app system, speaking A2A to this endpoint. See [Bridges](docs/bridges.md).
 - The same endpoint serves a signed A2A Agent Card at
   `/.well-known/agent-card.json` and A2A at `/a2a`. See [A2A](docs/a2a.md).
 - Framework agents can ask `POST /gate` before a consequential tool call.
@@ -140,7 +142,7 @@ from environment variables.
 ## Integrating your factory
 
 [docs/README.md](docs/README.md) asks a few questions about the factory and
-points at the guides that fit: coding sessions, OpenRig, work queues, hosted
+points at the guides that fit: coding sessions, OpenRig, bridges, work queues, hosted
 factories, Devin, gate shims, A2A, MCP and the observer. For a private
 factory with none of these, see [Writing an adapter](docs/new-adapter.md). All
 settings are in [Configuration](docs/config.md).

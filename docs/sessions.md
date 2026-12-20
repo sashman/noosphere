@@ -57,6 +57,12 @@ or with no node running, they do nothing.
 
 ## Other harnesses
 
+Don't register `noosphere-mcp` in a harness's global (user-level) config.
+The server takes its participant from the folder each session starts in,
+so every session on the machine would join as whatever folder it is in. For
+a factory that reuses worker folders, or forbids changing its agents, use a
+[bridge](bridges.md) instead.
+
 A harness with MCP but no hooks can still take part through the
 [MCP server](mcp.md). Add `integrations/mcp/AGENTS.md` to its rules so the
 agent announces work and checks for replies itself. Set

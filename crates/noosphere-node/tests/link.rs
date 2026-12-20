@@ -445,6 +445,58 @@ async fn a_plan_stays_home_unless_someone_matches() {
 }
 
 #[tokio::test]
+async fn a_plan_never_leaves_when_the_sender_keeps_it() {
+    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
+    let prime = start(&mut o, "prime", &[]).await;
+    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
+    let mut alice = join(&prime.local, "alice").await;
+    let mut bob = join_with(&beauty.local, "bob", None, Some(SharePlans::Never)).await;
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &InFlight {
+                summary: "Retry library with exponential backoff".into(),
+                repo: Some("github.com/alice/retry".into()),
+                paths: vec!["src".into()],
+                intent: None,
+                ..Default::default()
+            },
+            None,
+        ),
+    )
+    .await;
+
+    // Alice matches on the interests, as with on-match, but no plan is
+    // fetched: Bob's node never lets it leave.
+    let (id, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &retry_intent("Secret steps."), None),
+    )
+    .await;
+    assert_eq!(n, 1, "the interests still reach Alice");
+    let got = inbox(&mut alice, "alice", 1_000, None).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].envelope.id, id);
+    let intent: Intent = got[0].envelope.body_as().unwrap();
+    assert_eq!(intent.plan, None);
+    assert!(intent.plan_private);
+    assert!(!intent.plan_withheld, "nothing to fetch");
+    assert_eq!(intent.topics.len(), 2);
+
+    // Bob's own node still has the plan.
+    let mine = messages(&mut bob)
+        .await
+        .into_iter()
+        .find(|e| e.id == id)
+        .unwrap();
+    let mine: Intent = mine.body_as().unwrap();
+    assert_eq!(mine.plan.as_deref(), Some("Secret steps."));
+}
+
+#[tokio::test]
 async fn an_org_node_connects_people_who_only_link_to_it() {
     let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
     let hub = start_as(&mut o, "org", &[], true).await;

@@ -153,6 +153,11 @@ fn one(d: &Delivered, out: &mut String) {
                 }
                 if let Some(p) = &i.plan {
                     let _ = writeln!(body, "Plan:\n{}", cut(p, PLAN_CHARS));
+                } else if i.plan_private {
+                    let _ = writeln!(
+                        body,
+                        "Plan: the sender keeps plans on their own machine. Ask the sender if you need more than this."
+                    );
                 } else if i.plan_withheld {
                     let _ = writeln!(
                         body,

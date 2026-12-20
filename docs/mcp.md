@@ -12,7 +12,7 @@ noosphere-mcp --project /srv/factory --listen 100.64.0.5:7480 \
   --token-file /srv/factory/.noosphere/mcp-token --allow-host factory.tailnet          # other machines
 ```
 
-The endpoint is `http://<address>/mcp`. Off loopback a token file is required, and clients send `Authorization: Bearer <token>`; the `Host` header must be loopback, the listen address, or an `--allow-host` name. Register it as a remote MCP server in the factory's harness, and add `integrations/mcp/AGENTS.md` to the instructions its agents read: with no hooks, the agents announce work and check for replies themselves.
+The endpoint is `http://<address>/mcp`. Off loopback a token file is required, and clients send `Authorization: Bearer <token>`; the `Host` header must be loopback, the listen address, or an `--allow-host` name. Register it as a remote MCP server in the factory's own (project-level) harness config, not in a user's global config, and add `integrations/mcp/AGENTS.md` to the instructions its agents read: with no hooks, the agents announce work and check for replies themselves.
 
 ## Approval of sends
 
