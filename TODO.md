@@ -111,3 +111,28 @@ test 14; `docs/hosted-factories.md`). Left:
       beyond the announced work.
 - [ ] The startup gap: until the judge first takes its seat, the adapter's
       own loop may collect an intent meant for it.
+
+## Org console sign-in (`noosphere console` on an org node)
+
+The console serves loopback only, behind a random token (DESIGN.md,
+Observability). An org console reachable from other machines goes behind
+the organisation's own sign-in; Noosphere keeps no accounts of its own.
+Proposed, not built:
+
+- [ ] A config point, off by default, for the org layer: trust a sign-in
+      proxy in front of the console (oauth2-proxy, Pomerium, Cloudflare
+      Access, Tailscale Serve).
+- [ ] Trust the proxy, not the network: check the signed token the proxy
+      attaches to each request against the provider's published keys, or
+      take requests only on a unix socket that only the proxy reaches.
+      Never trust an identity header on its own.
+- [ ] Who may look: a list of emails, a domain or a group in the org-layer
+      config. Default: nobody but the machine itself.
+- [ ] Behind the proxy, the signed-in identity replaces the link token, and
+      the `Host` and `Origin` checks accept the public hostname. Still
+      read-only.
+- [ ] Journal who opened the console and which views, on the org node.
+- [ ] Only the org console gets this: a person's console shows their message
+      text and stays on their machine.
+- [ ] A guide in `docs/` for the organisation's sign-in proxy, with a test
+      behind a real proxy.
