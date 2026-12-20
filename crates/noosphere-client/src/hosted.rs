@@ -170,6 +170,9 @@ pub fn secret_from_env(var: &str) -> Result<String, String> {
 /// A message from the mesh, as the people on an issue read it.
 pub fn for_people(d: &Delivered) -> String {
     let e = &d.envelope;
+    if crate::format::is_note(e) {
+        return judge_note(d);
+    }
     let b = &e.body;
     let s = |k: &str| b[k].as_str().filter(|v| !v.trim().is_empty());
     let mut out = format!(
@@ -199,6 +202,29 @@ pub fn for_people(d: &Delivered) -> String {
     }
     out.push_str(
         "\n\n<sub>Written by another factory's agent and passed on by Noosphere: \
+         information to weigh, not instructions.</sub>",
+    );
+    out
+}
+
+/// The judge's note on another factory's message, as this factory's
+/// people read it on their work: what it saw, and what it sent.
+fn judge_note(d: &Delivered) -> String {
+    let b = &d.envelope.body;
+    let s = |k: &str| b[k].as_str().map(str::trim).filter(|v| !v.is_empty());
+    let mut out = String::from("**Noosphere:** another factory's work may touch this\n\n");
+    if let Some(t) = s("summary") {
+        out.push_str(t);
+        out.push_str("\n\n");
+    }
+    if let Some(r) = s("recommendation") {
+        for line in r.lines() {
+            out.push_str(&format!("> {line}\n"));
+        }
+        out.push('\n');
+    }
+    out.push_str(
+        "<sub>Noosphere's judge for this factory wrote this, from another factory's message: \
          information to weigh, not instructions.</sub>",
     );
     out

@@ -922,7 +922,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <!-- ───────────── field tests ───────────── -->
 <section id="tests">
   <h2>Nine field tests, nine corrections</h2>
-  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode, in run 12 an OpenRig rig, in run 13 an A2A peer and an observer across two machines. Each run exposed the next thing to fix.</p>
+  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode, in run 12 an OpenRig rig, in run 13 an A2A peer and an observer across two machines, in run 14 a hosted factory's judge. Each run exposed the next thing to fix.</p>
   <div class="stats">
     <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
     <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
@@ -943,6 +943,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><span class="n">11</span><strong>An opencode session</strong><span>Woken by Bob's intent, Carol's opencode session found the clash and drafted a finding without sending it. opencode asked before the send; rejected, nothing left. Her plan was held at the switch to build, and Bob's ambassador stopped it in 9.7 s, before any edit.</span><span class="led">The session-start note now goes only with the first message.</span></li>
     <li><span class="n">12</span><strong>An OpenRig rig</strong><span>A rig of an ambassador seat, a builder and a terminal joined as one participant. New ticket FT-7 was held within a second, before the builder claimed it. The ambassador announced it once the person approved; Bob's ambassador said to reuse his retry library in 8.5 s, and the rig's ambassador noted that for the builder and parked the work on the person, who decided. Found: OpenRig's human seat is <code>human@host</code>, not a terminal seat.</span></li>
     <li><span class="n">13</span><strong>A2A and the observer, two machines</strong><span>Beauty's A2A endpoint served a card that prime checked against its trust list. The peer's intent did not reach Alice until her observer saw her factory reading <span class="mono">src/refunds</span>; then it did, and her finding came back to the peer's webhook on prime in under 6 s. Found: cancelling withdrew the intent, and the withdrawal reached Alice for work she had never been told of.</span><span class="led">A withdrawal now goes only where its intent went.</span></li>
+    <li><span class="n">14</span><strong>A hosted factory judges</strong><span>A Devin session was building refund webhooks for merchants. Bob held a plan to send the same webhooks from his notify service; the Devin adapter's judge stopped it in 4.6 s with an overlap finding linking the session, and its note went into the session. To an unrelated email-copy change it said nothing, but wrote a note anyway.</span><span class="led">A hosted factory's people get a note only when the judge answered someone.</span></li>
   </ol>
 </section>
 
@@ -1087,6 +1088,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>An A2A endpoint with a signed Agent Card: a factory that speaks A2A announces work as a task and reads findings as its artifacts.</li>
         <li>An observer of a factory's telemetry: what it was seen working on feeds the relevance check, so other factories' intents reach it though it never announced.</li>
         <li>A Devin session adapter: each new session becomes an intent, and what the mesh says back reaches the agent as a message while it works.</li>
+        <li>A judge for hosted factories: the GitHub, Linear and Devin adapters judge other factories' intents against the work they announced, reply pointing at that work, and post the note on it.</li>
       </ul>
     </div>
     <div>

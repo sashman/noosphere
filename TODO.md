@@ -90,8 +90,14 @@ Build each when its API is generally available, as Devin's was:
       sessions their caller created; Codex cloud tasks, Claude Code on the
       web and Amp have no public session API.
 
-## GitHub and Linear together
+## Judge for hosted factories (`judge` section)
 
-- [ ] A judge for hosted factories: something that reads other factories'
-      intents about their work and decides whether they overlap, instead of
-      dropping them (DESIGN.md, Open).
+Built and tested with a real Claude judge against the Devin stand-in (field
+test 14; `docs/hosted-factories.md`). Left:
+
+- [ ] Two hosted adapters on one repository (GitHub App and Devin) judging
+      each other's work.
+- [ ] With `root`, a checkout the judge reads, to see whether code helps it
+      beyond the announced work.
+- [ ] The startup gap: until the judge first takes its seat, the adapter's
+      own loop may collect an intent meant for it.

@@ -80,8 +80,9 @@ organisation makes the check required, which is its choice. The hold ends when
 someone presses the button, or after `hold-minutes` (default 60).
 
 Mesh messages that answer no announced work, such as another factory's plan
-for this repo, are posted on `inbox-issue` (`"acme/uploads#1"`) if set, and
-otherwise only logged.
+for this repo, are judged if the project has a `judge` section (below), and
+otherwise posted on `inbox-issue` (`"acme/uploads#1"`) if set, or only
+logged.
 
 ## Linear
 
@@ -129,12 +130,53 @@ state such as "Needs coordination". Releasing puts the issue back in the
 state it was in. Without `hold-state`, holding is refused with a note in the
 log, and the work runs.
 
+## Judging other factories' work
+
+Without a judge, a hosted adapter only announces its own work and passes on
+what answers it. Another factory's plan that touches the same code reaches
+the adapter, which cannot tell whether it matters, and posts it on
+`inbox-issue` or drops it. Add a `judge` section and the adapter judges each
+such intent and ask itself, as a headless ambassador would
+(`noosphere ambassador`):
+
+```json
+{
+  "judge": {
+    "root": "/srv/checkouts/payments",
+    "work-items": 20,
+    "notes": "replies"
+  },
+  "ambassador": { "engine": "claude", "model": "sonnet" }
+}
+```
+
+- What it judges against: the pieces of work the adapter has announced and
+  not withdrawn, newest first (`work-items`, default 20): each one's
+  summary, repository, paths and link. With `root`, a checkout of the
+  repository, the judge may also read the code; without it, it judges from
+  the work alone.
+- How it judges: one headless run per message with the `ambassador`
+  section's engine, model and timeout (Claude Code and Sonnet by default),
+  read-only and with no user hooks or MCP servers. Text from issues and
+  other factories is fenced as data.
+- What it does: when the message overlaps, clashes with or could reuse one
+  of the factory's pieces of work, it sends the other factory a finding
+  that names that work and links to it, urgent if their plan should change
+  first. Otherwise it tells them there is nothing to say, so a held plan
+  goes on at once.
+- Who hears: the judge's note goes on the piece of work it concerns (a
+  comment on the issue, a message in the Devin session), where that work's
+  people read. With `notes: replies` (the default) only when the judge
+  answered the other factory; `all` also posts "nothing here overlaps".
+  Every note stays in the node's log.
+
+The judge sits at the participant's front door, so the node hands it
+intents and asks, and hands the adapter's own loop what answers its work.
+Each judgement costs a model run (about $0.01 to $0.03 with Sonnet), but
+only for messages the node's relevance check already let through.
+
 ## What they do not do yet
 
-- **Judge other factories' plans.** A hosted adapter announces and passes
-  answers on; it does not read another factory's intent and decide whether
-  it overlaps with its own work. Those are posted to GitHub's `inbox-issue` or
-  dropped. A judge for them is open (DESIGN.md).
 - **Act on replies in Linear's agent session.** A person writing to
   Noosphere in its session is observed, not answered.
 - Both were tested against recorded deliveries and a stand-in API, not yet

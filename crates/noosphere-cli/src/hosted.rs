@@ -21,6 +21,7 @@ use noosphere_client::{Connection, ProjectConfig};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use crate::ambassador::AgentJudge;
 use crate::factory::Factory;
 
 /// Which factory's deliveries a receiver checks.
@@ -159,12 +160,48 @@ async fn connections(project: &ProjectConfig) -> Result<(Connection, Connection)
     Ok((collect, announce))
 }
 
+/// The judge for a project with a `judge` section, announced on stderr.
+fn judge_for(system: &str, project: &ProjectConfig, dir: &Path) -> Option<Arc<AgentJudge>> {
+    let Some(j) = &project.judge else {
+        eprintln!(
+            "noosphere {system}: other factories' intents and asks are not judged (add a \"judge\" section to judge them)"
+        );
+        return None;
+    };
+    let cfg = project.ambassador.clone();
+    eprintln!(
+        "noosphere {system}: judging other factories' intents and asks with {} ({}){}",
+        cfg.command(),
+        cfg.model().unwrap_or(match cfg.engine {
+            noosphere_client::Engine::Claude => "sonnet",
+            noosphere_client::Engine::Codex => "its default model",
+        }),
+        j.root
+            .as_ref()
+            .map(|r| format!(", reading {}", r.display()))
+            .unwrap_or_default()
+    );
+    Some(Arc::new(AgentJudge {
+        cfg,
+        root: j.root.clone().unwrap_or_else(|| dir.to_path_buf()),
+    }))
+}
+
+/// Judges at the front door if there is a judge; otherwise never returns.
+async fn judging<Q: WorkQueue>(f: &Factory<Q>, judge: Option<Arc<AgentJudge>>) -> Result<()> {
+    match judge {
+        Some(j) => f.judge_to_factory(j).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn drive<Q: WorkQueue>(
     f: Factory<Q>,
     conn: Connection,
     server: impl Future<Output = Result<()>>,
     mut rx: mpsc::UnboundedReceiver<Value>,
 ) -> Result<()> {
+    let judge = judge_for(f.queue.system(), &f.project, &f.dir);
     let read = async {
         while let Some(ev) = rx.recv().await {
             f.on_event(&ev).await;
@@ -176,6 +213,7 @@ async fn drive<Q: WorkQueue>(
         r = read => r,
         r = f.mesh_to_factory(conn) => r,
         r = f.backstop() => r,
+        r = judging(&f, judge) => r,
         () = crate::stopped()? => Ok(()),
     }
 }
@@ -238,9 +276,11 @@ pub async fn devin(file: PathBuf, project: ProjectConfig) -> Result<()> {
         every.as_secs()
     );
     let f = Factory::new(queue, project, dir, on_new);
+    let judge = judge_for("devin", &f.project, &f.dir);
     tokio::select! {
         r = f.poll(every) => r,
         r = f.mesh_to_factory(collect) => r,
+        r = judging(&f, judge) => r,
         () = crate::stopped()? => Ok(()),
     }
 }

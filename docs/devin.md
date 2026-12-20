@@ -63,6 +63,14 @@ Settings, all optional:
 Sessions that had finished or were archived before they were seen are not
 work.
 
+## Judging other factories' work
+
+With a `judge` section, `noosphere devin` judges other factories' intents
+and asks against the sessions it has announced, as the GitHub App and the
+Linear agent do (`docs/hosted-factories.md`, "Judging other factories'
+work"). A finding names the session and links to it; the judge's note is
+sent into that session while it can take a message.
+
 ## What it does not do yet
 
 - It was built from Devin's published API reference and tested against a

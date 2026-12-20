@@ -40,7 +40,9 @@ pub const VERDICT_SCHEMA: &str = r#"{
     "plan_should_change": {"type": "boolean",
       "description": "For a finding about a plan: true if the sender's human has something to decide before the plan runs, such as coordinating with this project, reusing its code or fitting its interface. False when there is nothing to decide first"},
     "tell_human": {"type": "string",
-      "description": "What this project's own human should know, in two to four sentences. Empty when nothing is worth their attention"}
+      "description": "What this project's own human should know, in two to four sentences. Empty when nothing is worth their attention"},
+    "work": {"type": "string",
+      "description": "Only when the message lists this project's own pieces of work: the id of the one it concerns most. Empty otherwise"}
   },
   "required": ["reply", "tell_human"]
 }"#;
@@ -111,6 +113,18 @@ pub struct Verdict {
     pub plan_should_change: Option<bool>,
     #[serde(default)]
     pub tell_human: Option<String>,
+    /// For a factory that speaks for several pieces of work: the one the
+    /// message concerns, by the id it was announced with.
+    #[serde(default)]
+    pub work: Option<String>,
+}
+
+/// This factory's own piece of work that a message concerns: the id it was
+/// announced with, and where its people find it.
+#[derive(Debug, Clone)]
+pub struct Ours {
+    pub id: MessageId,
+    pub refs: Vec<noosphere_core::NativeRef>,
 }
 
 #[derive(Debug)]
@@ -136,9 +150,10 @@ pub const CODEX_VERDICT_SCHEMA: &str = r#"{
     "summary": {"type": "string"},
     "recommendation": {"type": "string"},
     "plan_should_change": {"type": "boolean"},
-    "tell_human": {"type": "string"}
+    "tell_human": {"type": "string"},
+    "work": {"type": "string"}
   },
-  "required": ["reply", "kind", "summary", "recommendation", "plan_should_change", "tell_human"]
+  "required": ["reply", "kind", "summary", "recommendation", "plan_should_change", "tell_human", "work"]
 }"#;
 
 /// What each verdict field means, for engines whose structured output does
@@ -336,7 +351,7 @@ fn clean(s: Option<&str>) -> Option<String> {
 }
 
 /// One line on what a message is, for logs and notes.
-fn describe(d: &Delivered) -> String {
+pub(crate) fn describe(d: &Delivered) -> String {
     let e = &d.envelope;
     let what = e.body["summary"]
         .as_str()
@@ -386,7 +401,15 @@ pub enum Outcome {
 }
 
 /// Acts on a verdict: sends the reply, if any, and leaves the human a note.
-pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -> Result<Outcome> {
+/// `ours` is this factory's own work the message concerns, when it speaks
+/// for several: the reply points the sender at it, and the note names it,
+/// so it reaches the people of that work.
+pub async fn act(
+    project: &ProjectConfig,
+    item: &Delivered,
+    verdict: &Verdict,
+    ours: Option<&Ours>,
+) -> Result<Outcome> {
     let e = &item.envelope;
     let summary = clean(verdict.summary.as_deref());
     let mut tell = clean(verdict.tell_human.as_deref());
@@ -422,7 +445,13 @@ pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -
         )
         .await?;
     }
-    if reply.is_none() && tell.is_none() {
+    // A hosted factory's people read notes on their own work, so by
+    // default they get one only when the judge answered someone.
+    let quiet = project
+        .judge
+        .as_ref()
+        .is_some_and(|j| j.notes == noosphere_client::JudgeNotes::Replies);
+    if reply.is_none() && (tell.is_none() || quiet) {
         return Ok(Outcome::Silent);
     }
 
@@ -470,7 +499,7 @@ pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -
                         } else {
                             Urgency::Digest
                         },
-                        refs: vec![],
+                        refs: ours.map(|o| o.refs.clone()).unwrap_or_default(),
                     };
                     conn.publish(to, &body, vec![], Some(e.id.clone())).await?
                 }
@@ -492,7 +521,12 @@ pub async fn act(project: &ProjectConfig, item: &Delivered, verdict: &Verdict) -
         kind: FindingKind::Other("ambassador-note".into()),
         summary: tell.unwrap_or_else(|| lines[0].clone()),
         recommendation: Some(lines.join("\n")),
-        about: std::iter::once(e.id.clone()).chain(sent.clone()).collect(),
+        about: ours
+            .map(|o| o.id.clone())
+            .into_iter()
+            .chain(std::iter::once(e.id.clone()))
+            .chain(sent.clone())
+            .collect(),
         urgency: Urgency::Digest,
         refs: vec![],
     };
@@ -548,7 +582,7 @@ pub async fn handle<J: Judge>(project: &ProjectConfig, judge: &J, item: Delivere
             .map(|c| format!(", ${c:.3}"))
             .unwrap_or_default()
     );
-    match act(project, &item, &judged.verdict).await {
+    match act(project, &item, &judged.verdict, None).await {
         Ok(Outcome::Silent) => say(&format!("  nothing to say ({took})")),
         Ok(Outcome::Replied { reply, note }) => say(&format!(
             "  replied to {} with `{reply}`, noted `{note}` for the human ({took})",
@@ -566,7 +600,7 @@ pub async fn handle<J: Judge>(project: &ProjectConfig, judge: &J, item: Delivere
 const EARLIER_FINDINGS: usize = 5;
 
 /// What this project's ambassador already told `peer`, from the node's log.
-async fn earlier_with(
+pub(crate) async fn earlier_with(
     project: &ProjectConfig,
     peer: &noosphere_core::ParticipantId,
 ) -> Option<String> {
@@ -592,7 +626,7 @@ async fn earlier_with(
     )
 }
 
-fn say(s: &str) {
+pub(crate) fn say(s: &str) {
     println!("{s}");
 }
 
@@ -746,6 +780,7 @@ mod tests {
             recommendation: Some("Bob: use retry-kit".into()),
             plan_should_change: Some(true),
             tell_human: Some("Bob is about to write retries; I pointed him at retry-kit.".into()),
+            work: None,
         });
         let item = items.into_iter().next().unwrap();
         let outcome = act(
@@ -756,6 +791,7 @@ mod tests {
                 .await
                 .unwrap()
                 .verdict,
+            None,
         )
         .await
         .unwrap();
@@ -820,9 +856,10 @@ mod tests {
             recommendation: None,
             plan_should_change: None,
             tell_human: None,
+            work: None,
         };
         assert!(matches!(
-            act(&alice, &item, &fine).await.unwrap(),
+            act(&alice, &item, &fine, None).await.unwrap(),
             Outcome::Noted { .. }
         ));
         // Bob gets only a "nothing" receipt, which ends his hold and which
@@ -842,9 +879,10 @@ mod tests {
             recommendation: Some("Go ahead; consider retry-kit later.".into()),
             plan_should_change: Some(false),
             tell_human: None,
+            work: None,
         };
         assert!(matches!(
-            act(&alice, &item, &go_ahead).await.unwrap(),
+            act(&alice, &item, &go_ahead, None).await.unwrap(),
             Outcome::Replied { .. }
         ));
         let later = b.inbox(0, Some(intent_id.clone())).await.unwrap();
@@ -860,8 +898,12 @@ mod tests {
             recommendation: None,
             plan_should_change: None,
             tell_human: Some("  ".into()),
+            work: None,
         };
-        assert_eq!(act(&alice, &item, &quiet).await.unwrap(), Outcome::Silent);
+        assert_eq!(
+            act(&alice, &item, &quiet, None).await.unwrap(),
+            Outcome::Silent
+        );
         let receipts = b.inbox(0, Some(intent_id.clone())).await.unwrap();
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0].envelope.category.as_str(), "receipt");

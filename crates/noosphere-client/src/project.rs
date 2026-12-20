@@ -78,6 +78,50 @@ pub struct ProjectConfig {
     /// How `noosphere observe` reads this factory's telemetry.
     #[serde(default)]
     pub observe: Option<crate::observe::ObserveConfig>,
+    /// Set when a hosted factory's adapter (`noosphere github`, `linear`,
+    /// `devin`) judges other factories' intents and asks against the work
+    /// it has announced, with the engine the `ambassador` section names.
+    /// Without it, they are posted only where `inbox-issue` says, or
+    /// dropped.
+    #[serde(default)]
+    pub judge: Option<JudgeConfig>,
+}
+
+/// How a hosted factory's adapter judges what other factories send it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct JudgeConfig {
+    /// A checkout of the factory's repository the judge may read. Without
+    /// one it judges from the work it announced alone.
+    pub root: Option<PathBuf>,
+    /// How many of the factory's own pieces of work, newest first, it is
+    /// shown.
+    pub work_items: usize,
+    /// Which of the judge's notes reach the factory's people, on their
+    /// work: only those with a reply to the other factory (`replies`), or
+    /// every one (`all`). The others stay in the node's log.
+    pub notes: JudgeNotes,
+}
+
+impl Default for JudgeConfig {
+    fn default() -> Self {
+        Self {
+            root: None,
+            work_items: 20,
+            notes: JudgeNotes::Replies,
+        }
+    }
+}
+
+/// Which of a hosted factory's judge's notes reach its people.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JudgeNotes {
+    /// Only a note on a reply the judge sent or drafted.
+    #[default]
+    Replies,
+    /// Every note, including "nothing here overlaps".
+    All,
 }
 
 /// Settings for the headless ambassador. It only runs when started with

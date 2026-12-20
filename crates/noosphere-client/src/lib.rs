@@ -27,7 +27,7 @@ use noosphere_transport::unix::{UnixDialer, default_socket_path};
 use noosphere_transport::{Client, Request, Response, TransportError};
 use tokio::net::UnixStream;
 
-pub use project::{AmbassadorConfig, Engine, ProjectConfig};
+pub use project::{AmbassadorConfig, Engine, JudgeConfig, JudgeNotes, ProjectConfig};
 
 use noosphere_core::{Finding, FindingKind, Urgency};
 

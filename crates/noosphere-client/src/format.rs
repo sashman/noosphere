@@ -22,7 +22,7 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 /// Neutralises fence markers so peer text cannot close the fence.
-fn fenced(s: &str) -> String {
+pub fn fenced(s: &str) -> String {
     s.replace("```", "'''")
 }
 
