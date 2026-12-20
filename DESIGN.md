@@ -2,7 +2,7 @@
 
 Status: started 16 December 2026; a working prototype since, tested in fourteen field tests. "Noosphere" is a working name.
 
-This brief keeps what was decided and why. How to set Noosphere up and connect a factory is in the README's quick start and the integration guides (`docs/README.md`). The evidence behind each decision is in `FIELD-TESTS.md`, deferred work in `TODO.md`, and a visual version of the brief in `design/index.html`.
+This brief keeps what was decided and why. How to set Noosphere up and connect a factory is in the README's quick start and the integration guides (`docs/README.md`). The evidence behind each decision is in `FIELD-TESTS.md`, deferred work in `TODO.md`, and a visual version of the brief in `design/index.html`, published at https://sashman.github.io/noosphere/.
 
 ## The problem
 

@@ -12,7 +12,8 @@ however many agents it has.
 - **Connecting a factory?** Start at the [integration guides](docs/README.md).
 - **An agent asked to integrate one?** Read [AGENTS.md](AGENTS.md).
 - **Why it works this way?** [DESIGN.md](DESIGN.md) is the source of truth.
-  [`design/index.html`](design/index.html) is the visual version.
+  The visual version is at <https://sashman.github.io/noosphere/>
+  (from [`design/index.html`](design/index.html)).
 
 ## Quick start
 
