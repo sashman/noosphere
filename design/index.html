@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Noosphere design brief</title>
-<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, several people's nodes linked through an org node, an evaluation of how much of a plan leaves a machine, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
+<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, several people's nodes linked through an org node, an evaluation of how much of a plan leaves a machine, seven patterns for connecting any factory, bridges for factories that join from beside, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -824,6 +824,9 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><span class="n">7</span><strong>Observer</strong><span>Built: a factory's OpenTelemetry and CloudEvents, after the fact, reduced to the repository and folders it worked in. Kept for a day, so intents touching the same place reach a factory that never announced. Next: the org observer.</span><span class="led">Feeds relevance; never holds, and keeps no prompts or code.</span></li>
   </ol>
   <p><strong>Work events assume no workflow.</strong> Tickets, branches and pull requests are one way of working, not the protocol's. An adapter reports what the work touches, which is all the mesh matches on, and at most a coarse hint of how far along it is: planned, active, changed, proposed, landed, withdrawn, or any other word, in no fixed order and all optional. The factory's own event and items travel with it, namespaced, so a finding can name the ticket or work item its human knows. The hint may make a finding louder or quieter; it never decides whether two pieces of work relate. OpenRig now runs behind this work-queue interface, holding new work by default or only annotating it, as configured.</p>
+  <p><strong>Hosted factories have no ambassador, so the adapter speaks for them.</strong> The GitHub, Linear and Devin adapters publish intents made from the issue or session, post what comes back where the work's people read, and with a judge answer other factories' intents against the work they announced. A note goes on the work only when the judge answered someone.</p>
+  <p><strong>Bridges: beside a factory, not inside it.</strong> A private factory whose rules forbid changing its agents, and whose workers' folders are reused across tasks, runs a small app of its own that turns its events into intents over A2A and hands findings to the orchestrator or lead that owns the work, never a worker. The participant is the stable unit that owns work, never a reused folder, so the MCP server is never registered in a harness's global config. The factory's event id becomes the A2A message id, so a restarted bridge publishes once, and a bridge never answers a person's approval for them.</p>
+  <p><strong>Guides for integrators.</strong> A factory's maintainers point their own agents at the repository. <span class="mono">AGENTS.md</span> sends them to an index that asks where the factory takes work, whether its agents take an MCP server, and whether it speaks A2A or emits telemetry, then names the guides that fit and the checks to run with a scratch probe participant.</p>
   <p><strong>Prior art: Gas Town's Wasteland.</strong> Factories fork a shared DoltHub database to post, claim and complete work, and a maintainer's merge decides. It has no coordination before building, unsigned identity and trust levels never enforced, and nearly all its work items are imported GitHub pull requests; it stalled in mid-2026. Worth taking: findings with confidence and evidence, and no rating your own work. Worth avoiding: one party everything waits on, optional signatures, padded numbers. No peer link; at most a read-only adapter, last.</p>
 </section>
 
@@ -915,14 +918,14 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <li><span>Full plan to every ambassador</span><span><i class="bar"><i style="width:100%"></i></i><small>14 · 5 false alarms</small></span><span><i class="bar f"><i style="width:100%"></i></i><small>120</small></span><span>120</span></li>
       <li><span>Topics to every ambassador</span><span><i class="bar"><i style="width:100%"></i></i><small>14 · 11 urgent · 2 false alarms</small></span><span><i class="bar f"><i style="width:0%"></i></i><small>0</small></span><span>120</span></li>
     </ul>
-    <figcaption>The free relevance check runs before any model call. With topics it missed one pair: "JWT" in the plan against "access tokens" at the receiver, a synonym. No ambassador ever asked for more details on its own, so fetching the plan is the node's job. <span class="mono">"share-plans": "full"</span> sends the plan everywhere.</figcaption>
+    <figcaption>The free relevance check runs before any model call. With topics it missed one pair: "JWT" in the plan against "access tokens" at the receiver, a synonym. No ambassador ever asked for more details on its own, so fetching the plan is the node's job. <span class="mono">"share-plans": "full"</span> sends the plan everywhere; <span class="mono">"never"</span> keeps it home even on a match, for a factory whose briefs must stay there, and the receiver is told so.</figcaption>
   </figure>
 </section>
 
 <!-- ───────────── field tests ───────────── -->
 <section id="tests">
-  <h2>Nine field tests, nine corrections</h2>
-  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode, in run 12 an OpenRig rig, in run 13 an A2A peer and an observer across two machines, in run 14 a hosted factory's judge. Each run exposed the next thing to fix.</p>
+  <h2>Fourteen field tests, fourteen corrections</h2>
+  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode, in run 12 an OpenRig rig, in run 13 an A2A peer and an observer across two machines, in run 14 a hosted factory's judge. Each run exposed the next thing to fix. The full record is <span class="mono">FIELD-TESTS.md</span> in the repository.</p>
   <div class="stats">
     <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
     <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
@@ -1060,11 +1063,11 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 <!-- ───────────── build ───────────── -->
 <section id="build">
-  <h2>First build, and what waits</h2>
+  <h2>What is built, and what waits</h2>
   <div class="build">
     <div class="now">
       <span class="tag">Built</span>
-      <h3>Claude Code, Codex and opencode sessions and OpenRig rigs, across machines</h3>
+      <h3>Sessions, rigs, hosted agents and private factories, across machines</h3>
       <ul>
         <li>The node: presence, relevance stages 1 to 3, two queues per participant, and a record of who has seen each message.</li>
         <li>The MCP adapter: seven tools, with every send approved in a dialog.</li>
@@ -1089,6 +1092,9 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>An observer of a factory's telemetry: what it was seen working on feeds the relevance check, so other factories' intents reach it though it never announced.</li>
         <li>A Devin session adapter: each new session becomes an intent, and what the mesh says back reaches the agent as a message while it works.</li>
         <li>A judge for hosted factories: the GitHub, Linear and Devin adapters judge other factories' intents against the work they announced, reply pointing at that work, and post the note on it.</li>
+        <li>Bridges: a factory's own app announces its work over A2A and hands findings to its leads; an example in Python's standard library.</li>
+        <li><span class="mono">share-plans: never</span>, for a factory whose briefs never leave its machine.</li>
+        <li>Integration guides that a factory maintainer's agent can find and follow, and a quick start for one machine, linked machines and hosted endpoints.</li>
       </ul>
     </div>
     <div>
@@ -1098,9 +1104,11 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>An OpenRig human address per person, not per machine; a rig on a remote OpenRig host.</li>
         <li>Cursor and pi adapters; opencode as an ambassador engine.</li>
         <li>Cursor, Jules and GitHub agent-task session adapters, once their APIs leave preview.</li>
+        <li>Live tests with a GitHub App, a Linear workspace and a Devin organisation.</li>
+        <li>A real factory's bridge, and <span class="mono">share-plans: never</span> across two real machines.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
-        <li>The org node in a cluster: several copies sharing what they hold.</li>
+        <li>The org node in a cluster: several copies sharing what they hold. The cluster layout is untested on Kubernetes.</li>
         <li>Routing by topic at the org node, so a node gets only what its people could match.</li>
         <li>Encrypting a fetched plan for the node that asked.</li>
         <li>Intents that expire.</li>
@@ -1121,13 +1129,13 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><strong>Passive observation in a plain session.</strong> Which signals stand in for plans, task queues and commits when the ambassador and worker are the same agent.</li>
     <li><strong>Holding for a peer without an ambassador.</strong> Its reply needs its human's approval, which takes longer than the 20-second hold. The hold could wait longer for such peers, or until they acknowledge.</li>
     <li><strong>Reverse dependencies.</strong> <span class="mono">uses</span> carries work in a service to its clients. Work in a client that calls a service reaches the service only through keywords today.</li>
-    <li><strong>Plans in Codex.</strong> With no plan hook, announcing depends on the session following its rules. A stop hook could read the proposed plan from the transcript.</li>
     <li><strong>Revised plans.</strong> A revised plan goes out as a new intent with nothing linking it to the first. Ambassadors now see their own earlier findings, but a peer's session does not, and the node cannot tell a revision from new work.</li>
     <li><strong>Learning from receipts.</strong> Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.</li>
-    <li><strong>Advice for the sender's own side.</strong> A finding can carry a recommendation for the sender's human, such as "add a predicate to retry-kit". Today that only reaches them through the ambassador's note.</li>
     <li><strong>What the org node sees.</strong> A plan fetched through the org node passes through it unencrypted, and the sender's node cannot check that the node asking for a plan really matched.</li>
     <li><strong>Synonyms.</strong> The free check's one miss in the disclosure evaluation was "JWT" against "access tokens". Embeddings are the planned fix.</li>
     <li><strong>Rules for holding another factory's work.</strong> How long a hold lasts, what happens when the mesh is unreachable, and consent before holding another team's tickets.</li>
+    <li><strong>Chat-launched factories.</strong> Whether factories launched from chat need an eighth pattern: a bot in the channel where work starts.</li>
+    <li><strong>Identity and trust.</strong> Identity sources beyond node keys; how a participant, not its node, proves who it is; how trust lists layer for a factory with no domain.</li>
     <li><strong>The shape of a finding.</strong> What fields make it actionable, and how interrupt and digest are told apart.</li>
     <li><strong>Defining a category.</strong> What a new category has to declare, and where that definition lives.</li>
   </ul>
@@ -1135,7 +1143,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 
 </main>
 
-<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 12 and the integration patterns survey.</footer>
+<footer>Noosphere is a working name. This page follows DESIGN.md in the repository, as of field test 14, the integration guides and bridges. The evidence is in FIELD-TESTS.md.</footer>
 </div>
 
 <script>
