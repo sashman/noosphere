@@ -1,8 +1,8 @@
 # Noosphere design brief
 
-Status: design brief, 16 December 2026. Nothing is built yet. "Noosphere" is a working name.
+Status: design brief, started 16 December 2026; a working prototype since, tested in the field tests below. "Noosphere" is a working name.
 
-A visual version of this brief, with animated diagrams, lives in `design/index.html`.
+A visual version of this brief, with animated diagrams, lives in `design/index.html`. How to set Noosphere up and connect a factory is in the README's quick start and the integration guides (`docs/README.md`); this brief says why it works the way it does.
 
 ## The problem
 
@@ -409,6 +409,8 @@ The ticket-and-pull-request mapping is then one adapter's table, not the mesh's 
 - **Noosphere does not depend on strangers.** A marketplace is empty until strangers claim work; telling peers what you are about to build is useful with two of them.
 - **Bridging:** no peer link. At most, last, a read-only Pattern 2 adapter over DoltHub's public SQL API, turning wanted items, claims and completions into work events. Revisit if it comes back.
 
+**Guides for integrators.** Added 20 December 2026, for an organisation where each factory's maintainers point their own agents at this repository. `AGENTS.md` sends an agent to `docs/README.md`, which asks a few questions about the factory (where it takes work, whether its agents take an MCP server, whether it speaks A2A or emits telemetry) and names the guides that fit, with the rules every integration keeps and checks to run with a scratch probe participant. A factory none of them fits starts with `docs/new-adapter.md`: first the options that need no new code (the shared MCP endpoint, the `noosphere` command called from the factory's own job runner, the observer, A2A), then a work-queue adapter written against `WorkQueue`. Each new integration adds its guide there and a row to the index.
+
 **Open.**
 
 - Rules for holding: how long, what happens when the mesh is unreachable (proceed and log, by the advisory rule), and consent before holding another team's tickets.
@@ -458,7 +460,7 @@ Each machine runs its own node. Sessions, hooks, tools and ambassadors talk only
 - **What a link carries.** A node passes on what its own participants publish. A mesh-wide envelope goes to every linked node, and each runs its own relevance check against its own participants: the receiver's settings decide what reaches it, wherever the sender is. An envelope addressed to a participant goes only to the node that participant is on. An ordinary node passes on only what its own participants publish, so without an org node every node links to every other one. An org node (`--hub`) also passes on what it receives to its other links, once; envelopes are recognised by id, so one that arrives by two routes is delivered once.
 - **Knowing who is where.** Each node asks every peer for its participants every 5 seconds. `noosphere participants` and the session's `noosphere_status` list them with the node they are on. A link that fails drops its peer's participants until it is back; the dialing side retries with backoff up to 30 seconds.
 - **Counting answers.** Publishing waits up to 3 seconds for each peer to say how many of its participants it delivered to, so the sender's hold still waits for every recipient. A peer that is down adds nothing and holds nothing up.
-- **One-sided setup.** `noosphere node --listen HOST:PORT --link-key-file FILE` takes links; `--peer HOST:PORT` makes one. The linked-to node links back to the address the other sends, so only one side needs to name the other.
+- **One-sided setup.** `noosphere node --listen HOST:PORT` takes links; `--peer HOST:PORT` makes one. The linked-to node links back to the address the other sends, so only one side needs to name the other.
 - **Who may link.** Each node has its own Ed25519 key pair and a trust list: one line per trusted node with its public key, the person it belongs to and its name (`noosphere identity` prints a node's line). Linking is a two-way challenge: each side signs the other's nonce, and each key must be on the other's list under the name it claims. After that a link may only list participants, relay and fetch; it cannot collect anyone's messages, join or publish as a participant. The listener should still be on an address only trusted machines reach; the field tests used Tailscale. (Until field test 8 every node shared one key.)
 - **Ids.** A message id ends with the name of the node that made it (`1a28b21a1d2-0-beauty`), so linked nodes never hand out the same one. On other machines a participant is named `person/node/participant` (`bea/beauty/bob`); its own node knows it by its own id. A short id still addresses someone on another machine if only one participant there ends with it.
 - **Signed envelopes.** The node an envelope is published on signs it. Every node that receives it checks the signature against the trust list and that the sender's id carries that node's `person/node/` prefix, so a node in between can pass it on but cannot change it, and no node can speak for another person's participants.
@@ -634,7 +636,7 @@ Left for later, built up from the base case:
 - Other factory patterns (researched in "Integration patterns for other factories", with a build order). (Codex, as a session and as an ambassador engine, was added after field test 5; opencode, as a session, in field test 11, with the harness adapter contract.)
 - Org observer.
 - Feedback tuning of the filters.
-- More than one machine (linked nodes, after field test 6), then many people's machines through an org node (field test 8), then several org nodes linked to each other (field test 10), then a cluster.
+- More than one machine (linked nodes, after field test 6), then many people's machines through an org node (field test 8), then several org nodes linked to each other (field test 10), then a cluster. The quick start and `docs/nodes.md` describe the cluster layout (each integration beside its node, sharing the socket), which has not been tried on Kubernetes yet.
 - Granting a peer authority to instruct.
 
 ## Open questions
