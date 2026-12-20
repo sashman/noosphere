@@ -150,8 +150,9 @@ settings are in [Configuration](docs/config.md).
 ## Status
 
 A working prototype, developed together with its protocol. Fourteen field
-tests are recorded in DESIGN.md. Live tests against a real GitHub App, Linear
-workspace and Devin organisation are still to do; see TODO.md.
+tests are recorded in FIELD-TESTS.md, and their lessons in DESIGN.md. Live
+tests against a real GitHub App, Linear workspace and Devin organisation are
+still to do; see TODO.md.
 
 ## Crates
 

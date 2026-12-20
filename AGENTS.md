@@ -37,8 +37,8 @@ writing code.
 
 ## If you are changing this repository
 
-- Read [DESIGN.md](DESIGN.md) first. It is the source of truth; TODO.md lists
-  deferred work.
+- Read [DESIGN.md](DESIGN.md) first. It is the source of truth;
+  FIELD-TESTS.md has the evidence behind it and TODO.md lists deferred work.
 - Rust only. The exception is a thin shim in a framework's own language,
   where the framework's hook can only be written in that language
   (`integrations/gate/`).
