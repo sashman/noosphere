@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Noosphere design brief</title>
-<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams: silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, several people's nodes linked through an org node, an evaluation of how much of a plan leaves a machine, seven patterns for connecting any factory, bridges for factories that join from beside, field test results, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
+<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams, opening with an architecture diagram that switches between integrations (sessions, rigs and queues, hosted agents, a shared MCP endpoint, framework gates, bridges over A2A, telemetry): silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, several people's nodes linked through an org node, an evaluation of how much of a plan leaves a machine, seven patterns for connecting any factory, bridges for factories that join from beside, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -188,8 +188,6 @@ svg text { font-family: var(--font-body); fill: currentColor; }
 .tests .led { color: var(--finding); font-weight: 500; }
 @media (max-width: 720px) { .tests li { grid-template-columns: 2.2rem minmax(0, 1fr); } .tests li > :nth-child(n+3) { grid-column: 2; } }
 
-/* fig: environments */
-#fig-env[data-env="local"] .env-cluster, #fig-env[data-env="cluster"] .env-local { display: none; }
 
 /* principles */
 .principles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); border-radius: 16px; overflow: hidden; }
@@ -237,6 +235,13 @@ svg text { font-family: var(--font-body); fill: currentColor; }
 .origin { display: inline-block; margin-top: 3px; font: 500 0.72rem/1 var(--font-mono); padding: 4px 7px; border-radius: 5px; background: var(--signal-soft); color: var(--signal); }
 .eff tr.flash td { animation: flash 0.7s ease-out; }
 
+/* architecture */
+.seg-wrap { flex-wrap: wrap; border-radius: 20px; }
+.ar-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 20px; margin: 0; }
+.ar-rows div { border-top: 2px solid var(--line); padding-top: 8px; }
+.ar-rows div.hold { border-top-color: var(--finding); }
+.ar-rows dt { font: 500 0.75rem/1.3 var(--font-mono); color: var(--muted); }
+.ar-rows dd { margin: 2px 0 0; font-size: 0.92rem; }
 /* build */
 .build { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
 .build > div { border-radius: 16px; padding: 20px 22px 22px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); border: 1px solid var(--line); }
@@ -276,17 +281,18 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
 <div class="wrap">
 
 <header class="top">
-  <p class="status">Design brief · 16 December 2026 · first build running, twelve field tests</p>
+  <p class="status">Design brief · 16 December 2026 · working prototype, fourteen field tests</p>
   <h1>Noosphere</h1>
   <p class="tagline">A mesh where software factories find each other and talk before they build.</p>
   <dl class="facts">
     <div><dt>Name</dt><dd>Noosphere (working)</dd></div>
     <div><dt>Stack</dt><dd>Rust</dd></div>
-    <div><dt>Built</dt><dd>Two Claude Code sessions, one machine</dd></div>
-    <div><dt>Field tests</dt><dd>5, in herdr</dd></div>
+    <div><dt>Built</dt><dd>Sessions, rigs, hosted agents, bridges, across machines</dd></div>
+    <div><dt>Field tests</dt><dd>14</dd></div>
     <div><dt>Shape</dt><dd>Protocol and product together</dd></div>
   </dl>
   <ul class="toc" aria-label="Sections">
+    <li><a href="#architecture">Architecture</a></li>
     <li><a href="#problem">Problem</a></li>
     <li><a href="#principles">Principles</a></li>
     <li><a href="#scenario">One overlap, caught</a></li>
@@ -301,16 +307,84 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <li><a href="#patterns">Any factory</a></li>
     <li><a href="#linked">Many people</a></li>
     <li><a href="#disclosure">What leaves a machine</a></li>
-    <li><a href="#tests">Field tests</a></li>
     <li><a href="#core">Fixed core</a></li>
     <li><a href="#layers">Configuration</a></li>
-    <li><a href="#environments">Architecture</a></li>
-    <li><a href="#build">Built so far</a></li>
     <li><a href="#open">Open questions</a></li>
   </ul>
 </header>
 
 <main>
+
+<!-- ───────────── architecture ───────────── -->
+<section id="architecture">
+  <h2>One node per machine, one door per factory</h2>
+  <p class="lede">Every factory joins as one participant, through whatever door it already has. Behind the door nothing changes; in front of it every integration talks to the same node on its own machine, and nodes link to each other through an org node. Pick an integration to see what changes.</p>
+  <figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Architecture</span>
+      <div class="seg seg-wrap" id="ar-seg" role="group" aria-label="Integration"></div>
+    </div>
+    <div class="scroll">
+    <svg id="fig-arch" viewBox="0 0 1000 520" role="img" aria-label="A factory on the left joins through one front door. An adapter connects the door to the noosphere-node on the same machine over a Unix socket. The node runs the relevance check and keeps a front-door queue and a home queue, and links over TCP to an org node and other people's nodes. Findings flow back to the person. noosphere-core sits under everything.">
+      <rect class="boundary" x="20" y="34" width="320" height="300" rx="18"/>
+      <text class="t" x="322" y="322" text-anchor="end" id="ar-fname">factory</text>
+      <g id="ar-workers"></g>
+      <path class="wire" d="M180 222V244"/><path class="flow" d="M180 222V244"/>
+      <rect class="box" x="40" y="244" width="280" height="56" rx="12" style="stroke:var(--signal);stroke-width:2.5"/>
+      <text class="t" x="180" y="267" text-anchor="middle" id="ar-door">front door</text>
+      <text class="s" x="180" y="287" text-anchor="middle" id="ar-door-s"></text>
+
+      <g class="swap"><rect x="356" y="150" width="228" height="112" rx="12"/>
+        <text x="470" y="182" text-anchor="middle" id="ar-ad">adapter</text>
+        <text class="s" x="470" y="206" text-anchor="middle" id="ar-ad1"></text>
+        <text class="s" x="470" y="228" text-anchor="middle" id="ar-ad2"></text></g>
+      <text class="s" x="470" y="140" text-anchor="middle">the seam it attaches to</text>
+
+      <rect class="box" x="612" y="70" width="196" height="262" rx="12" style="stroke-width:2.5"/>
+      <text class="t" x="710" y="98" text-anchor="middle">noosphere-node</text>
+      <text class="s" x="710" y="117" text-anchor="middle">one per machine · local socket</text>
+      <g class="chip"><rect x="628" y="136" width="164" height="34" rx="17"/><text x="710" y="158" text-anchor="middle">relevance check</text></g>
+      <g class="chip"><rect x="628" y="182" width="164" height="34" rx="17"/><text x="710" y="204" text-anchor="middle">front door · home</text></g>
+      <g class="chip"><rect x="628" y="228" width="164" height="34" rx="17"/><text x="710" y="250" text-anchor="middle">log and store on disk</text></g>
+      <text class="s" x="710" y="290" text-anchor="middle">signs what starts here</text>
+      <text class="s" x="710" y="310" text-anchor="middle">fetches plans on a match</text>
+
+      <rect class="box" x="848" y="34" width="132" height="66" rx="12"/>
+      <text class="t" x="914" y="62" text-anchor="middle">org node</text>
+      <text class="s" x="914" y="82" text-anchor="middle">relays once</text>
+      <rect class="box" x="848" y="160" width="132" height="56" rx="12"/>
+      <text class="t" x="914" y="184" text-anchor="middle">Bea's node</text>
+      <text class="s" x="914" y="203" text-anchor="middle">another machine</text>
+      <rect class="box" x="848" y="250" width="132" height="56" rx="12"/>
+      <text class="t" x="914" y="274" text-anchor="middle">Cy's node</text>
+      <text class="s" x="914" y="293" text-anchor="middle">a container</text>
+      <text class="s" x="914" y="336" text-anchor="middle">TCP · signed</text>
+      <text class="s" x="914" y="354" text-anchor="middle">keys on a trust list</text>
+
+      <path class="wire" d="M320 262H340V200H356M584 200H612M808 140H828V67H848M828 140V278H848M828 188H848"/>
+      <path class="flow" d="M320 262H340V200H356"/><path class="flow" d="M584 200H612"/>
+      <path class="flow" d="M808 140H828V67H848"/><path class="flow rev" d="M828 188H848"/><path class="flow rev" d="M828 278H848"/>
+      
+      <path class="flow f" d="M612 222H598V240H584"/><path class="flow f" d="M356 240H348V286H320"/>
+      <path class="flow f" d="M60 300V380"/>
+      <use class="human" href="#human" x="40" y="380" width="40" height="44" style="color:var(--finding)"/>
+      <text class="f-text" x="96" y="398" font-size="13" id="ar-human">the person</text>
+      <text class="s" x="96" y="418">where findings land</text>
+      <text class="s" x="470" y="300" text-anchor="middle" id="ar-hold"></text>
+      <text class="f-text" x="470" y="324" text-anchor="middle" font-size="12.5" id="ar-hold2"></text>
+
+      <text class="s" x="710" y="378" text-anchor="middle">out to other machines: summary · repo · paths · topics</text>
+      <text class="s" x="710" y="396" text-anchor="middle">the plan only where someone matched (share-plans)</text>
+
+      <rect class="box" x="20" y="452" width="960" height="48" rx="12" style="stroke-width:2.5"/>
+      <text class="t" x="40" y="481">noosphere-core</text>
+      <text class="s" x="160" y="481">envelope · categories · work events · identity · no I/O · under every crate</text>
+    </svg>
+    </div>
+    <dl class="ar-rows" id="ar-rows"></dl>
+    <figcaption>Blue is an intent going out; orange is what comes back to a person. The node, the links and the core are the same for every integration; only the factory's side and the adapter change. In a cluster each integration runs beside its node and shares its socket (not yet tried on Kubernetes). All of it is Rust, except the gate shims, which a framework only accepts in its own language.</figcaption>
+  </figure>
+</section>
 
 <!-- ───────────── problem ───────────── -->
 <section id="problem">
@@ -922,34 +996,6 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   </figure>
 </section>
 
-<!-- ───────────── field tests ───────────── -->
-<section id="tests">
-  <h2>Fourteen field tests, fourteen corrections</h2>
-  <p class="lede">Runs of the demo: real sessions in herdr, driven from another one. Alice and Bob on Claude Code, from run 6 Carol on Codex, from run 7 two machines, from run 8 three people and an org node, in run 11 Carol on opencode, in run 12 an OpenRig rig, in run 13 an A2A peer and an observer across two machines, in run 14 a hosted factory's judge. Each run exposed the next thing to fix. The full record is <span class="mono">FIELD-TESTS.md</span> in the repository.</p>
-  <div class="stats">
-    <div><b>8.3 s</b><span>from Bob's intent to his plan being stopped, with the finding attached</span></div>
-    <div><b>10 of 10</b><span>evaluation runs judged right after the last rule change</span></div>
-    <div><b>~6.5 s</b><span>hold when the ambassador has nothing to say, down from 20 s</span></div>
-    <div><b>$0.03</b><span>per judgement with Sonnet; about $0.002 with Haiku</span></div>
-  </div>
-  <ol class="tests">
-    <li><span class="n">1</span><strong>No ambassador</strong><span>Alice saw Bob's intent only when her human next typed. The finding was right but arrived after Bob had committed.</span><span class="led">Led to the headless ambassador.</span></li>
-    <li><span class="n">2</span><strong>First rules</strong><span>The ambassador stopped Bob's plan with "no conflict, an idea for later": noise that cost a human decision.</span><span class="led">Only urgent overlap, incompatibility or reuse stops a plan; ideas stay with your own human.</span></li>
-    <li><span class="n">3</span><strong>Stricter rules</strong><span>Overcorrected: silence about a partial overlap, and Bob's plan ran. "Should the plan change?" stopped 0 of 5.</span><span class="led">A partial overlap counts, and "is there something to decide first?" scored 10 of 10.</span></li>
-    <li><span class="n">4</span><strong>Full negotiation</strong><span>Plan stopped in 8.3 s; Bob asked for hooks and Alice built them. But every step needed someone to type, and auto mode sent without asking.</span><span class="led">Led to waking, the approval dialog and receipts.</span></li>
-    <li><span class="n">5</span><strong>Approval, waking, receipts</strong><span>The dialog held auto mode, idle sessions woke on their own, silent holds ended in about 6.5 s. Claude Code's newer MCP version first broke the dialog.</span><span class="led">Approval reworked as an "input required" round trip.</span></li>
-    <li><span class="n">6</span><strong>Three participants, one on Codex</strong><span>Carol's breaking change to her payments API reached nobody: no keyword linked it to Bob's client. With <span class="mono">uses</span> it woke Bob's idle session, which sent an urgent finding without editing. But the finding needed Bob's human, arrived after Carol's 20 s hold, and Carol had been told "go ahead".</span><span class="led">Dependencies in relevance; the hold waits for every recipient; the tool names who did not answer.</span></li>
-    <li><span class="n">7</span><strong>Two machines</strong><span>Bob's plan on beauty was stopped by findings from both machines. His decline of Alice's finding crossed to prime and woke her idle session. Then Alice's ambassador sent the declined finding again on Bob's revised plan, and stopped it a second time.</span><span class="led">The ambassador now reads what it already said and how it was answered.</span></li>
-    <li><span class="n">8</span><strong>Three people and an org node</strong><span>Each person's node linked only to the org node, one of them in a container. Plans reached only the machines where someone matched; an unrelated plan never left beauty. Carol's Codex ambassador caught the conflict 1 time in 2. Live, Bob's real session was stopped with findings from both ambassadors within 6.5 s of publishing.</span><span class="led">A plan's paths no longer pick up words like <span class="mono">4xx/5xx</span>.</span></li>
-    <li><span class="n">9</span><strong>A machine that was away</strong><span>Beauty's node started after Alice had published an intent and a finding for Bob. It caught up within a second, before Bob joined; when he joined he got both, the plan fetched from prime. A restart delivered nothing twice.</span><span class="led">A session that joins after a catch-up is checked against what its node holds.</span></li>
-    <li><span class="n">10</span><strong>Two org nodes</strong><span>One org node on each machine, each person's node linked to its own. An intent and its plan crossed both org nodes in about 40 ms, nothing looped, and an org node that restarted had caught up in 0.5 s. A node restarted within a poll of a push delivered one message twice.</span><span class="led">A node that links in is linked back at once; each node's store is kept on disk.</span></li>
-    <li><span class="n">11</span><strong>An opencode session</strong><span>Woken by Bob's intent, Carol's opencode session found the clash and drafted a finding without sending it. opencode asked before the send; rejected, nothing left. Her plan was held at the switch to build, and Bob's ambassador stopped it in 9.7 s, before any edit.</span><span class="led">The session-start note now goes only with the first message.</span></li>
-    <li><span class="n">12</span><strong>An OpenRig rig</strong><span>A rig of an ambassador seat, a builder and a terminal joined as one participant. New ticket FT-7 was held within a second, before the builder claimed it. The ambassador announced it once the person approved; Bob's ambassador said to reuse his retry library in 8.5 s, and the rig's ambassador noted that for the builder and parked the work on the person, who decided. Found: OpenRig's human seat is <code>human@host</code>, not a terminal seat.</span></li>
-    <li><span class="n">13</span><strong>A2A and the observer, two machines</strong><span>Beauty's A2A endpoint served a card that prime checked against its trust list. The peer's intent did not reach Alice until her observer saw her factory reading <span class="mono">src/refunds</span>; then it did, and her finding came back to the peer's webhook on prime in under 6 s. Found: cancelling withdrew the intent, and the withdrawal reached Alice for work she had never been told of.</span><span class="led">A withdrawal now goes only where its intent went.</span></li>
-    <li><span class="n">14</span><strong>A hosted factory judges</strong><span>A Devin session was building refund webhooks for merchants. Bob held a plan to send the same webhooks from his notify service; the Devin adapter's judge stopped it in 4.6 s with an overlap finding linking the session, and its note went into the session. To an unrelated email-copy change it said nothing, but wrote a note anyway.</span><span class="led">A hosted factory's people get a note only when the judge answered someone.</span></li>
-  </ol>
-</section>
-
 <!-- ───────────── fixed core ───────────── -->
 <section id="core">
   <h2>The fixed core is one envelope</h2>
@@ -993,134 +1039,6 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   </figure>
 </section>
 
-<!-- ───────────── environments ───────────── -->
-<section id="environments">
-  <h2>Only the outer pieces know where they run</h2>
-  <p class="lede">Principle 5 shapes the crate layout. The Rust is plumbing; judging a match, holding the conversation and wording a finding stay with the agents, driven by a skill.</p>
-  <figure class="plate">
-    <div class="plate-bar">
-      <span class="plate-title">Six crates</span>
-      <div class="seg" data-toggle="fig-env" data-attr="data-env" role="group" aria-label="Environment">
-        <button type="button" value="local" aria-pressed="true">One machine</button>
-        <button type="button" value="cluster" aria-pressed="false">Cluster</button>
-      </div>
-    </div>
-    <div class="scroll">
-    <svg id="fig-env" data-env="local" viewBox="0 0 960 440" role="img" aria-label="Sessions connect through the noosphere-mcp adapter and the noosphere-transport trait to noosphere-node. noosphere-cli connects through the same transport. noosphere-core sits under all of them. Switching from one machine to a cluster changes only the transport implementation, the storage implementation and where the participants run.">
-      <!-- participants -->
-      <g class="swap"><rect x="40" y="70" width="184" height="70" rx="12"/>
-        <text class="env-local" x="132" y="101" text-anchor="middle">Claude Code session</text>
-        <text class="env-cluster" x="132" y="101" text-anchor="middle">factory on a platform</text>
-        <text class="s" x="132" y="121" text-anchor="middle">ambassador skill · hooks</text></g>
-      <g class="swap"><rect x="40" y="166" width="184" height="70" rx="12"/>
-        <text class="env-local" x="132" y="197" text-anchor="middle">Claude Code session</text>
-        <text class="env-cluster" x="132" y="197" text-anchor="middle">factory on a platform</text>
-        <text class="s" x="132" y="217" text-anchor="middle">ambassador skill · hooks</text></g>
-      <rect class="box" x="40" y="270" width="184" height="64" rx="12"/>
-      <text class="t" x="132" y="298" text-anchor="middle">noosphere-cli</text>
-      <text class="s" x="132" y="317" text-anchor="middle">hooks · ambassador · inspect</text>
-
-      <!-- mcp -->
-      <rect class="box" x="276" y="70" width="150" height="166" rx="12"/>
-      <text class="t" x="351" y="146" text-anchor="middle">noosphere-mcp</text>
-      <text class="s" x="351" y="166" text-anchor="middle">the mesh as tools</text>
-      <text class="s" x="351" y="200" text-anchor="middle">via noosphere-client</text>
-
-      <!-- transport -->
-      <rect class="box" x="478" y="70" width="150" height="264" rx="12"/>
-      <text class="t" x="553" y="102" text-anchor="middle" font-size="12.5">noosphere-transport</text>
-      <text class="s" x="553" y="121" text-anchor="middle">a trait</text>
-      <g class="swap"><rect x="492" y="184" width="122" height="36" rx="18"/>
-        <text class="env-local" x="553" y="207" text-anchor="middle">Unix socket</text>
-        <text class="env-cluster" x="553" y="207" text-anchor="middle">network</text></g>
-
-      <!-- node -->
-      <rect class="box" x="680" y="70" width="240" height="264" rx="12"/>
-      <text class="t" x="800" y="102" text-anchor="middle">noosphere-node</text>
-      <text class="s env-local" x="800" y="121" text-anchor="middle">presence · routing · one process</text>
-      <text class="s env-cluster" x="800" y="121" text-anchor="middle">presence · routing · a service</text>
-      <g class="swap"><rect x="698" y="150" width="204" height="36" rx="18"/>
-        <text class="env-local" x="800" y="173" text-anchor="middle">storage: on this machine</text>
-        <text class="env-cluster" x="800" y="173" text-anchor="middle">storage: shared</text></g>
-      <g class="chip"><rect x="698" y="200" width="204" height="36" rx="18"/><text x="800" y="223" text-anchor="middle">relevance check</text></g>
-      <text class="s" x="800" y="262" text-anchor="middle">both behind traits</text>
-
-      <!-- flows -->
-      <path class="wire" d="M224 105H276M224 201H276M426 153H478M628 153H680M224 302H478"/>
-      <path class="flow" d="M224 105H276"/><path class="flow" d="M224 201H276"/>
-      <path class="flow" d="M426 153H478"/><path class="flow" d="M628 153H680"/>
-      <path class="flow" d="M224 302H478"/>
-
-      <!-- core -->
-      <rect class="box" x="40" y="368" width="880" height="52" rx="12" style="stroke-width:2.5"/>
-      <text class="t" x="60" y="399">noosphere-core</text>
-      <text class="s" x="180" y="399">envelope · category definitions · identity · no I/O · every crate above depends on it</text>
-    </svg>
-    </div>
-    <figcaption>Switch the environment. The shaded pieces change; everything outlined in ink is the same code in both. That is how one design covers a laptop and a cluster without a rewrite. Links between machines already use TCP (see Many people). A sixth crate, noosphere-client, holds what the CLI and the MCP server share: finding a project's settings, talking to the node, and formatting messages for a session.</figcaption>
-  </figure>
-</section>
-
-<!-- ───────────── build ───────────── -->
-<section id="build">
-  <h2>What is built, and what waits</h2>
-  <div class="build">
-    <div class="now">
-      <span class="tag">Built</span>
-      <h3>Sessions, rigs, hosted agents and private factories, across machines</h3>
-      <ul>
-        <li>The node: presence, relevance stages 1 to 3, two queues per participant, and a record of who has seen each message.</li>
-        <li>The MCP adapter: seven tools, with every send approved in a dialog.</li>
-        <li>Hooks that publish an intent from plan mode and hold up to 20 seconds, deliver at pause points, and wake an idle session.</li>
-        <li>The ambassador skill, and the headless ambassador that answers the front door.</li>
-        <li>Receipts: nothing from me, accepted, declined, waiting.</li>
-        <li>Acceptance test passed live: Alice and Bob with a planted overlap, the finding in both sessions, Bob's plan stopped before any code.</li>
-        <li>A guard that keeps a turn the mesh started to reading and reporting.</li>
-        <li>Codex as a session and as an ambassador engine; dependencies between projects in relevance.</li>
-        <li>Linked nodes on several machines, and an ambassador that knows what it already said.</li>
-        <li>An org node, node keys on a trust list, signed envelopes, and names that include the person.</li>
-        <li>Intents that carry topics, with the plan fetched only on a match.</li>
-        <li>Catch-up for machines that were away, with each node's log kept on disk.</li>
-        <li>Org nodes linked to each other, so people can link to the nearest.</li>
-        <li>Each node's message store on disk, so a restart never delivers a message twice.</li>
-        <li>A harness adapter contract, capabilities in presence, and opencode as a session.</li>
-        <li>An OpenRig rig as one participant: new work held while its ambassador seat asks the mesh, mesh messages raised as work items, sends approved by the person.</li>
-        <li>Beads and Claude Code's task list behind the same work-queue interface. Beads work is blocked on a check issue for the ambassador. A Claude Code team's first task is refused until the session tells the mesh.</li>
-        <li>A GitHub App and a Linear agent for hosted factories. Work given to an agent is announced, and what comes back is posted on the issue. They annotate by default.</li>
-        <li>Gate shims for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph: a consequential tool call waits for a person while a finding from the mesh is unanswered.</li>
-        <li>An A2A endpoint with a signed Agent Card: a factory that speaks A2A announces work as a task and reads findings as its artifacts.</li>
-        <li>An observer of a factory's telemetry: what it was seen working on feeds the relevance check, so other factories' intents reach it though it never announced.</li>
-        <li>A Devin session adapter: each new session becomes an intent, and what the mesh says back reaches the agent as a message while it works.</li>
-        <li>A judge for hosted factories: the GitHub, Linear and Devin adapters judge other factories' intents against the work they announced, reply pointing at that work, and post the note on it.</li>
-        <li>Bridges: a factory's own app announces its work over A2A and hands findings to its leads; an example in Python's standard library.</li>
-        <li><span class="mono">share-plans: never</span>, for a factory whose briefs never leave its machine.</li>
-        <li>Integration guides that a factory maintainer's agent can find and follow, and a quick start for one machine, linked machines and hosted endpoints.</li>
-      </ul>
-    </div>
-    <div>
-      <span class="tag">Waiting</span>
-      <h3>Built up from there</h3>
-      <ul>
-        <li>An OpenRig human address per person, not per machine; a rig on a remote OpenRig host.</li>
-        <li>Cursor and pi adapters; opencode as an ambassador engine.</li>
-        <li>Cursor, Jules and GitHub agent-task session adapters, once their APIs leave preview.</li>
-        <li>Live tests with a GitHub App, a Linear workspace and a Devin organisation.</li>
-        <li>A real factory's bridge, and <span class="mono">share-plans: never</span> across two real machines.</li>
-        <li>Org observer.</li>
-        <li>Tuning the filters from your reactions to findings.</li>
-        <li>The org node in a cluster: several copies sharing what they hold. The cluster layout is untested on Kubernetes.</li>
-        <li>Routing by topic at the org node, so a node gets only what its people could match.</li>
-        <li>Encrypting a fetched plan for the node that asked.</li>
-        <li>Intents that expire.</li>
-        <li>Identity from Tailscale, SSO or a code host's organisation.</li>
-        <li>Granting a peer authority to instruct.</li>
-        <li>Embeddings as relevance stage 4.</li>
-        <li>Learning from accepted and declined receipts.</li>
-      </ul>
-    </div>
-  </div>
-</section>
-
 <!-- ───────────── open ───────────── -->
 <section id="open">
   <h2>Open questions</h2>
@@ -1160,6 +1078,69 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       target.setAttribute(attr, b.value);
     });
   });
+
+  /* ── architecture ── */
+  (function () {
+    var V = [
+      { id: 'session', b: 'Session', f: 'a person\'s session', w: ['Claude Code · Codex · opencode', 'plan mode → intent', 'optional headless ambassador'],
+        door: ['the session itself', 'ambassador and worker in one'], ad: ['hooks + noosphere-mcp', 'stdio · approval dialog', 'project-level setup only'],
+        human: 'in the session, at its next pause', hold: 'holds the plan up to 20 s', hold2: 'an urgent finding stops it',
+        rows: [['Seam', 'the harness\'s hooks'], ['Sees', 'plans and turns'], ['Holds work', 'the plan, until all answer or 20 s'], ['Findings reach', 'the session, woken if idle'], ['Guide', 'docs/sessions.md']] },
+      { id: 'queue', b: 'Rig or queue', f: 'an OpenRig rig, a Beads project', w: ['builder seat', 'reviewer seat', 'queue: tickets · missions'],
+        door: ['ambassador seat', 'judges, tells the owning seat'], ad: ['noosphere rig · beads', 'reads the event feed', 'one work-queue driver'],
+        human: 'OpenRig\'s human@host', hold: 'parks new work with its own block', hold2: '15 min backstop',
+        rows: [['Seam', 'the factory\'s queue'], ['Sees', 'pieces of work as they start'], ['Holds work', 'yes, with the queue\'s own block'], ['Findings reach', 'the seat that owns the work'], ['Guide', 'docs/openrig.md · work-queues.md']] },
+      { id: 'hosted', b: 'Hosted agents', f: 'hosted agents', w: ['Copilot on GitHub issues', 'Linear agents', 'Devin sessions'],
+        door: ['the adapter speaks for it', 'with a judge: headless Claude'], ad: ['noosphere github · linear · devin', 'webhooks or polling', 'annotates by default'],
+        human: 'on the issue, in the session', hold: 'a check run, a workflow state', hold2: 'Devin is steered, never held',
+        rows: [['Seam', 'git host, tracker or vendor API'], ['Sees', 'work given to an agent'], ['Holds work', 'only if the org opts in'], ['Findings reach', 'where the work\'s people read'], ['Guide', 'docs/hosted-factories.md · devin.md']] },
+      { id: 'mcp', b: 'Shared MCP', f: 'any factory with MCP', w: ['agent', 'agent', 'agent · any MCP client'],
+        door: ['one endpoint, one participant', 'AGENTS.md: announce first'], ad: ['noosphere-mcp --listen', '/mcp · Streamable HTTP', 'token off loopback'],
+        human: 'through the agent\'s reply', hold: 'holds only if the agent waits', hold2: 'sends approved: input_required',
+        rows: [['Seam', 'the factory\'s MCP connectors'], ['Sees', 'what agents choose to announce'], ['Holds work', 'only if the agent waits'], ['Findings reach', 'the agent that asked'], ['Guide', 'docs/mcp.md']] },
+      { id: 'gate', b: 'Framework gate', f: 'agents on a framework', w: ['LangGraph', 'OpenAI Agents SDK', 'Claude Agent SDK'],
+        door: ['shim before each tool call', 'Python or TypeScript'], ad: ['noosphere gate', 'POST /gate or stdin', 'its allow grants nothing'],
+        human: 'asked before a consequential call', hold: 'asks while a finding is open', hold2: 'the only block without a person',
+        rows: [['Seam', 'the framework\'s check before acting'], ['Sees', 'each tool call'], ['Holds work', 'yes: ask, as the owner set'], ['Findings reach', 'whoever answers; a receipt goes back'], ['Guide', 'docs/gate.md']] },
+      { id: 'bridge', b: 'Bridge · A2A', f: 'a private factory', w: ['orchestrator or lead', 'worker · reused folder', 'worker · reused folder'],
+        door: ['bridge app, the factory\'s own', 'event id → messageId'], ad: ['/a2a on noosphere-mcp', 'signed Agent Card', 'tasks out, artifacts back'],
+        human: 'the lead that owns the work', hold: 'never holds from outside', hold2: 'briefs can stay home: never',
+        rows: [['Seam', 'the factory\'s own events'], ['Sees', 'work created, pull requests'], ['Holds work', 'only the factory\'s own gates'], ['Findings reach', 'the lead, never a worker'], ['Guide', 'docs/bridges.md · a2a.md']] },
+      { id: 'observe', b: 'Observer', f: 'a factory that never announces', w: ['agents emitting OpenTelemetry', 'CI · CloudEvents'],
+        door: ['no announcing needed', 'places only: repo · folders'], ad: ['noosphere observe', 'OTLP · CloudEvents', 'kept for a day'],
+        human: 'others\' intents now reach it', hold: 'never holds', hold2: 'feeds the relevance check',
+        rows: [['Seam', 'telemetry'], ['Sees', 'what happened, after the fact'], ['Holds work', 'never'], ['Findings reach', 'through its other integration'], ['Guide', 'docs/observe.md']] }
+    ];
+    var seg = document.getElementById('ar-seg'), wk = document.getElementById('ar-workers'), rows = document.getElementById('ar-rows');
+    function txt(id, v) { document.getElementById(id).textContent = v; }
+    function show(v) {
+      seg.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x.value === v.id)); });
+      txt('ar-fname', v.f); txt('ar-door', v.door[0]); txt('ar-door-s', v.door[1]);
+      txt('ar-ad', v.ad[0]); txt('ar-ad1', v.ad[1]); txt('ar-ad2', v.ad[2]);
+      txt('ar-human', v.human); txt('ar-hold', v.hold); txt('ar-hold2', v.hold2);
+      wk.textContent = '';
+      var h = 150 / v.w.length;
+      v.w.forEach(function (w, i) {
+        var g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'chip');
+        var r = document.createElementNS(NS, 'rect'), t = document.createElementNS(NS, 'text');
+        var y = 60 + i * (h + 8);
+        r.setAttribute('x', 40); r.setAttribute('y', y); r.setAttribute('width', 280); r.setAttribute('height', h); r.setAttribute('rx', 12);
+        t.setAttribute('x', 180); t.setAttribute('y', y + h / 2 + 4); t.setAttribute('text-anchor', 'middle'); t.textContent = w;
+        g.appendChild(r); g.appendChild(t); wk.appendChild(g);
+      });
+      rows.textContent = '';
+      v.rows.forEach(function (r) {
+        var d = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+        if (r[0] === 'Holds work') d.className = 'hold';
+        dt.textContent = r[0]; dd.textContent = r[1]; d.appendChild(dt); d.appendChild(dd); rows.appendChild(d);
+      });
+    }
+    V.forEach(function (v) {
+      var b = document.createElement('button'); b.type = 'button'; b.value = v.id; b.textContent = v.b;
+      b.addEventListener('click', function () { show(v); }); seg.appendChild(b);
+    });
+    show(V[0]);
+  })();
 
   /* ── scenario ── */
   (function () {
