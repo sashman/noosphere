@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>noosphere console</title>
+<meta name="claude:search" content="A clickable prototype of the Noosphere console, the front end of its observability layer, filled with sample data. Six views: what needs the person, every conversation between factories with a sequence diagram of who heard a plan and why, a map of nodes and front doors, a noise funnel with charts, what left this machine, and health. A dashboard for a mesh of coding agents and software factories, in the style of a service-mesh or agent-fleet monitor.">
+<link rel="icon" id="favicon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* A record, not a dashboard: rules and type instead of boxes, colour only where it means something.
+     Blue is traffic on the mesh, orange is what reaches a person, red is an error. Everything else is ink and slate,
+     warnings included: they carry a word, not a colour. The palette and type are the Envelope identity.
+     Two fills mark a choice: --sel for the selected thing (a row, a door), --press for the control that is on. */
+  --bg: #ffffff;
+  --rail: #f5f6f8;
+  --ink: #131a29;
+  --ink2: #3b4558;
+  --muted: #5d687d;
+  --faint: #a7b0c0;
+  --line: #e2e5eb;
+  --hover: #f2f4f7;
+  --sel: #edf1fa;
+  --press: #e8ebf0;
+  --bar: #8a95aa;
+  --signal: #3454d1;
+  --finding: #b45309;
+  --warn: #3b4558;
+  --crit: #b42318;
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141c; --rail: #0b0f15; --ink: #e5e9f0; --ink2: #c1c8d5; --muted: #929cae; --faint: #4c5567; --line: #232a37;
+    --hover: #161c27; --sel: #18213a; --press: #1f2633; --bar: #69758c; --signal: #8ca4ff; --finding: #f0a04b; --warn: #c1c8d5; --crit: #ff8b80;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141c; --rail: #0b0f15; --ink: #e5e9f0; --ink2: #c1c8d5; --muted: #929cae; --faint: #4c5567; --line: #232a37;
+  --hover: #161c27; --sel: #18213a; --press: #1f2633; --bar: #69758c; --signal: #8ca4ff; --finding: #f0a04b; --warn: #c1c8d5; --crit: #ff8b80;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 14.5px/1.5 var(--font-body); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, dl, dd, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+h1 { font: 700 1.55rem/1.15 var(--font-display); letter-spacing: -0.015em; text-wrap: balance; }
+h2 { font: 600 1.12rem/1.3 var(--font-body); text-wrap: balance; }
+h3 { font: 600 0.95rem/1.3 var(--font-body); }
+a { color: var(--signal); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 3px; }
+.mono { font-family: var(--font-mono); font-size: 0.86em; }
+.num { font-variant-numeric: tabular-nums; }
+.meta { color: var(--muted); font-size: 0.88rem; }
+.ink { color: var(--ink); font-weight: 500; }
+
+/* shell */
+.app { display: grid; grid-template-columns: 196px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 11px 24px; border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: flex-end; gap: 8px; margin-right: auto; color: var(--ink); text-decoration: none; }
+.brand svg { display: block; flex: none; }
+.brand b { font: 700 1.1rem/1 var(--font-display); letter-spacing: -0.02em; }
+.brand span { font: 400 0.95rem/1 var(--font-body); color: var(--muted); }
+.sample { font-size: 0.82rem; color: var(--muted); }
+.seg { display: inline-flex; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: none; padding: 4px 9px; border-radius: 5px; color: var(--muted); cursor: pointer; font-size: 0.88rem; white-space: nowrap; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { color: var(--ink); background: var(--press); font-weight: 600; }
+.seg .n { color: var(--muted); font-weight: 400; margin-left: 5px; font-variant-numeric: tabular-nums; }
+.rail { background: var(--rail); border-right: 1px solid var(--line); padding: 18px 10px; display: flex; flex-direction: column; gap: 1px; overflow: auto; }
+.rail a { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 5px; color: var(--ink2); text-decoration: none; font-size: 0.93rem; white-space: nowrap; }
+.rail a:hover { background: var(--hover); color: var(--ink); }
+.rail a[aria-current="page"] { color: var(--ink); font-weight: 600; background: var(--press); }
+.rail .count { color: var(--muted); font-weight: 400; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.rail .count.hot { color: var(--finding); font-weight: 600; }
+.rail .note { margin-top: auto; padding: 14px 10px 2px; font-size: 0.8rem; color: var(--muted); line-height: 1.45; white-space: normal; }
+main { overflow: auto; padding: 28px 34px 60px; min-width: 0; }
+.view { display: flex; flex-direction: column; gap: 30px; max-width: 1180px; }
+.head p { color: var(--muted); max-width: 68ch; margin-top: 6px; }
+.sect { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 16px; min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+.prose { max-width: 72ch; }
+.prose b { font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 820px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .rail { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line); padding: 6px 12px; }
+  .rail .note { display: none; }
+  main { padding: 20px 16px 40px; }
+}
+
+/* pieces */
+.tag { font-size: 0.85rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.tag.finding { color: var(--finding); }
+.tag.crit { color: var(--crit); }
+.tag.warn { color: var(--warn); }
+.tag.signal { color: var(--signal); }
+.tag.ink { color: var(--ink); }
+.tag.quiet { font-weight: 400; }
+.link { background: none; border: 0; padding: 0; color: var(--signal); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.link:hover { text-decoration-thickness: 2px; }
+.btn { border: 1px solid var(--line); background: var(--bg); padding: 4px 10px; border-radius: 5px; cursor: pointer; font-size: 0.85rem; color: var(--ink2); }
+.btn:hover { border-color: var(--faint); color: var(--ink); }
+.items > li { padding: 14px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.items > li:first-child { padding-top: 2px; }
+.items .what { font-weight: 600; font-size: 1rem; max-width: 75ch; }
+.items p { max-width: 80ch; }
+.plain { display: flex; flex-direction: column; gap: 4px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; align-items: baseline; max-width: 72ch; }
+.facts b { font: 600 1.15rem/1.3 var(--font-body); font-variant-numeric: tabular-nums; text-align: right; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 30px 40px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.89rem; }
+table.fit { width: auto; }
+table.fit th, table.fit td { padding-right: 32px; }
+table.fit th:last-child, table.fit td:last-child { padding-right: 0; }
+td.why { min-width: 12ch; }
+td .tag { white-space: normal; }
+td .reader + .reader { margin-top: 6px; }
+td .reader .sub { display: block; }
+th { text-align: left; font-weight: 500; font-size: 0.82rem; color: var(--muted); padding: 4px 14px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 8px 14px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.r, th.r { text-align: right; }
+td .sub { color: var(--muted); font-size: 0.82rem; }
+.empty { color: var(--muted); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; font-size: 0.9rem; }
+.kv dt { color: var(--muted); }
+.code { font: 400 0.84rem/1.5 var(--font-mono); background: var(--hover); padding: 8px 12px; border-radius: 4px; overflow-x: auto; white-space: pre; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.83rem; color: var(--muted); align-items: center; }
+.legend i { display: inline-block; width: 16px; height: 2.5px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.legend i.sq { width: 9px; height: 9px; border-radius: 2px; }
+
+/* identity */
+.who { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; vertical-align: bottom; }
+.who .mach { color: var(--muted); }
+.mark { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.25px solid var(--ink2); background: var(--bg); color: var(--ink2); font: 600 10px/1 var(--font-body); }
+.mark.you { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.mark.org { border: 0; border-radius: 0; background: none; }
+.mark.org svg { display: block; }
+.mark.two { font-size: 8.5px; letter-spacing: -0.03em; }
+h3 .who { vertical-align: -3px; }
+
+/* needs you: a queue */
+.count-h { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.queue tr.q { cursor: pointer; }
+.queue tr.q:hover td { background: var(--hover); }
+.queue tr.q.on td, .queue tr.qmore td { background: var(--sel); }
+.queue tr.q.on td { border-bottom: 0; }
+.queue td { padding: 10px 14px 10px 0; vertical-align: top; }
+.queue td:first-child, .queue th:first-child { padding-left: 10px; }
+.queue tr.qmore td { padding-top: 0; padding-bottom: 14px; }
+.queue .age { color: var(--muted); white-space: nowrap; }
+.queue .what { width: 100%; }
+.qbtn { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; font-weight: 500; line-height: inherit; }
+.strip { display: flex; flex-wrap: wrap; gap: 4px 28px; color: var(--muted); }
+.strip b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; margin-right: 2px; }
+
+/* conversations */
+.filters { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; }
+.filters input { font: inherit; font-size: 0.9rem; padding: 5px 2px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); min-width: 220px; flex: 0 1 280px; }
+.filters input:focus { outline: none; border-bottom-color: var(--ink2); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
+.split .detail { border-top: 1px solid var(--line); padding-top: 18px; }
+@media (min-width: 1180px) {
+  .split { grid-template-columns: minmax(300px, 0.8fr) minmax(0, 1.35fr); gap: 0; }
+  .split .detail { border-top: 0; padding: 0 0 0 30px; margin-left: 30px; border-left: 1px solid var(--line); position: sticky; top: 0; }
+}
+.detail { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
+.rows { border-top: 1px solid var(--line); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 12px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 10px; cursor: pointer; }
+.row:hover { background: var(--hover); }
+.row[aria-pressed="true"] { background: var(--sel); }
+.row .s { font-weight: 500; }
+.row .tag { font-size: 0.8rem; }
+.row .m { grid-column: 1 / -1; color: var(--muted); font-size: 0.82rem; }
+.more { margin-top: 10px; }
+.score { display: inline-block; position: relative; width: 44px; height: 4px; border-radius: 2px; background: var(--line); vertical-align: middle; margin-right: 8px; }
+.score i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--ink2); }
+.score.below i { background: var(--faint); }
+.score b { position: absolute; top: -4px; bottom: -4px; width: 1.5px; background: var(--muted); }
+.seq { overflow-x: auto; }
+.seq svg { display: block; width: 100%; min-width: 540px; max-width: 640px; height: auto; }
+.tag + span.meta, .link + span.meta { margin-left: 8px; }
+.items > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.seq text { font-family: var(--font-body); fill: var(--ink); }
+.seq .halo { paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.seq .step { transition: opacity 0.25s; }
+.seq .step.off { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .seq .step { transition: none; } }
+.said { display: flex; flex-direction: column; gap: 3px; }
+.said + .said { margin-top: 10px; }
+
+/* mesh */
+.meshgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
+@media (min-width: 1120px) { .meshgrid { grid-template-columns: minmax(0, 1.5fr) minmax(280px, 0.85fr); gap: 36px; } }
+.mesh { overflow-x: auto; }
+.mesh svg { display: block; width: 100%; min-width: 560px; max-width: 820px; height: auto; }
+.mesh text { font-family: var(--font-body); fill: var(--ink); }
+.mesh .door { cursor: pointer; outline: none; }
+.mesh .door:focus-visible circle { stroke: var(--signal); stroke-width: 3; }
+.mesh .door:hover circle.dot { fill: var(--ink2); }
+.mesh .edge { fill: none; stroke-linecap: round; transition: opacity 0.2s; }
+.mesh .hit { fill: none; stroke: transparent; stroke-width: 12; }
+@media (prefers-reduced-motion: reduce) { .mesh .edge { transition: none; } }
+
+/* charts */
+.funnel { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: 10px 16px; align-items: center; max-width: 900px; }
+.funnel .fl { font-size: 0.92rem; }
+.funnel .fl small { display: block; color: var(--muted); font-size: 0.8rem; }
+.funnel .fb { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 0.9rem; }
+.funnel .fb i { display: block; height: 12px; border-radius: 0 3px 3px 0; min-width: 3px; }
+.stackbar { display: flex; gap: 2px; height: 12px; max-width: 900px; }
+.stackbar i { display: block; height: 100%; min-width: 3px; }
+.stackbar i:first-child { border-radius: 3px 0 0 3px; }
+.stackbar i:last-child { border-radius: 0 3px 3px 0; }
+.stacklabels { display: flex; gap: 2px; max-width: 900px; margin-top: 6px; font-size: 0.85rem; color: var(--muted); }
+.stacklabels span { white-space: nowrap; min-width: 0; }
+.stacklabels b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; margin-right: 4px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart text { font-family: var(--font-body); fill: var(--muted); font-size: 11px; }
+.chart .bar:hover, .chart .bar:focus { opacity: 0.7; outline: none; }
+#tip { position: fixed; z-index: 10; pointer-events: none; background: var(--ink); color: var(--bg); padding: 6px 9px; border-radius: 5px; font-size: 0.8rem; line-height: 1.35; max-width: 300px; display: none; }
+#tip b { display: block; font-weight: 600; }
+#tip .id { display: block; font: 400 0.78rem/1.4 var(--font-mono); opacity: 0.85; margin-bottom: 2px; }
+#tip .l { display: block; }
+#tip .l + .l { margin-top: 1px; }
+th[data-tip] { cursor: help; }
+[data-tip] { cursor: default; }
+.door[data-tip], button[data-tip], a[data-tip] { cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <a class="brand" id="brand" href="#needs-you"><b>noosphere</b><span>console</span></a>
+    <div class="seg" id="scope" role="group" aria-label="Whose view"></div>
+    <div class="seg" id="period" role="group" aria-label="Period"></div>
+    <div class="sample" data-tip="txt:sample">Prototype with sample data</div>
+  </header>
+  <nav class="rail" id="rail" aria-label="Views"></nav>
+  <main id="main"></main>
+</div>
+<div id="tip" role="status"></div>
+
+<script>
+'use strict';
+/* ------------------------------------------------------------------
+   Sample data. The shapes are the ones the journal API would return:
+   a conversation is one intent and everything that followed from it.
+   Every name and number here is invented.
+------------------------------------------------------------------- */
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(20261218);
+const pick = a => a[Math.floor(R() * a.length)];
+const between = (a, b) => a + R() * (b - a);
+const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
+const NOW = Date.UTC(2026, 11, 18, 16, 40);   // the sample's "now": Friday 18 December 2026
+const ME = 'bob/laptop';
+const THRESHOLD = 0.35;
+const AWAY_SINCE = NOW - 19 * HOUR;
+
+const NODES = [
+  { id: 'org', person: 'Organisation', role: 'org', state: 'up' },
+  { id: 'bob/laptop', person: 'Bob', state: 'linked', seen: 2e3, behind: 0, refused: 0 },
+  { id: 'alice/desk', person: 'Alice', state: 'linked', seen: 1e3, behind: 0, refused: 0 },
+  { id: 'bea/workstation', person: 'Bea', state: 'catching-up', seen: 40e3, behind: 14, refused: 0 },
+  { id: 'cy/cloud', person: 'Cy', state: 'linked', seen: 3e3, behind: 0, refused: 2 },
+  { id: 'dee/notebook', person: 'Dee', state: 'away', seen: 19 * HOUR, behind: 37, refused: 0 },
+  { id: 'eli/desktop', person: 'Eli', state: 'linked', seen: 4e3, behind: 0, refused: 0 },     // linked, but nobody on it has opted in
+  { id: 'fay/laptop', person: 'Fay', state: 'linked', seen: 7e3, behind: 0, refused: 0 },
+];
+const PARTS = [
+  { id: 'bob/laptop/api-client', name: 'API client', door: 'session', harness: 'Claude Code', amb: 'headless', repos: ['acme/api-client'], uses: ['acme/http-kit', 'acme/billing'], terms: ['retry', 'http client', 'pagination', 'auth', 'rate limit'], hold: 20, w: 3 },
+  { id: 'bob/laptop/docs-site', name: 'Docs site', door: 'session', harness: 'Codex', amb: 'none', repos: ['acme/docs'], uses: [], terms: ['guide', 'webhook', 'quick start'], hold: 20, w: 1.5 },
+  { id: 'alice/desk/platform-rig', name: 'Platform rig', door: 'rig', harness: 'OpenRig', amb: 'seat', repos: ['acme/platform', 'acme/http-kit'], uses: [], terms: ['retry', 'http client', 'rate limit', 'queue', 'deploy'], hold: 900, w: 5 },
+  { id: 'alice/desk/billing', name: 'Billing', door: 'session', harness: 'Claude Code', amb: 'headless', repos: ['acme/billing'], uses: ['acme/platform'], terms: ['invoice', 'refund', 'webhook', 'currency'], hold: 20, w: 3 },
+  { id: 'bea/workstation/mobile', name: 'Mobile app', door: 'session', harness: 'opencode', amb: 'none', repos: ['acme/mobile', 'acme/api-client'], uses: [], terms: ['auth', 'pagination', 'push', 'offline'], hold: 20, w: 2.5 },
+  { id: 'cy/cloud/web-agents', name: 'Web agents', door: 'hosted', harness: 'GitHub App', amb: 'adapter', repos: ['acme/web'], uses: ['acme/api-client'], terms: ['auth', 'checkout', 'invoice', 'pagination'], hold: 0, w: 4 },
+  { id: 'cy/cloud/data-bridge', name: 'Data pipelines', door: 'bridge', harness: 'A2A bridge', amb: 'bridge', repos: ['acme/pipelines', 'acme/billing'], uses: [], terms: ['invoice', 'export', 'queue', 'currency'], hold: 0, share: 'never', w: 2 },
+  { id: 'dee/notebook/search', name: 'Search', door: 'session', harness: 'Claude Code', amb: 'headless', repos: ['acme/search', 'acme/platform'], uses: [], terms: ['index', 'pagination', 'queue'], hold: 20, w: 1.5 },
+];
+PARTS.forEach(p => { p.node = p.id.split('/').slice(0, 2).join('/'); });
+const byId = Object.fromEntries(PARTS.map(p => [p.id, p]));
+const nodeOf = Object.fromEntries(NODES.map(n => [n.id, n]));
+const personOf = pid => nodeOf[byId[pid].node].person;
+
+const WORK = {
+  'acme/api-client': [
+    ['Add a retry wrapper to the HTTP client', ['src/http/'], ['retry', 'http client', 'backoff']],
+    ['Switch list endpoints to cursor pagination', ['src/resources/'], ['pagination', 'cursor']],
+    ['Refresh access tokens before they expire', ['src/auth/'], ['auth', 'access tokens']],
+    ['Honour Retry-After on 429 responses', ['src/http/'], ['rate limit', 'retry']],
+    ['Generate types from the OpenAPI schema', ['codegen/'], ['openapi', 'types']],
+    ['Stream large downloads instead of buffering', ['src/http/'], ['http client', 'streaming']],
+    ['Typed errors for failed invoice calls', ['src/resources/'], ['invoice', 'errors']],
+  ],
+  'acme/docs': [
+    ['Rewrite the authentication guide', ['guides/auth.md'], ['auth', 'guide']],
+    ['Document webhook signature checks', ['guides/webhooks.md'], ['webhook', 'guide']],
+    ['Add a quick start for the mobile SDK', ['guides/mobile.md'], ['guide', 'quick start']],
+    ['Changelog page generated from releases', ['site/changelog/'], ['changelog', 'releases']],
+    ['Explain pagination cursors with examples', ['guides/pagination.md'], ['pagination', 'guide']],
+    ['Move the docs search to the new index', ['site/search/'], ['index', 'search box']],
+  ],
+  'acme/platform': [
+    ['Move background jobs to the new queue', ['jobs/'], ['queue', 'workers']],
+    ['Add per-tenant rate limits at the gateway', ['gateway/'], ['rate limit', 'gateway']],
+    ['Blue-green deploys for the API tier', ['deploy/'], ['deploy', 'rollout']],
+    ['Rotate service credentials automatically', ['secrets/'], ['auth', 'secrets']],
+  ],
+  'acme/http-kit': [
+    ['Backoff with jitter in the retry library', ['retry/'], ['retry', 'backoff', 'http client']],
+    ['Circuit breaker for outbound calls', ['breaker/'], ['http client', 'circuit breaker']],
+  ],
+  'acme/billing': [
+    ['Rename invoice.total_cents to amount_minor', ['api/invoices/'], ['invoice', 'currency']],
+    ['Partial refunds on settled invoices', ['refunds/'], ['refund', 'invoice']],
+    ['Sign outgoing webhooks with a rotating key', ['webhooks/'], ['webhook', 'auth']],
+    ['Multi-currency price lists', ['pricing/'], ['currency', 'pricing']],
+  ],
+  'acme/mobile': [
+    ['Offline queue for failed uploads', ['sync/'], ['offline', 'queue', 'retry']],
+    ['Biometric sign-in', ['auth/'], ['auth', 'biometrics']],
+    ['Infinite scroll on the invoice list', ['screens/invoices/'], ['pagination', 'invoice']],
+  ],
+  'acme/web': [
+    ['New checkout flow with saved cards', ['checkout/'], ['checkout', 'payments']],
+    ['Invoice history page', ['account/invoices/'], ['invoice', 'pagination']],
+    ['Single sign-on for team accounts', ['auth/'], ['auth', 'sso']],
+  ],
+  'acme/pipelines': [
+    ['Nightly invoice export to the warehouse', ['exports/'], ['invoice', 'export']],
+    ['Currency conversion at load time', ['transforms/'], ['currency', 'export']],
+  ],
+  'acme/search': [
+    ['Reindex without downtime', ['indexer/'], ['index', 'queue']],
+    ['Cursor pagination for search results', ['api/'], ['pagination', 'cursor']],
+  ],
+};
+
+/* The relevance check as the node runs it: structure first, then keywords. */
+function check(c, r) {
+  if (r.node === 'dee/notebook' && c.at > AWAY_SINCE) return { outcome: 'away', reasons: [], cls: null, score: null };
+  const shared = c.topics.filter(t => r.terms.includes(t));
+  const reasons = []; let score = 0, cls = null;
+  if (r.repos.includes(c.repo)) { score = 0.9; cls = 'repo'; reasons.push('same repo'); }
+  else if (r.uses.includes(c.repo)) { score = 0.68; cls = 'uses'; reasons.push('uses ' + c.repo); }
+  if (shared.length) {
+    reasons.push((shared.length > 1 ? 'shared terms: ' : 'shared term: ') + shared.join(', '));
+    score = cls ? Math.min(0.98, score + 0.04 * shared.length) : 0.1 + 0.2 * shared.length;
+    if (!cls) cls = 'words';
+  }
+  if (!reasons.length) return { outcome: 'nothing', reasons, cls: null, score: null };
+  score = Math.round(score * 100) / 100;
+  return { outcome: score >= THRESHOLD ? 'delivered' : 'below', reasons, cls, score };
+}
+const P_FINDING = { repo: 0.3, uses: 0.22, words: 0.05 };
+const FIND_TEXT = {
+  overlap: (c, r) => [r.name + ' is already changing this area. Compare plans before building.', 'Agree who builds it.'],
+  incompatibility: (c, r) => [r.name + ' depends on this and would break as planned.', 'Keep the old shape for one release.'],
+  reuse: (c, r) => [r.name + ' already has something that does this.', 'Use theirs instead of building a second one.'],
+};
+let seq = 0;
+function build(at, from, work, force = {}) {
+  const [summary, paths, topics] = work.w;
+  const c = { id: 'm' + (at / 1000 | 0).toString(36) + (seq++).toString(36), at, from: from.id, summary, repo: work.repo, paths, topics, share: from.share || 'on-match', checks: [], replies: [] };
+  for (const r of PARTS) {
+    if (r.id === from.id) continue;
+    const k = check(c, r); k.to = r.id;
+    const cross = r.node !== from.node;
+    c.checks.push(k);
+    if (k.outcome !== 'delivered') continue;
+    const f = force[r.id] || {};
+    const rep = { from: r.id, t0: cross ? between(0.25, 0.7) : 0.06, fetched: cross && c.share === 'on-match' };
+    if (r.amb === 'headless') { rep.t = between(6, 10.5); rep.cost = between(0.028, 0.041); }
+    else if (r.amb === 'adapter') { rep.t = between(8, 15); rep.cost = between(0.03, 0.045); }
+    else if (r.amb === 'seat') rep.t = between(9, 26);
+    else if (r.amb === 'bridge') rep.t = between(20, 90);
+    else rep.t = R() < 0.3 ? null : between(45, 1400);
+    rep.verdict = rep.t == null ? null : (R() < P_FINDING[k.cls] ? 'finding' : 'nothing');
+    if ('t' in f) rep.t = f.t;
+    if ('verdict' in f) rep.verdict = f.verdict;
+    if (rep.t == null) rep.verdict = null;
+    if (rep.verdict === 'finding') {
+      rep.kind = f.kind || (k.cls === 'uses' ? pick(['incompatibility', 'incompatibility', 'incompatibility', 'reuse']) : pick(['overlap', 'overlap', 'reuse']));
+      rep.urgent = 'urgent' in f ? f.urgent : R() < (k.cls === 'words' ? 0.3 : 0.6);
+      const [s, rec] = FIND_TEXT[rep.kind](c, r);
+      rep.summary = f.summary || s; rep.rec = f.rec || rec;
+      const p = R();
+      rep.outcome = 'outcome' in f ? f.outcome : (k.cls === 'words' ? (p < 0.15 ? 'accepted' : p < 0.85 ? 'declined' : null) : (p < 0.64 ? 'accepted' : p < 0.88 ? 'declined' : null));
+    }
+    c.replies.push(rep);
+  }
+  c.replies.sort((a, b) => (a.t == null ? 1e9 : a.t) - (b.t == null ? 1e9 : b.t));
+  c.delivered = c.replies.length;
+  if (from.hold && c.delivered) {
+    const all = c.replies.every(r => r.t != null && r.t <= from.hold);
+    c.hold = { window: from.hold, by: from.door === 'rig' ? 'the rig\u2019s queue block' : 'the plan hook', ended: all ? 'all-answered' : 'timed-out', after: all ? Math.max(...c.replies.map(r => r.t)) : from.hold };
+  }
+  c.findings = c.replies.filter(r => r.verdict === 'finding');
+  c.findings.forEach(r => { r.late = !!c.hold && r.t > c.hold.window; });
+  c.stopped = !!c.hold && c.findings.some(r => r.urgent && !r.late);
+  c.late = c.findings.some(r => r.late);
+  c.status = !c.delivered ? 'unheard' : c.stopped ? 'stopped' : c.late ? 'late' : c.findings.length ? 'finding' : c.replies.some(r => r.t == null) ? 'waiting' : 'silent';
+  return c;
+}
+const DECK = {};
+function deal(repo) { if (!DECK[repo] || !DECK[repo].length) DECK[repo] = [...WORK[repo]].sort(() => R() - 0.5); return DECK[repo].pop(); }
+function weighted() { const tot = PARTS.reduce((s, p) => s + p.w, 0); let x = R() * tot; for (const p of PARTS) { x -= p.w; if (x <= 0) return p; } return PARTS[0]; }
+const CONVS = [];
+for (let d = 6; d >= 0; d--) {
+  const day0 = Date.UTC(2026, 11, 18 - d);
+  const wd = new Date(day0).getUTCDay();
+  const n = (wd === 0 || wd === 6) ? 5 + Math.floor(R() * 5) : 26 + Math.floor(R() * 10);
+  for (let i = 0; i < n; i++) {
+    const at = day0 + between(8 * HOUR, 18.4 * HOUR);
+    if (at > NOW - 12 * MIN) continue;
+    let from = weighted();
+    if (from.node === 'dee/notebook' && at > AWAY_SINCE) from = PARTS[2];
+    const repo = pick(from.repos);
+    CONVS.push(build(at, from, { repo, w: deal(repo) }));
+  }
+}
+/* Three conversations written by hand, so the views have a story to show. */
+const FEATURED = {
+  retry: build(NOW - 38 * MIN, byId['bob/laptop/api-client'], { repo: 'acme/api-client', w: WORK['acme/api-client'][0] }, {
+    'alice/desk/platform-rig': { t: 14.2, verdict: 'finding', kind: 'overlap', urgent: true, outcome: null,
+      summary: 'The retry library in acme/http-kit, in flight now, already does backoff with jitter. A wrapper in the client would duplicate it.',
+      rec: 'Use the http-kit retry library instead of writing a wrapper.' },
+    'bea/workstation/mobile': { t: null },
+    'cy/cloud/web-agents': { t: 9.3, verdict: 'nothing' },
+  }),
+  rename: build(NOW - 130 * MIN, byId['alice/desk/billing'], { repo: 'acme/billing', w: WORK['acme/billing'][0] }, {
+    'bob/laptop/api-client': { t: 7.4, verdict: 'finding', kind: 'incompatibility', urgent: true, outcome: 'accepted',
+      summary: 'The API client reads invoice.total_cents in src/resources/invoice.ts and would break on the rename.',
+      rec: 'Keep total_cents as an alias for one release.' },
+    'bea/workstation/mobile': { t: 310, verdict: 'nothing' },
+    'cy/cloud/data-bridge': { t: 41, verdict: 'nothing' },
+  }),
+  guide: build(NOW - 3 * HOUR, byId['bob/laptop/docs-site'], { repo: 'acme/docs', w: WORK['acme/docs'][0] }),
+};
+CONVS.push(...Object.values(FEATURED));
+CONVS.sort((a, b) => b.at - a.at);
+const PENDING_SEND = { at: NOW - 6 * MIN, who: 'bob/laptop/docs-site', text: 'Is anyone changing the webhook signature header? The guide is about to document X-Acme-Signature.' };
+
+/* ------------------------------ helpers ------------------------------ */
+function make(ns, tag, attrs, kids) {
+  const e = ns ? document.createElementNS(ns, tag) : document.createElement(tag);
+  for (const k in attrs || {}) {
+    const v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') e.setAttribute('class', v);
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return e;
+}
+const h = (tag, attrs, ...kids) => make(null, tag, attrs, kids);
+const s = (tag, attrs, ...kids) => make('http://www.w3.org/2000/svg', tag, attrs, kids);
+const pad = n => String(n).padStart(2, '0');
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function clock(at) { const d = new Date(at); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()); }
+function when(at) { const d = new Date(at); return (NOW - at < 20 * HOUR && d.getUTCDate() === new Date(NOW).getUTCDate() ? '' : DAYS[d.getUTCDay()] + ' ') + clock(at); }
+function ago(ms) { return ms < 90e3 ? Math.round(ms / 1e3) + ' s ago' : ms < 90 * MIN ? Math.round(ms / MIN) + ' min ago' : ms < 36 * HOUR ? Math.round(ms / HOUR) + ' h ago' : Math.round(ms / DAY) + ' days ago'; }
+function secs(t) { return t < 60 ? (t < 10 ? t.toFixed(1) : Math.round(t)) + ' s' : t < 3600 ? Math.round(t / 60) + ' min' : (t / 3600).toFixed(1) + ' h'; }
+const money = x => '$' + x.toFixed(2);
+const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : 'n/a';
+const med = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const cap = x => x[0].toUpperCase() + x.slice(1);
+const tag = (label, tone) => h('span', { class: 'tag ' + (tone || ''), text: label, 'data-tip': GLOSS[label] ? 'term:' + label : null });
+const pl = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const STATUS = {
+  stopped: ['Stopped a plan', 'finding'],
+  late: ['Finding came late', 'finding'],
+  finding: ['Finding', 'finding'],
+  silent: ['Nothing to say', 'quiet'],
+  waiting: ['No answer yet', 'quiet'],
+  unheard: ['Reached nobody', 'quiet'],
+};
+const OUTCOME = o => o === 'accepted' ? tag('Accepted', 'ink') : o === 'declined' ? tag('Declined', 'quiet') : tag('No answer yet', 'quiet');
+const DOOR = { session: 'lone session', rig: 'rig', hosted: 'hosted agents', bridge: 'bridge' };
+const AMB = { headless: 'headless ambassador', none: 'the person, in the session', seat: 'ambassador seat', adapter: 'the adapter\u2019s judge', bridge: 'the unit that owns the work' };
+const WHERE = { session: 'in the session', rig: 'as a work item for the ambassador seat', hosted: 'as a comment on the issue', bridge: 'to the unit that owns the work' };
+const tipEl = document.getElementById('tip');
+function tip(el, title, body) {
+  const show = ev => {
+    tipEl.replaceChildren(h('b', { text: title }), body || '');
+    tipEl.style.display = 'block';
+    const b = el.getBoundingClientRect(), w = tipEl.offsetWidth;
+    const x = ev && ev.clientX ? ev.clientX : b.left + b.width / 2;
+    tipEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px';
+    tipEl.style.top = Math.max(8, b.top - tipEl.offsetHeight - 8) + 'px';
+  };
+  const hide = () => { tipEl.style.display = 'none'; };
+  el.addEventListener('pointermove', show); el.addEventListener('pointerleave', hide);
+  el.addEventListener('focus', () => show()); el.addEventListener('blur', hide);
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('aria-label', title + (body ? ': ' + body : ''));
+}
+
+/* One hover layer for the whole page. An element names what it is with data-tip, and the tooltip is built when
+   it is shown, so it always reads the current state:
+     node:<id>   a person's machine or the org node: the full id, link state and the doors on it
+     door:<id>   a front door: the full id, how it answers, its repos and its hold
+     term:<word> what a word on the page means
+     th:<header> what a column measures
+     at:<ms>     the exact time behind a relative one
+     reach:<conv> who a plan reached, and who it didn't
+     txt:<k>     free text kept in TXT for this render */
+const TXT = new Map(); let txtSeq = 0;
+const SAMPLE = ['Sample data', ['Every name and number on this page is invented.']];
+const tipText = (title, ...lines) => { const k = 'txt:' + (txtSeq++); TXT.set(k, [title, lines]); return k; };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fullTime = at => { const d = new Date(at); return DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ', ' + clock(at) + ' UTC'; };
+const dur = sec => sec < 90 ? sec + ' s' : Math.round(sec / 60) + ' min';
+const GLOSS = {
+  'Overlap finding': 'Someone else is already building this, or something close to it. Compare plans before building.',
+  'Incompatibility finding': 'Your plan would break something another factory depends on.',
+  'Finding': 'An answer that something in the plan collides with work elsewhere. Findings reach a person.',
+  'Stopped a plan': 'A finding arrived while the plan was on hold, and the session stopped before building.',
+  'Plan stopped': 'The session is paused on this plan until you decide what to do with the finding.',
+  'Finding came late': 'A finding arrived after the hold had ended, so the work had already started.',
+  'Nothing to say': 'Every door that heard it had nothing in common with it to raise.',
+  'No answer yet': 'Heard, but not answered. Answers can still arrive after the hold ends.',
+  'Reached nobody': 'No door\u2019s relevance check matched, which is the usual case. Nobody was interrupted.',
+  'Send to approve': 'Your session wants to ask the mesh a question. Nothing leaves this machine until you approve it.',
+  'Session waiting': 'The session is blocked on your approval.',
+  'Heard it': 'Its relevance check scored the plan above the threshold, so its ambassador was asked.',
+  'Below its threshold': 'Some terms matched, but the score was under the door\u2019s threshold, so nobody was asked.',
+  'Nothing in common': 'No repo, path or topic overlapped, so nothing was scored.',
+  'Node away; will catch up': 'That node was offline. It will check the plan when it reconnects, possibly too late for the hold.',
+  'Accepted': 'The person who announced the plan agreed with the finding.',
+  'Declined': 'The person read the finding and went ahead anyway.',
+  'Answering': 'An ambassador is running for this door, so it can answer within the hold.',
+  'No ambassador': 'Questions wait for the person in the session, so answers take minutes and miss short holds.',
+  'Linked': 'Connected to the org node and up to date.',
+  'Catching up': 'Connected again after a gap, and still replaying entries it missed.',
+  'Away': 'Not connected. Its entries wait at the org node until it returns.',
+  'Node away': 'The node this door runs on is not connected.',
+  'Linked, not participating': 'Connected, but nobody on this machine has opted a session or factory in. The org node knows from the link alone.',
+  'Not participating': 'Connected, but nobody on this machine has opted in.',
+  'Check': 'Worth a look: not broken, but it costs you answers or plans.',
+  'Error': 'Something failed: a link, a delivery or a signature.',
+  'Note': 'For information.',
+};
+const HEAD = {
+  'Holding up': 'What waits on you: a stopped plan or a blocked session.',
+  'Waiting': 'How long it has waited for you.',
+  'Relevance check': 'The check run on the receiving node, before any model is asked.',
+  'Score': 'How much of the plan overlaps this door\u2019s repos, paths and topics. Threshold ' + THRESHOLD + '.',
+  'Reasons': 'What matched. Reasons stay on the node that ran the check.',
+  'Entries behind': 'Journal entries the node has not received yet.',
+  'Refused, 24 h': 'Messages it rejected, for a bad signature or an untrusted sender.',
+  'Last heard': 'When the org node last heard from it.',
+  'Doors': 'Front doors on this node that have opted in.',
+  'Door': 'How the factory joins: one lone session, a rig, hosted agents or a bridge.',
+  'Answers with': 'Who answers when a plan reaches this door.',
+  'Heard, 24 h': 'Plans that reached this door.',
+  'Median answer': 'Median time from hearing a plan to answering it. Holds are often 20 s.',
+  'Unanswered': 'Plans heard but never answered.',
+  'Read by': 'Each door that fetched the full plan after its check matched, and what matched.',
+  'Why it matched': 'The kind of overlap the relevance check found.',
+  'Delivered': 'Times the check matched and the ambassador was asked.',
+};
+function stateLine(n) {
+  if (n.role === 'org') return 'Up';
+  if (n.state === 'away') return 'Away, last heard ' + ago(n.seen) + ', ' + n.behind + ' entries waiting';
+  if (n.state === 'catching-up') return 'Catching up, ' + n.behind + ' entries behind';
+  return 'Linked, heard ' + ago(n.seen);
+}
+function tipFor(key) {
+  const i = key.indexOf(':'), kind = key.slice(0, i), v = key.slice(i + 1);
+  if (key === 'txt:sample') return SAMPLE;
+  if (kind === 'txt') return TXT.get(key) || null;
+  if (kind === 'term') return [v, [GLOSS[v]]];
+  if (kind === 'th') return [v, [HEAD[v]]];
+  if (kind === 'at') return [fullTime(+v), [ago(NOW - +v)]];
+  if (kind === 'node') {
+    const n = nodeOf[v]; if (!n) return null;
+    if (n.role === 'org') return ['Org node', [h('span', { class: 'id', text: 'org' }),
+      'Passes plans between nodes. It sees who was reached and the counts each node reports, never code or scores.',
+      PARTICIPATING.length + ' nodes taking part, ' + IDLE.length + ' linked but not']];
+    const doors = PARTS.filter(p => p.node === v);
+    return [n.person + (isMe(v) ? ' (you)' : ''), [h('span', { class: 'id', text: v }),
+      'Machine: ' + machine(v) + (isMe(v) ? ', this one' : ''), stateLine(n),
+      doors.length ? 'Front doors: ' + doors.map(p => p.name).join(', ') : 'No front doors: nobody on it has opted in']];
+  }
+  if (kind === 'door') {
+    const p = byId[v]; if (!p) return null; const n = nodeOf[p.node];
+    return [p.name, [h('span', { class: 'id', text: v }),
+      cap(DOOR[p.door]) + ' on ' + nodeText(p.node) + ' \u00B7 ' + p.harness,
+      'Answers with ' + AMB[p.amb],
+      'Repos: ' + p.repos.join(', '),
+      p.hold ? 'Holds a plan ' + dur(p.hold) + ' for answers' : 'Does not hold plans',
+      p.share === 'never' ? 'Never shares its own plans' : null,
+      n.state !== 'linked' ? stateLine(n) : null].filter(Boolean)];
+  }
+  if (kind === 'reach') {
+    const c = CONVS.find(x => x.id === v); if (!c) return null;
+    const heard = c.checks.filter(k => k.outcome === 'delivered').map(k => byId[k.to] ? byId[k.to].name : k.to);
+    const not = c.checks.filter(k => k.outcome !== 'delivered').length;
+    return ['Reached ' + c.delivered + ' of ' + c.checks.length + ' doors', [
+      heard.length ? 'Heard it: ' + heard.join(', ') : 'Nobody\u2019s check matched',
+      not ? not + ' checked it and stayed quiet' : null].filter(Boolean)];
+  }
+  return null;
+}
+let tipOn = null;
+function showTip(el, ev) {
+  const r = tipFor(el.getAttribute('data-tip')); if (!r) return;
+  const [title, lines] = r;
+  tipEl.replaceChildren(h('b', { text: title }), ...lines.filter(Boolean).map(l => l.nodeType ? l : h('span', { class: 'l', text: l })));
+  tipEl.style.display = 'block';
+  const b = el.getBoundingClientRect(), w = tipEl.offsetWidth, th = tipEl.offsetHeight;
+  const x = ev && ev.clientX ? ev.clientX : b.left + b.width / 2;
+  tipEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px';
+  tipEl.style.top = (b.top - th - 8 < 8 ? b.bottom + 8 : b.top - th - 8) + 'px';
+  tipOn = el;
+}
+const hideTip = () => { tipEl.style.display = 'none'; tipOn = null; };
+document.addEventListener('pointerover', ev => { const el = ev.target.closest && ev.target.closest('[data-tip]'); if (el) showTip(el, ev); else if (tipOn) hideTip(); });
+document.addEventListener('pointermove', ev => { if (tipOn && tipOn.contains(ev.target)) showTip(tipOn, ev); });
+document.addEventListener('pointerleave', hideTip);
+document.addEventListener('focusin', ev => { const el = ev.target.closest && ev.target.closest('[data-tip]'); if (el) showTip(el); });
+document.addEventListener('focusout', hideTip);
+addEventListener('scroll', hideTip, true);
+
+/* ------------------------------- state ------------------------------- */
+const state = { scope: 'me', period: 7, filter: 'all', q: '', sel: FEATURED.retry.id, door: 'bob/laptop/api-client', shown: 60 };
+const mine = c => byId[c.from].node === ME || c.replies.some(r => byId[r.from].node === ME);
+function convs() { const since = NOW - state.period * DAY; return CONVS.filter(c => c.at >= since && (state.scope === 'org' || mine(c))); }
+const VIEWS = [
+  ['needs-you', 'Needs you', 'me'], ['conversations', 'Conversations'], ['mesh', 'Mesh'],
+  ['noise', 'Noise'], ['disclosure', 'What left this machine', 'me'], ['health', 'Health'],
+];
+function route() {
+  let v = location.hash.slice(1);
+  const ok = VIEWS.find(x => x[0] === v && (!x[2] || state.scope === 'me'));
+  return ok ? v : (state.scope === 'me' ? 'needs-you' : 'noise');
+}
+function waiting() {
+  return CONVS.filter(c => byId[c.from].node === ME && NOW - c.at < DAY)
+    .flatMap(c => c.findings.filter(f => f.outcome == null).map(f => ({ c, f })));
+}
+
+state.door = state.door === 'bob/laptop/api-client' ? null : state.door;
+const PARTICIPATING = NODES.filter(n => n.role !== 'org' && PARTS.some(p => p.node === n.id));
+const IDLE = NODES.filter(n => n.role !== 'org' && !PARTS.some(p => p.node === n.id));
+
+/* ------------------------------- views ------------------------------- */
+const openConv = c => { state.sel = c.id; state.filter = 'all'; state.q = ''; location.hash = 'conversations'; render(); };
+const linkTo = (text, c) => h('button', { class: 'link', onclick: () => openConv(c), text });
+const sect = (title, ...kids) => h('section', { class: 'sect' }, title ? h('h3', { text: title }) : null, ...kids);
+const fact = (v, text) => [h('b', { text: v }), h('span', { text })];
+function table(cols, rows, fit) {
+  return h('div', { class: 'tablewrap' }, h('table', { class: fit ? 'fit' : null },
+    h('thead', {}, h('tr', {}, cols.map(c => typeof c === 'string' ? h('th', { text: c, 'data-tip': HEAD[c] ? 'th:' + c : null }) : h('th', { class: c[1], text: c[0], 'data-tip': HEAD[c[0]] ? 'th:' + c[0] : null })))),
+    h('tbody', {}, rows)));
+}
+/* Identity, one grammar everywhere. A person is a round mark with their initial, the org node a square one.
+   A machine is the person's mark and the machine's name; a front door is the person's mark and the door's name.
+   Your own mark is filled. Full ids (alice/desk/platform-rig) show only in tooltips and where you would copy them. */
+const INIT = {};
+NODES.forEach(n => { if (n.role === 'org') return; let k = n.person[0]; if (Object.values(INIT).includes(k)) k = n.person.slice(0, 2); INIT[n.id] = k; });
+const isMe = nid => nid === ME && state.scope === 'me';
+const machine = nid => nid.split('/')[1];
+const nodeText = nid => nodeOf[nid].role === 'org' ? 'the org node' : isMe(nid) ? 'your ' + machine(nid) : nodeOf[nid].person + '\u2019s ' + machine(nid);
+/* The org node's mark is the layer itself: the dome and the arc over it, from the Envelope identity, drawn in ink. */
+const DOME = 'M0 64V57.5A36 36 0 0 1 64 57.5V64Z', ARC = 'M5.6 36.3A46 46 0 0 1 58.4 36.3';
+const orgSvg = size => `<svg viewBox="0 14 64 64" width="${size}" height="${size}" aria-hidden="true"><path d="${DOME}" fill="var(--ink2)"/><path d="${ARC}" fill="none" stroke="var(--ink2)" stroke-width="7" stroke-linecap="round"/></svg>`;
+function mark(nid, tipped = true) {
+  const org = nodeOf[nid].role === 'org';
+  const e = h('span', { class: 'mark' + (org ? ' org' : INIT[nid].length > 1 ? ' two' : '') + (isMe(nid) ? ' you' : ''), 'aria-hidden': 'true', 'data-tip': tipped ? 'node:' + nid : null, text: org ? '' : INIT[nid] });
+  if (org) e.innerHTML = orgSvg(18);
+  return e;
+}
+/* In a sentence a machine reads as a possessive, "Cy's cloud", after the person's mark. */
+const nodeSay = nid => h('span', { class: 'who', 'data-tip': 'node:' + nid }, mark(nid), h('span', { text: cap(nodeText(nid)) }));
+const nodeId = nid => nodeOf[nid].role === 'org' ? h('span', { class: 'who', 'data-tip': 'node:org' }, mark(nid), h('span', { text: 'Org node' }))
+  : h('span', { class: 'who', 'data-tip': 'node:' + nid }, mark(nid), h('span', { text: nodeOf[nid].person + (isMe(nid) ? ' (you)' : '') }), h('span', { class: 'mach', text: machine(nid) }));
+const doorId = (pid, o = {}) => { const p = byId[pid];
+  return h('span', { class: 'who', 'data-tip': 'door:' + pid }, mark(p.node), h('span', { class: o.strong ? 'ink' : null, text: p.name }),
+    o.machine ? h('span', { class: 'mach', 'data-tip': 'node:' + p.node, text: isMe(p.node) ? 'your ' + machine(p.node) : nodeOf[p.node].person + ', ' + machine(p.node) }) : null); };
+const who = pid => h('td', {}, doorId(pid, { machine: true }));
+function smark(nid, x, y, r = 9, o = {}) {
+  const org = nodeOf[nid].role === 'org', you = isMe(nid);
+  if (org) { const k = 2.2 * r / 64; return [s('g', { 'data-tip': 'node:org', transform: 'translate(' + (x - 32 * k) + ' ' + (y - 46 * k) + ') scale(' + k + ')' },
+    s('rect', { y: 14, width: 64, height: 64, fill: 'transparent' }), s('path', { d: DOME, fill: 'var(--ink2)' }),
+    s('path', { d: ARC, fill: 'none', stroke: 'var(--ink2)', 'stroke-width': 1.6 / k, 'stroke-linecap': 'round' }))]; }
+  const shape = s('circle', { cx: x, cy: y, r, 'data-tip': o.tip === undefined ? 'node:' + nid : o.tip, fill: you ? 'var(--ink)' : 'var(--bg)', stroke: o.stroke || (you ? 'var(--ink)' : 'var(--ink2)'), 'stroke-width': 1.25, 'stroke-dasharray': o.dash || null });
+  const two = INIT[nid].length > 1;
+  return [shape, s('text', { x, y: y + r * (two ? 0.32 : 0.38), 'text-anchor': 'middle', 'font-size': r * (two ? 0.86 : 1.08), 'font-weight': 600, style: 'pointer-events:none;fill:' + (you ? 'var(--bg)' : o.ink || 'var(--ink2)'), text: INIT[nid] })];
+}
+
+function viewNeeds() {
+  const wait = waiting();
+  const day = CONVS.filter(c => NOW - c.at < DAY);
+  const judged = day.flatMap(c => c.replies.filter(r => byId[r.from].node === ME && r.cost).map(r => ({ c, r })));
+  const said = judged.filter(x => x.r.verdict === 'finding');
+  const myPlans = day.filter(c => byId[c.from].node === ME);
+  const unheard = [...new Map(myPlans.filter(c => !c.delivered).map(c => [c.summary, c])).values()];
+  // one queue, oldest first: every item is something only this person can clear
+  const queue = [
+    ...wait.map(({ c, f }) => ({ id: 'f:' + c.id + f.from, at: c.at, kind: tag(cap(f.kind) + ' finding', 'finding'), what: f.summary, where: doorId(c.from),
+      blocks: c.stopped ? tag('Plan stopped', 'finding') : tag(f.urgent ? 'Urgent' : 'For the digest', 'quiet'),
+      more: () => [h('p', { text: 'Recommendation: ' + f.rec }),
+        h('p', { class: 'meta' }, 'From ', doorId(f.from, { machine: true }), ', about your plan \u201C' + c.summary + '\u201D. Answer it in the session. ', linkTo('Open the conversation', c))] })),
+    { id: 'send', at: PENDING_SEND.at, kind: tag('Send to approve', 'signal'), what: '\u201C' + PENDING_SEND.text + '\u201D', where: doorId(PENDING_SEND.who),
+      blocks: tag('Session waiting', 'quiet'),
+      more: () => [h('p', { class: 'meta', text: 'The session wants to ask the mesh. Nothing is sent until you approve it in the session\u2019s dialog.' })] },
+  ].sort((a, b) => a.at - b.at);
+  if (!queue.find(q => q.id === state.open)) state.open = queue[0] && queue[0].id;
+  const row = q => {
+    const on = q.id === state.open;
+    return [h('tr', { class: 'q' + (on ? ' on' : ''), onclick: () => { state.open = on ? null : q.id; render(); } },
+      h('td', { class: 'num age', 'data-tip': 'at:' + q.at, text: ago(NOW - q.at).replace(' ago', '') }),
+      h('td', { style: 'white-space:nowrap' }, q.kind),
+      h('td', { class: 'what' }, h('button', { class: 'qbtn', 'aria-expanded': String(on), text: q.what })),
+      h('td', { style: 'white-space:nowrap' }, q.where),
+      h('td', { style: 'white-space:nowrap' }, q.blocks)),
+      on ? h('tr', { class: 'qmore' }, h('td', { colspan: 2 }), h('td', { colspan: 3 }, h('div', { class: 'stack', style: 'gap:4px' }, q.more()))) : null];
+  };
+  const median = med(judged.map(x => x.r.t));
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', {}, 'Needs you ', h('span', { class: 'count-h', text: queue.length })),
+      h('p', { text: 'Things only you can clear, oldest first. They also reach the session you are working in.' })),
+    h('div', { class: 'tablewrap' }, h('table', { class: 'queue' },
+      h('thead', {}, h('tr', {}, ['Waiting', 'What', '', 'Where', 'Holding up'].map(t => h('th', { text: t, 'data-tip': HEAD[t] ? 'th:' + t : null })))),
+      h('tbody', {}, queue.map(row)))),
+    sect('Handled without you, last 24 hours',
+      h('p', { class: 'strip' },
+        h('span', {}, h('b', { text: judged.length }), ' plans judged by your ambassador'),
+        h('span', {}, h('b', { text: said.length }), (said.length === 1 ? ' finding' : ' findings') + ' sent'),
+        h('span', {}, h('b', { text: median == null ? 'n/a' : secs(median) }), ' median answer'),
+        h('span', {}, h('b', { text: money(judged.reduce((a, x) => a + x.r.cost, 0)) }), ' model cost')),
+      said.length ? table(['When', 'To', 'Their plan', 'What your ambassador said', 'They'], said.map(({ c, r }) => h('tr', {},
+        h('td', { class: 'num', style: 'white-space:nowrap', 'data-tip': 'at:' + c.at, text: when(c.at) }),
+        h('td', {}, doorId(c.from)),
+        h('td', {}, linkTo(c.summary, c)),
+        h('td', { text: cap(r.kind) + ': ' + r.summary }),
+        h('td', {}, OUTCOME(r.outcome))))) : null),
+    sect('Your plans, last 24 hours',
+      h('p', { class: 'strip' },
+        h('span', {}, h('b', { text: myPlans.length }), ' announced'),
+        h('span', {}, h('b', { text: myPlans.filter(c => c.delivered).length }), ' reached someone'),
+        h('span', {}, h('b', { text: myPlans.filter(c => !c.delivered).length }), ' reached nobody, the usual case')),
+      unheard.length ? h('ul', { class: 'plain' }, unheard.slice(0, 4).map(c => h('li', {}, linkTo(c.summary, c), h('span', { class: 'meta', 'data-tip': 'at:' + c.at, text: when(c.at) })))) : null));
+}
+
+const FILTERS = [['all', 'All'], ['reached', 'Reached someone'], ['finding', 'Findings'], ['stopped', 'Stopped a plan'], ['unheard', 'Reached nobody']];
+function passes(c, f = state.filter, q = state.q) {
+  if (f === 'reached' && !c.delivered) return false;
+  if (f === 'finding' && !c.findings.length) return false;
+  if (f === 'stopped' && !c.stopped) return false;
+  if (f === 'unheard' && c.delivered) return false;
+  q = q.trim().toLowerCase();
+  return !q || (c.summary + ' ' + c.repo + ' ' + c.from + ' ' + c.topics.join(' ')).toLowerCase().includes(q);
+}
+function viewConversations() {
+  const all = convs(), list = all.filter(c => passes(c));
+  if (!list.find(c => c.id === state.sel) && list.length) state.sel = list[0].id;
+  const sel = list.find(c => c.id === state.sel);
+  const rows = h('div', {}, h('div', { class: 'rows', id: 'rows' }, list.slice(0, state.shown).map(c => {
+    const st = STATUS[c.status];
+    return h('button', { class: 'row', 'aria-pressed': String(c.id === state.sel), onclick: () => { state.sel = c.id; render(); if (innerWidth < 1180) document.getElementById('detail').scrollIntoView({ block: 'start' }); } },
+      h('span', { class: 's', text: c.summary }), tag(st[0], st[1]),
+      h('span', { class: 'm' }, h('span', { 'data-tip': 'at:' + c.at, text: when(c.at) }), ' \u00B7 ', doorId(c.from), ' \u00B7 ', h('span', { 'data-tip': 'reach:' + c.id, text: 'reached ' + c.delivered + ' of ' + c.checks.length })));
+  })), list.length > state.shown ? h('button', { class: 'btn more', onclick: () => { state.shown += 60; render(); }, text: 'Show ' + Math.min(60, list.length - state.shown) + ' more' }) : null,
+    list.length ? null : h('p', { class: 'empty', text: 'No conversation matches. Clear the search or pick another filter.' }));
+  const search = h('input', { id: 'q', type: 'search', placeholder: 'Search plans, repos, participants', 'aria-label': 'Search conversations', value: state.q });
+  search.addEventListener('input', () => { state.q = search.value; state.shown = 60; render(); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'Conversations' }),
+      h('p', { text: 'One row per announced plan, with everything that followed from it: who heard it and why, who answered, and what the person did.' })),
+    h('div', { class: 'filters' },
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Filter' }, FILTERS.map(([k, l]) => h('button', { 'aria-pressed': String(state.filter === k), onclick: () => { state.filter = k; state.shown = 60; render(); } },
+        l, h('span', { class: 'n', text: all.filter(c => passes(c, k, '')).length })))),
+      search),
+    h('div', { class: 'split' }, rows, h('div', { class: 'detail', id: 'detail' }, sel ? detail(sel) : null)));
+}
+function steps(c) {
+  const from = byId[c.from], N = 'n:' + from.node, person = personOf(c.from);
+  const shown = c.replies.slice(0, 4);
+  const lanes = [{ id: c.from, nid: from.node, label: from.name, sub: machine(from.node) }, { id: N, nid: from.node, label: 'Node', sub: machine(from.node) }, { id: 'org', nid: 'org', label: 'Org node', sub: 'passes it on' },
+    ...shown.map(r => ({ id: r.from, nid: byId[r.from].node, label: byId[r.from].name, sub: machine(byId[r.from].node) }))];
+  const st = [];
+  st.push({ t: 0, a: c.from, b: N, text: 'announces the plan', tone: 'signal' });
+  const local = c.checks.filter(k => byId[k.to].node === from.node);
+  if (local.length) st.push({ t: 0.05, at: N, text: 'relevance check here: ' + local.filter(k => k.outcome === 'delivered').length + ' of ' + local.length + ' matched' });
+  st.push({ t: 0.1, a: N, b: 'org', text: c.share === 'never' ? 'interests only; the plan never leaves' : 'interests only; plan held back', tone: 'signal' });
+  for (const r of shown) {
+    const k = c.checks.find(x => x.to === r.from), cross = byId[r.from].node !== from.node;
+    st.push({ t: r.t0, a: cross ? 'org' : N, b: r.from, text: 'matched ' + k.score.toFixed(2) + ': ' + k.reasons[0], tone: 'signal' });
+    if (r.fetched) st.push({ t: r.t0 + 0.3, a: r.from, b: N, text: 'its node fetches the plan text', tone: 'muted', dash: true });
+    if (r.t == null) { st.push({ t: 1e6, at: r.from, text: 'no answer yet: a person answers here', tone: 'muted' }); continue; }
+    if (r.cost) st.push({ t: r.t - 0.01, at: r.from, text: 'judged in ' + secs(r.t) + ', ' + money(r.cost) });
+    st.push(r.verdict === 'finding'
+      ? { t: r.t, a: r.from, b: c.from, text: cap(r.kind) + ' finding' + (r.urgent ? ', urgent' : ''), tone: 'finding' }
+      : { t: r.t, a: r.from, b: c.from, text: 'nothing to say', tone: 'muted', dash: true });
+  }
+  if (c.hold) st.push({ t: c.hold.after + 0.001, at: c.from, tone: c.stopped ? 'finding' : 'good',
+    text: (c.hold.ended === 'all-answered' ? 'hold ends after ' + secs(c.hold.after) + ': everyone answered' : 'hold ends at ' + secs(c.hold.window) + ': not everyone answered') + (c.stopped ? '; plan stopped' : '; plan runs') });
+  for (const f of c.findings) {
+    const t = Math.max(f.t, c.hold ? c.hold.after : 0) + 0.002;
+    st.push({ t, at: c.from, tone: 'finding', text: 'shown to ' + person + ' ' + WHERE[from.door] + (f.late ? ', after the plan ran' : '') });
+    st.push({ t: t + 0.001, at: c.from, tone: f.outcome === 'accepted' ? 'good' : 'muted', text: f.outcome ? person + ' ' + f.outcome + ' it' : 'waiting for ' + person });
+  }
+  st.sort((x, y) => x.t - y.t);
+  return { lanes, st, more: c.replies.length - shown.length };
+}
+function seqDiagram(c) {
+  const { lanes, st, more } = steps(c);
+  // a lane label near either edge is anchored to that edge, so it is never cut off
+  const laneText = (X, y, t, fs, fw, fill) => { const half = t.length * fs * 0.29; const a = X + half > W - 2 ? 'end' : X - half < G - 6 ? 'start' : 'middle';
+    return s('text', { x: a === 'end' ? W - 2 : a === 'start' ? G - 6 : X, y, 'text-anchor': a, 'font-size': fs, 'font-weight': fw, style: 'fill:' + fill, text: t }); };
+  const W = 620, G = 46, RH = 32, Y0 = 86, H = Y0 + st.length * RH + 10;
+  const lx = i => G + (W - G - 20) * (i + 0.5) / lanes.length;
+  const x = Object.fromEntries(lanes.map((l, i) => [l.id, lx(i)]));
+  const line = { signal: 'var(--ink2)', finding: 'var(--finding)', muted: 'var(--faint)', good: 'var(--ink)' };
+  const ink = { signal: 'var(--ink)', finding: 'var(--finding)', muted: 'var(--muted)', good: 'var(--ink)' };
+  const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Sequence of what happened to this plan' },
+    s('defs', {}, Object.keys(line).map(k => s('marker', { id: 'ah-' + k, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' }, s('path', { d: 'M0 1L9 5L0 9z', fill: line[k] })))),
+    lanes.map((l, i) => s('g', {},
+      s('line', { x1: lx(i), x2: lx(i), y1: 66, y2: H - 4, stroke: 'var(--line)', 'stroke-width': 1 }),
+      // the node lane is the machine itself: a ring, so it never reads as a second copy of the door
+      l.id.startsWith('n:') ? s('circle', { cx: lx(i), cy: 13, r: 6, fill: 'var(--bg)', stroke: 'var(--ink2)', 'stroke-width': 1.5, 'data-tip': 'node:' + l.nid })
+        : smark(l.nid, lx(i), 13, 9, { tip: byId[l.id] ? 'door:' + l.id : 'node:' + l.nid }),
+      laneText(lx(i), 42, l.label, 13, 600, 'var(--ink)'),
+      laneText(lx(i), 58, l.sub, 12, 400, 'var(--muted)'))));
+  st.forEach((e, i) => {
+    const y = Y0 + i * RH + 12, tone = e.tone || 'muted';
+    const g = s('g', { class: 'step' });
+    if (e.t < 1e5) g.append(s('text', { x: 2, y: y + 4, 'font-size': 11.5, style: 'fill:var(--muted);font-variant-numeric:tabular-nums', text: '+' + secs(e.t) }));
+    if (e.at) {
+      const X = x[e.at], right = X < W * 0.55;
+      g.append(s('circle', { cx: X, cy: y, r: 3.5, fill: line[tone] === 'var(--faint)' ? 'var(--muted)' : line[tone] }),
+        s('text', { class: 'halo', x: X + (right ? 10 : -10), y: y + 4, 'text-anchor': right ? 'start' : 'end', 'font-size': 12.5, style: 'fill:' + ink[tone], text: e.text }));
+    } else {
+      const a = x[e.a], b = x[e.b], dir = b > a ? 1 : -1;
+      g.append(s('line', { x1: a + dir * 3, x2: b - dir * 3, y1: y, y2: y, stroke: line[tone], 'stroke-width': tone === 'finding' ? 2 : 1.25, 'stroke-dasharray': e.dash ? '4 4' : null, 'marker-end': 'url(#ah-' + tone + ')' }),
+        s('text', { class: 'halo', x: (a + b) / 2, y: y - 6, 'text-anchor': 'middle', 'font-size': 12.5, style: 'fill:' + ink[tone], text: e.text }));
+    }
+    svg.append(g);
+  });
+  const replay = h('button', { class: 'btn', text: 'Replay', 'data-tip': tipText('Replay', 'Play the steps back in the order they happened.'), onclick: () => {
+    const gs = [...svg.querySelectorAll('.step')];
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    gs.forEach(g => g.classList.add('off'));
+    gs.forEach((g, i) => setTimeout(() => g.classList.remove('off'), 350 * (i + 1)));
+  } });
+  return h('section', { class: 'stack' }, h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' }, h('h3', { text: 'What happened' }), replay),
+    h('div', { class: 'seq' }, svg),
+    more > 0 ? h('p', { class: 'meta', text: pl(more, 'more participant', 'more participants') + ' heard it; they are in the table below.' }) : null);
+}
+function detail(c) {
+  const from = byId[c.from], st = STATUS[c.status], org = state.scope === 'org';
+  const OUT = { delivered: ['Heard it', 'ink'], below: ['Below its threshold', 'quiet'], nothing: ['Nothing in common', 'quiet'], away: ['Node away; will catch up', 'warn'] };
+  const order = { delivered: 0, below: 1, away: 2, nothing: 3 };
+  const checks = [...c.checks].sort((a, b) => order[a.outcome] - order[b.outcome] || (b.score || 0) - (a.score || 0));
+  const fetchers = c.replies.filter(r => r.fetched).map(r => byId[r.from].node);
+  return [
+    h('div', { class: 'stack' },
+      h('div', {}, tag(st[0], st[1]), h('span', { class: 'meta', 'data-tip': 'at:' + c.at, text: when(c.at) }), h('span', { class: 'meta', text: ' \u00B7 ' }), h('span', { class: 'meta mono', 'data-tip': tipText('Conversation id', 'Use it with noosphere trace ' + c.id), text: c.id })),
+      h('h2', { text: c.summary }),
+      h('p', { class: 'meta' }, 'From ', doorId(c.from, { strong: true, machine: true }), ' in ',
+        h('span', { class: 'mono', text: c.repo }), ', touching ', h('span', { class: 'mono', text: c.paths.join(', ') }), '. Topics: ' + c.topics.join(', ') + '.')),
+    seqDiagram(c),
+    c.findings.length ? h('section', { class: 'stack' }, h('h3', { text: c.findings.length === 1 ? 'The finding' : 'The findings' }),
+      c.findings.map(f => h('div', { class: 'said' },
+        h('div', {}, tag(cap(f.kind) + (f.urgent ? ', urgent' : ''), 'finding'), h('span', { class: 'meta' }, 'from ', doorId(f.from), (f.late ? ', after the hold ended' : '') + ' \u00B7 ' + (f.outcome ? personOf(c.from) + ' ' + f.outcome + ' it' : 'not answered yet'))),
+        org ? h('p', { class: 'meta', text: 'The text of a finding stays with the two factories. The org console shows its kind and what the person did with it.' })
+            : [h('p', { text: f.summary }), h('p', { class: 'meta', text: 'Recommendation: ' + f.rec })]))) : null,
+    h('section', { class: 'stack' }, h('h3', { text: 'Who heard it, and why' }),
+      table(['Participant', 'Relevance check', org ? null : 'Score', org ? null : 'Reasons', 'Answer'].filter(Boolean), checks.map(k => {
+        const r = c.replies.find(x => x.from === k.to), o = OUT[k.outcome];
+        const bar = k.score == null ? '' : [h('span', { class: 'score' + (k.outcome === 'below' ? ' below' : ''), 'data-tip': tipText('Score ' + k.score.toFixed(2), 'Threshold ' + THRESHOLD + (k.outcome === 'below' ? ': under it, so nobody was asked' : ': over it, so its ambassador was asked')) },
+          h('i', { style: 'width:' + k.score * 100 + '%' }), h('b', { style: 'left:' + THRESHOLD * 100 + '%' })), h('span', { class: 'num', text: k.score.toFixed(2) })];
+        return h('tr', {}, h('td', {}, doorId(k.to)), h('td', {}, tag(o[0], o[1])),
+          org ? null : h('td', { style: 'white-space:nowrap' }, bar),
+          org ? null : h('td', { class: 'why', text: k.reasons.join('; ') || '\u2013' }),
+          h('td', {}, !r ? '\u2013' : r.t == null ? tag('No answer yet', 'quiet') : [r.verdict === 'finding' ? tag(cap(r.kind) + ' finding', 'finding') : 'Nothing to say', h('div', { class: 'sub num', text: 'after ' + secs(r.t) })]));
+      })),
+      h('p', { class: 'meta', text: org ? 'The org console shows who was reached, never why: scores and reasons stay on the node that ran the check.'
+        : 'A plan is delivered at a score of ' + THRESHOLD + ' or more; the tick on each bar is that threshold. Each receiver\u2019s node runs its own check, and a mute or a private rule there reads as no match here.' })),
+    h('section', { class: 'stack' }, h('h3', {}, 'What left ', nodeId(from.node)),
+      h('p', { class: 'prose', text: 'Summary, repo, paths and topics went to every linked node. ' + (c.share === 'never' ? 'The plan text never leaves this factory (share-plans: never).'
+        : fetchers.length ? 'The plan text was fetched by ' + [...new Set(fetchers)].map(nodeText).join(' and ') + ', where someone matched.' : 'The plan text stayed on the machine: nobody on another machine matched.') })),
+  ];
+}
+
+/* The mesh as a ring: doors around the edge, grouped by machine. A line between two machines bends through
+   the middle, where the org node passes it on; a line inside one machine stays near the rim. */
+function viewMesh() {
+  const list = convs(), org = state.scope === 'org';
+  const pair = {};
+  for (const c of list) for (const r of c.replies) {
+    const k = [c.from, r.from].sort().join('|');
+    (pair[k] = pair[k] || { n: 0, f: 0 }).n++; if (r.verdict === 'finding') pair[k].f++;
+  }
+  const groups = PARTICIPATING.map(n => ({ n, doors: PARTS.filter(p => p.node === n.id) }));
+  if (org) IDLE.forEach(n => groups.push({ n, doors: [], idle: true }));
+  const GAP = 0.8, slots = groups.reduce((a, g) => a + Math.max(1, g.doors.length) + GAP, 0), step = 2 * Math.PI / slots;
+  const W = 760, H = 540, cx = W / 2, cy = H / 2, R = 190;
+  const pt = (t, r) => [cx + r * Math.cos(t), cy + r * Math.sin(t)];
+  const ang = {}, span = [];
+  let a = -Math.PI / 2 + step * GAP / 2;
+  for (const g of groups) {
+    const a0 = a;
+    if (g.idle) { g.at = a + step / 2; a += step; }
+    else for (const p of g.doors) { ang[p.id] = a + step / 2; a += step; }
+    span.push([g, a0, a]); a += step * GAP;
+  }
+  const sel = state.door && byId[state.door] ? state.door : null;
+  const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'The mesh: front doors around a ring, grouped by machine, with a line for each pair that talked' });
+  // the org node in the middle
+  // machines: an arc outside each group of doors
+  const LS = { linked: ['var(--ink2)', null], 'catching-up': ['var(--warn)', '5 4'], away: ['var(--faint)', '1 5'] };
+  const arc = (r, t0, t1) => { const [x0, y0] = pt(t0, r), [x1, y1] = pt(t1, r); return 'M' + x0 + ' ' + y0 + 'A' + r + ' ' + r + ' 0 ' + (t1 - t0 > Math.PI ? 1 : 0) + ' 1 ' + x1 + ' ' + y1; };
+  for (const [g, t0, t1] of span) {
+    const [c, d] = g.idle ? ['var(--faint)', '2 4'] : LS[g.n.state];
+    svg.append(s('path', { d: arc(R + 12, t0 + step * 0.12, t1 - step * 0.12), fill: 'none', stroke: c, 'stroke-width': 2.5, 'stroke-dasharray': d, 'stroke-linecap': 'round' }));
+  }
+  // conversations
+  const touches = k => sel && k.split('|').includes(sel);
+  const keys = Object.keys(pair).sort((x, y) => (touches(x) - touches(y)) || (pair[x].f - pair[y].f));
+  for (const k of keys) {
+    const [p1, p2] = k.split('|'), v = pair[k];
+    const [x1, y1] = pt(ang[p1], R - 9), [x2, y2] = pt(ang[p2], R - 9);
+    const beta = byId[p1].node === byId[p2].node ? 0.25 : 0.88;
+    const qx = cx * beta + (x1 + x2) / 2 * (1 - beta), qy = cy * beta + (y1 + y2) / 2 * (1 - beta);
+    const d = 'M' + x1 + ' ' + y1 + 'Q' + qx + ' ' + qy + ' ' + x2 + ' ' + y2;
+    const on = !sel || touches(k), wid = x => Math.min(7, 0.8 + Math.sqrt(x) * 0.95);
+    svg.append(s('path', { class: 'edge', d, stroke: 'var(--signal)', 'stroke-width': wid(v.n), opacity: on ? (sel ? 0.6 : 0.42) : 0.06 }));
+    if (v.f) svg.append(s('path', { class: 'edge', d, stroke: 'var(--finding)', 'stroke-width': Math.max(1.2, wid(v.n) * v.f / v.n), opacity: on ? 0.95 : 0.08 }));
+    const hit = s('path', { class: 'hit', d });
+    tip(hit, byId[p1].name + ' and ' + byId[p2].name, pl(v.n, 'conversation', 'conversations') + ', ' + pl(v.f, 'finding', 'findings'));
+    hit.removeAttribute('tabindex');
+    svg.append(hit);
+  }
+  svg.append(s('circle', { cx, cy, r: 19, fill: 'var(--bg)', stroke: 'var(--line)' }), ...smark('org', cx, cy + 1, 12), s('text', { x: cx, y: cy + 34, 'text-anchor': 'middle', 'font-size': 11.5, style: 'fill:var(--muted);paint-order:stroke;stroke:var(--bg);stroke-width:4px', text: 'org node' }));
+  // labels
+  const label = (t, r, l1, l2, tone2) => {
+    const [x, y] = pt(t, r), c = Math.cos(t), sn = Math.sin(t);
+    const anchor = c > 0.25 ? 'start' : c < -0.25 ? 'end' : 'middle';
+    const dy = anchor === 'middle' ? (sn < 0 ? -22 : 14) : sn < -0.5 ? -14 : sn > 0.5 ? 8 : -3;
+    return [s('text', { x, y: y + dy, 'text-anchor': anchor, 'font-size': 13, 'font-weight': 600, text: l1 }),
+      s('text', { x, y: y + dy + 15, 'text-anchor': anchor, 'font-size': 11.5, style: 'fill:' + (tone2 || 'var(--muted)'), text: l2 })];
+  };
+  const nodeNote = n => n.state === 'away' ? ', away ' + Math.round(n.seen / HOUR) + ' h' : n.state === 'catching-up' ? ', ' + n.behind + ' behind' : '';
+  for (const p of PARTS) {
+    const t = ang[p.id], [x, y] = pt(t, R), n = nodeOf[p.node], on = p.id === sel;
+    const pick = () => { state.door = on ? null : p.id; render(); };
+    svg.append(s('g', { class: 'door', 'data-tip': 'door:' + p.id, tabindex: 0, role: 'button', 'aria-pressed': String(on), 'aria-label': p.name + ', ' + n.person + '\u2019s node, ' + DOOR[p.door],
+      onclick: pick, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } },
+      s('circle', { cx: x, cy: y, r: 16, fill: 'transparent' }),
+      on ? s('circle', { cx: x, cy: y, r: 14, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 1.5 }) : null,
+      smark(p.node, x, y, 9.5, { tip: null }),
+      label(t, R + 30, p.name, (isMe(p.node) ? 'your ' : n.person + ', ') + machine(p.node) + nodeNote(n), n.state === 'catching-up' ? 'var(--warn)' : null)));
+  }
+  for (const g of groups.filter(g => g.idle)) {
+    const [x, y] = pt(g.at, R);
+    svg.append(...smark(g.n.id, x, y, 9.5, { stroke: 'var(--faint)', dash: '2 2.4', ink: 'var(--muted)' }), s('circle', { cx: x, cy: y, r: 16, fill: 'transparent', 'data-tip': 'node:' + g.n.id }),
+      ...label(g.at, R + 30, g.n.person + ', ' + machine(g.n.id), 'linked, not participating'));
+  }
+
+  // the side panel
+  let side;
+  if (sel) {
+    const p = byId[sel];
+    const out = list.filter(c => c.from === p.id), inn = list.flatMap(c => c.replies.filter(r => r.from === p.id));
+    const found = inn.filter(r => r.verdict === 'finding'), ans = inn.filter(r => r.t != null);
+    const peers = Object.entries(pair).filter(([k]) => k.split('|').includes(p.id)).map(([k, v]) => [k.split('|').find(x => x !== p.id), v]).sort((a, b) => b[1].n - a[1].n);
+    side = h('div', { class: 'stack', style: 'gap:18px' },
+      h('div', { class: 'stack', style: 'gap:4px' }, h('h2', { text: p.name }), h('p', { class: 'meta' }, nodeId(p.node)), h('p', { class: 'meta mono', text: p.repos.join(', ') })),
+      h('dl', { class: 'kv' },
+        h('dt', { text: 'Door' }), h('dd', { text: cap(DOOR[p.door]) + ', ' + p.harness }),
+        h('dt', { text: 'Answers with' }), h('dd', { text: cap(AMB[p.amb]) }),
+        h('dt', { text: 'Announced' }), h('dd', { class: 'num', text: pl(out.length, 'plan', 'plans') + ', ' + out.filter(c => c.delivered).length + ' reached someone' }),
+        h('dt', { text: 'Heard' }), h('dd', { class: 'num', text: pl(inn.length, 'plan', 'plans') + ', ' + pl(found.length, 'finding', 'findings') + ' sent' }),
+        h('dt', { text: 'Median answer' }), h('dd', { class: 'num', text: ans.length ? secs(med(ans.map(r => r.t))) : 'n/a' }),
+        h('dt', { text: 'Plan text' }), h('dd', { class: 'mono', text: 'share-plans: ' + (p.share || 'on-match') })),
+      h('div', { class: 'stack' }, h('h3', { text: 'Talks to' }),
+        peers.length ? table(['Front door', ['Conversations', 'r'], ['Findings', 'r']], peers.map(([id, v]) => h('tr', {}, who(id), h('td', { class: 'r num', text: v.n }), h('td', { class: 'r num', text: v.f || '\u2013' }))))
+          : h('p', { class: 'empty', text: 'No conversations in this period.' })),
+      h('div', {}, h('button', { class: 'link', onclick: () => { state.door = null; render(); }, text: 'Show the whole mesh' })));
+  } else {
+    const nconv = Object.values(pair).reduce((a, v) => a + v.n, 0), nf = Object.values(pair).reduce((a, v) => a + v.f, 0);
+    const ST = { linked: ['Linked', 'quiet'], 'catching-up': ['Catching up', 'warn'], away: ['Away', 'quiet'] };
+    side = h('div', { class: 'stack', style: 'gap:18px' },
+      h('div', { class: 'facts' },
+        fact(PARTICIPATING.length, (org ? 'nodes taking part, ' + IDLE.length + ' more linked without a participant' : 'nodes with a front door')),
+        fact(PARTS.length, 'front doors'),
+        fact(nconv, 'plans heard across a door, ' + state.period + (state.period === 1 ? ' day' : ' days')),
+        fact(nf, 'of them led to a finding')),
+      h('div', { class: 'stack' }, h('h3', { text: 'Nodes' }),
+        table(['Node', 'State', ['Doors', 'r']], [...PARTICIPATING, ...(org ? IDLE : [])].map(n => {
+          const d = PARTS.filter(p => p.node === n.id).length;
+          return h('tr', {}, h('td', {}, nodeId(n.id)),
+            h('td', {}, d ? tag(...ST[n.state]) : tag('Not participating', 'quiet')),
+            h('td', { class: 'r num', text: d || '\u2013' }));
+        }))),
+      h('p', { class: 'meta', text: 'Pick a door on the ring to see who it talks to.' + (org ? ' A node with no participant is linked to the org node but has not opted in anywhere: it hears nothing and says nothing.' : '') }));
+  }
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'Mesh' }),
+      h('p', { text: 'Each machine runs a node; each factory on it has one front door. A line joins two doors that heard each other\u2019s plans in this period. What is behind a door never shows here.' })),
+    h('div', { class: 'meshgrid' },
+      h('div', { class: 'stack' }, h('div', { class: 'mesh' }, svg),
+        h('div', { class: 'legend' },
+          h('span', {}, h('i', { style: 'background:var(--signal);opacity:.6;height:5px' }), 'plans heard, thicker is more'),
+          h('span', {}, h('i', { style: 'background:var(--finding)' }), 'the share that led to a finding'),
+          h('span', {}, h('i', { style: 'background:var(--ink2);width:20px' }), 'one machine'),
+          h('span', {}, h('i', { style: 'background:repeating-linear-gradient(90deg,var(--warn) 0 5px,transparent 5px 9px);width:20px' }), 'catching up'),
+          h('span', {}, h('i', { style: 'background:repeating-linear-gradient(90deg,var(--faint) 0 2px,transparent 2px 6px);width:20px' }), org ? 'away or not participating' : 'away')),
+        h('p', { class: 'meta', text: 'Lines between machines bend through the middle because the org node passes them on. Lines inside one machine stay on it.' })),
+      side));
+}
+
+function viewNoise() {
+  const list = convs(), n = list.length;
+  const reached = list.filter(c => c.delivered), withF = list.filter(c => c.findings.length), stopped = list.filter(c => c.stopped);
+  const fs = list.flatMap(c => c.findings), acc = fs.filter(f => f.outcome === 'accepted').length, dec = fs.filter(f => f.outcome === 'declined').length, non = fs.length - acc - dec;
+  const holders = list.filter(c => c.hold), inHold = holders.flatMap(c => c.replies.map(r => r.t != null && r.t <= c.hold.window));
+  const late = fs.filter(f => f.late).length;
+  const first = reached.map(c => c.replies[0].t).filter(t => t != null);
+  const stage = (label, sub, v, prev, tone) => [h('div', { class: 'fl' }, label, h('small', { text: sub })),
+    h('div', { class: 'fb' }, h('i', { style: 'width:' + (n ? 72 * v / n : 0) + '%;background:' + tone }), h('span', { class: 'num' }, h('b', { text: v }), prev == null ? '' : h('span', { class: 'meta', text: ' \u00B7 ' + pct(v, prev) + ' of the line above' })))];
+  const times = list.flatMap(c => byId[c.from].hold === 20 ? c.replies.map(r => r.t).filter(t => t != null) : []);
+  const bins = Array.from({ length: 16 }, (_, i) => ({ lo: i * 2, n: 0 }));
+  times.forEach(t => { bins[Math.min(15, Math.floor(t / 2))].n++; });
+  const bmax = Math.max(1, ...bins.map(b => b.n));
+  const hist = barChart(bins.map((b, i) => ({ v: b.n, label: i === 15 ? 'over 30 s' : b.lo + ' to ' + (b.lo + 2) + ' s', tone: i >= 10 ? 'var(--faint)' : 'var(--bar)' })), bmax,
+    { ticks: [[0, '0'], [5, '10 s'], [10, '20 s'], [15, '30 s']], mark: [10, 'hold ends'], unit: 'answers' });
+  const days = []; for (let d = state.period - 1; d >= 0; d--) { const a = Date.UTC(2026, 11, 18 - d); const cs = list.filter(c => c.at >= a && c.at < a + DAY); days.push({ a, plans: cs.length, finds: cs.reduce((x, c) => x + c.findings.length, 0) }); }
+  const cls = { repo: ['Same repo', 0, 0, 0, 0], uses: ['Uses the repo', 0, 0, 0, 0], words: ['Shared words only', 0, 0, 0, 0] };
+  for (const c of list) for (const r of c.replies) { const k = cls[c.checks.find(x => x.to === r.from).cls]; k[1]++; if (r.verdict === 'finding') { k[2]++; if (r.outcome === 'accepted') k[3]++; if (r.outcome === 'declined') k[4]++; } }
+  const w = cls.words;
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'Noise' }),
+      h('p', { text: 'Four filters sit between a factory\u2019s activity and a person\u2019s attention. This is how much got through each, and whether it was worth it.' })),
+    h('div', { class: 'facts' },
+      fact(pct(acc, acc + dec), 'of answered findings were accepted (' + acc + ' of ' + (acc + dec) + ')'),
+      fact(pct(inHold.filter(Boolean).length, inHold.length), 'of answers came inside the sender\u2019s hold'),
+      fact(late, (late === 1 ? 'finding' : 'findings') + ' came after the plan had already run'),
+      fact(first.length ? secs(med(first)) : 'n/a', 'median wait for the first answer')),
+    sect('From plan to interruption',
+      h('div', { class: 'funnel' },
+        stage('Plans announced', 'every plan, before any check', n, null, 'var(--bar)'),
+        stage('Reached another factory', 'a relevance check matched', reached.length, n, 'var(--bar)'),
+        stage('Got more than silence', 'a finding came back', withF.length, reached.length, 'var(--finding)'),
+        stage('Stopped a plan', 'an urgent finding inside the hold', stopped.length, withF.length, 'var(--finding)')),
+      h('p', { class: 'meta', text: 'Orange is where a person was interrupted.' })),
+    sect('What people did with ' + pl(fs.length, 'finding', 'findings'),
+      fs.length ? [h('div', { class: 'stackbar' }, [[acc, 'var(--ink2)', 'Accepted'], [dec, 'var(--bar)', 'Declined'], [non, 'var(--line)', 'Not answered yet']].filter(x => x[0]).map(([v, col, l]) => { const i = h('i', { style: 'flex:' + v + ';background:' + col }); tip(i, l, v + ' of ' + fs.length); return i; })),
+        h('div', { class: 'stacklabels' }, [[acc, 'accepted'], [dec, 'declined'], [non, 'not answered yet']].filter(x => x[0]).map(([v, l]) => h('span', { style: 'flex:' + v }, h('b', { text: v }), l)))]
+        : h('p', { class: 'empty', text: 'No findings in this period.' })),
+    h('div', { class: 'two' },
+      sect('Time to answer a 20-second hold', hist,
+        h('p', { class: 'meta', text: 'The lighter bars, right of the line, are answers that arrived after the plan ran. Headless ambassadors answer in 6 to 10 s; a door answered by a person takes minutes.' })),
+      sect('Per day', groupChart(days),
+        h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sq', style: 'background:var(--bar)' }), 'plans announced'), h('span', {}, h('i', { class: 'sq', style: 'background:var(--finding)' }), 'findings')))),
+    sect('Which matches were worth delivering',
+      table(['Why it matched', ['Delivered', 'r'], ['Findings', 'r'], ['Accepted', 'r'], ['Declined', 'r']], Object.values(cls).map(k => h('tr', {}, h('td', { text: k[0] }), k.slice(1).map(v => h('td', { class: 'r num', text: v })))), true)),
+    w[1] > 4 && w[3] * 3 <= w[2] + 1 ? sect('Suggestion: shared words alone are mostly noise here',
+      h('p', { class: 'prose', text: w[1] + ' plans were delivered on shared words alone. They led to ' + pl(w[2], 'finding', 'findings') + ', and ' + w[3] + (w[3] === 1 ? ' was' : ' were') + ' accepted. To deliver fewer of them, raise the threshold where it is noisy. The console changes nothing itself.' }),
+      h('div', { class: 'code', text: '"relevance-threshold": 0.55    // default 0.35; per project, per user or for the organisation' })) : null);
+}
+function axis(svg, W, L, y, max) {
+  const step = max > 40 ? 20 : max > 16 ? 10 : max > 6 ? 5 : 2;
+  for (let v = 0; v <= max; v += step) svg.append(s('line', { x1: L, x2: W - 8, y1: y(v), y2: y(v), stroke: 'var(--line)', 'stroke-width': v ? 0.6 : 1 }), s('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end', text: v }));
+}
+function barChart(bars, max, o) {
+  const W = 520, H = 180, L = 30, B = 24, T = 18, bw = (W - L - 8) / bars.length;
+  const y = v => T + (H - T - B) * (1 - v / max);
+  const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Bar chart: ' + o.unit });
+  axis(svg, W, L, y, max);
+  bars.forEach((b, i) => {
+    if (!b.v) return;
+    const r = s('path', { class: 'bar', fill: b.tone, d: roundTop(L + i * bw + 1, y(b.v), bw - 2, y(0) - y(b.v), 2) });
+    tip(r, b.v + ' ' + o.unit, b.label); svg.append(r);
+  });
+  (o.ticks || []).forEach(([i, l]) => svg.append(s('text', { x: L + i * bw, y: H - 6, 'text-anchor': 'middle', text: l })));
+  if (o.mark) { const X = L + o.mark[0] * bw; svg.append(s('line', { x1: X, x2: X, y1: T - 4, y2: y(0), stroke: 'var(--ink2)', 'stroke-width': 1, 'stroke-dasharray': '3 3' }), s('text', { x: X + 6, y: T + 2, style: 'fill:var(--ink2)', text: o.mark[1] })); }
+  return h('div', { class: 'chart' }, svg);
+}
+function roundTop(x, y, w, hh, r) { r = Math.min(r, hh, w / 2); return 'M' + x + ' ' + (y + hh) + 'V' + (y + r) + 'Q' + x + ' ' + y + ' ' + (x + r) + ' ' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ' ' + y + ' ' + (x + w) + ' ' + (y + r) + 'V' + (y + hh) + 'Z'; }
+function groupChart(days) {
+  const W = 520, H = 180, L = 30, B = 24, T = 18, max = Math.max(5, ...days.map(d => d.plans)), gw = (W - L - 8) / days.length;
+  const y = v => T + (H - T - B) * (1 - v / max), bw = Math.min(22, gw / 2 - 5);
+  const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Plans announced and findings per day' });
+  axis(svg, W, L, y, max);
+  days.forEach((d, i) => {
+    const c = L + (i + 0.5) * gw, day = DAYS[new Date(d.a).getUTCDay()] + ' ' + new Date(d.a).getUTCDate();
+    [[d.plans, 'var(--bar)', 'plans announced', -bw - 1], [d.finds, 'var(--finding)', 'findings', 1]].forEach(([v, col, l, dx]) => {
+      if (!v) return; const r = s('path', { class: 'bar', fill: col, d: roundTop(c + dx, y(v), bw, y(0) - y(v), 2) }); tip(r, v + ' ' + l, day); svg.append(r);
+    });
+    svg.append(s('text', { x: c, y: H - 6, 'text-anchor': 'middle', text: day }));
+  });
+  return h('div', { class: 'chart' }, svg);
+}
+
+function viewDisclosure() {
+  const list = convs().filter(c => byId[c.from].node === ME);
+  const fetched = list.filter(c => c.replies.some(r => r.fetched));
+  const nodes = new Set(fetched.flatMap(c => c.replies.filter(r => r.fetched).map(r => byId[r.from].node)));
+  const said = convs().flatMap(c => c.replies.filter(r => byId[r.from].node === ME && r.verdict === 'finding' && byId[r.from].amb === 'headless').map(r => ({ c, r })));
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'What left this machine' }),
+      h('p', { text: 'A plan leaves as its interests first: summary, repo, paths and topics. The plan text goes only to a node where someone matched.' })),
+    h('div', { class: 'facts' },
+      fact(list.length, 'plans announced from here; their interests went to every linked node'),
+      fact(fetched.length, 'plan texts were read on another machine, by ' + pl(nodes.size, 'node', 'nodes')),
+      fact(list.length - fetched.length, 'plan texts stayed here, because nobody elsewhere matched'),
+      fact(said.length, 'replies your ambassador sent, each only to the sender and capped in length')),
+    sect('Plan texts read on other machines',
+      fetched.length ? table(['When', 'Plan', 'Read by'], fetched.slice(0, 40).map(c => h('tr', {},
+        h('td', { class: 'num', style: 'white-space:nowrap', 'data-tip': 'at:' + c.at, text: when(c.at) }),
+        h('td', {}, h('div', { text: c.summary }), h('div', { class: 'sub' }, doorId(c.from))),
+        h('td', {}, c.replies.filter(r => r.fetched).map(r => h('div', { class: 'reader' }, doorId(r.from, { machine: true }),
+          h('span', { class: 'sub', text: c.checks.find(k => k.to === r.from).reasons.join('; ') })))))))
+        : h('p', { class: 'empty', text: 'No plan text left this machine in this period.' }),
+      h('p', { class: 'meta' }, 'Set by ', h('span', { class: 'mono', text: 'share-plans: on-match' }), '. ', h('span', { class: 'mono', text: 'full' }), ' sends the text everywhere; ', h('span', { class: 'mono', text: 'never' }), ' keeps it here even on a match.')),
+    sect('Said on your behalf',
+      said.length ? table(['When', 'To', 'What was said', 'They'], said.map(({ c, r }) => h('tr', {},
+        h('td', { class: 'num', style: 'white-space:nowrap', 'data-tip': 'at:' + c.at, text: when(c.at) }), h('td', {}, doorId(c.from)), h('td', { text: cap(r.kind) + ': ' + r.summary + ' ' + r.rec }),
+        h('td', {}, OUTCOME(r.outcome)))))
+        : h('p', { class: 'empty', text: 'Your ambassador sent nothing in this period.' })));
+}
+
+function viewHealth() {
+  const org = state.scope === 'org';
+  const links = org ? NODES.filter(n => n.role !== 'org') : [{ id: 'org', person: 'Organisation', state: 'linked', seen: 2e3, behind: 0, refused: 0 }];
+  const parts = PARTS.filter(p => org || p.node === ME);
+  const list = CONVS.filter(c => NOW - c.at < DAY);
+  const ST = { linked: ['Linked', 'quiet'], 'catching-up': ['Catching up', 'warn'], away: ['Away', 'quiet'] };
+  const warns = [
+    ['warn', [doorId('bob/laptop/docs-site'), ' answers through its person: no ambassador is running, so its answers take minutes and miss a 20-second hold.'], 'me'],
+    ['warn', [doorId('bob/laptop/docs-site'), ' runs Codex, which has no plan hook: plans are announced only when the session calls the tool.'], 'me'],
+    ['crit', [nodeSay('cy/cloud'), ' refused 2 webhook deliveries with a bad signature in the last 24 hours.'], 'org'],
+    ['warn', [nodeSay('bea/workstation'), ' is 14 entries behind and catching up.'], 'org'],
+    ['', [nodeSay('dee/notebook'), ' has been away for 19 hours. 37 entries wait for it and will arrive when it links again.'], 'org'],
+    ['', [...IDLE.flatMap((n, i) => [i ? ' and ' : '', nodeSay(n.id)]), ' are linked but have no participant: nobody on them has opted in.'], 'org'],
+  ].filter(w => org || w[2] === 'me');
+  const WT = { crit: ['Error', 'crit'], warn: ['Check', 'warn'], '': ['Note', 'quiet'] };
+  return h('div', { class: 'view' },
+    h('div', { class: 'head' }, h('h1', { text: 'Health' }), h('p', { text: org ? 'Every node linked to the org node, and every front door that reports to it.' : 'This machine\u2019s node, its link to the org node, and the front doors on it.' })),
+    h('div', { class: 'two' },
+      sect(org ? 'Org node' : 'This node',
+        h('dl', { class: 'kv' },
+          h('dt', { text: 'Name' }), h('dd', {}, nodeId(org ? 'org' : ME)),
+          h('dt', { text: 'Running for' }), h('dd', { text: '3 days 4 hours' }),
+          h('dt', { text: 'Messages kept' }), h('dd', { class: 'num', text: (org ? '6,480' : '2,113') + ' of 10,000' }),
+          h('dt', { text: 'Journal' }), h('dd', { text: '7 days kept, ' + (org ? '41' : '9') + ' MB on disk' }),
+          h('dt', { text: 'Console' }), h('dd', { text: 'read-only, on this machine only' }),
+          h('dt', { text: 'Sent to the org' }), h('dd', { class: 'mono', text: org ? 'counts from ' + PARTICIPATING.length + ' nodes' : 'report: counts' }))),
+      sect('Worth a look',
+        h('ul', { class: 'items' }, warns.map(w => h('li', { style: 'flex-direction:row;gap:12px;padding:8px 0' }, h('span', { style: 'min-width:3.2em' }, tag(...WT[w[0]])), h('span', {}, w[1])))))),
+    sect('Links',
+      table(['Node', 'State', 'Last heard', ['Doors', 'r'], ['Entries behind', 'r'], ['Refused, 24 h', 'r']], links.map(n => {
+        const d = n.id === 'org' ? null : PARTS.filter(p => p.node === n.id).length;
+        return h('tr', {}, h('td', {}, nodeId(n.id)),
+          h('td', {}, d === 0 ? tag('Linked, not participating', 'quiet') : tag(...ST[n.state])), h('td', { 'data-tip': 'at:' + (NOW - n.seen), text: ago(n.seen) }),
+          h('td', { class: 'r num', text: d == null ? '\u2013' : d || '\u2013' }), h('td', { class: 'r num', text: n.behind }),
+          h('td', { class: 'r num' }, n.refused ? tag(String(n.refused), 'crit') : '0'));
+      }), true)),
+    sect('Front doors',
+      table(['Participant', 'Door', 'Answers with', 'State', ['Heard, 24 h', 'r'], ['Median answer', 'r'], ['Unanswered', 'r']], parts.map(p => {
+        const inn = list.flatMap(c => c.replies.filter(r => r.from === p.id)), ans = inn.filter(r => r.t != null);
+        const away = nodeOf[p.node].state === 'away';
+        return h('tr', {}, who(p.id), h('td', { text: cap(DOOR[p.door]) + ', ' + p.harness }), h('td', { text: cap(AMB[p.amb]) }),
+          h('td', {}, away ? tag('Node away', 'quiet') : p.amb === 'none' ? tag('No ambassador', 'warn') : tag('Answering', 'quiet')),
+          h('td', { class: 'r num', text: inn.length }), h('td', { class: 'r num', text: ans.length ? secs(med(ans.map(r => r.t))) : 'n/a' }), h('td', { class: 'r num', text: inn.length - ans.length }));
+      }), true)));
+}
+
+/* ------------------------------- shell ------------------------------- */
+/* The Envelope mark: the dome is the work, the arc the layer over it, the dot first light, something that
+   reaches a person. The same mark is the status light: quiet (slate arc), talking (blue arc), needs you (blue
+   arc and the dot), error (red dot). Below 24 px the arc and dot thicken so neither drops out. */
+function envMark(size, c, heavy) {
+  const P = a => [32 + 46 * Math.cos(a * Math.PI / 180), 74 + 46 * Math.sin(a * Math.PI / 180)].map(v => v.toFixed(1));
+  const [x1, y1] = P(-125), [x2, y2] = P(-55), [dx, dy] = P(-68);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true">${c.tile ? `<rect width="64" height="64" rx="14" fill="${c.tile}"/>` : ''}` +
+    `<circle cx="32" cy="74" r="36" fill="${c.dome}"/><path d="M${x1} ${y1}A46 46 0 0 1 ${x2} ${y2}" fill="none" stroke="${c.layer}" stroke-width="${heavy ? 5 : 3}" stroke-linecap="round"/>` +
+    (c.dot ? `<circle cx="${dx}" cy="${dy}" r="${heavy ? 6 : 4.5}" fill="${c.dot}"/>` : '') + '</svg>';
+}
+function nodeStatus(n) {
+  if (n > 0 && state.scope === 'me') return { word: n + ' need' + (n === 1 ? 's' : '') + ' you', layer: 'signal', dot: 'finding' };
+  return { word: 'Talking', layer: 'signal', dot: null };
+}
+function brandMark(n) {
+  const s = nodeStatus(n), css = { signal: 'var(--signal)', finding: 'var(--finding)', muted: 'var(--muted)', crit: 'var(--crit)' };
+  const hex = { signal: '#8ca4ff', finding: '#f0a04b', muted: '#929cae', crit: '#ff8b80' };
+  const b = document.getElementById('brand');
+  b.title = 'noosphere: ' + s.word;
+  b.querySelector('svg')?.remove();
+  b.insertAdjacentHTML('afterbegin', envMark(28, { dome: 'var(--ink)', layer: css[s.layer], dot: s.dot && css[s.dot] }, true));
+  // The favicon is the night tile from the identity, so it reads on light and dark tab strips alike.
+  document.getElementById('favicon').href = 'data:image/svg+xml,' + encodeURIComponent(envMark(64, { tile: '#0f141c', dome: '#e5e9f0', layer: hex[s.layer], dot: s.dot && hex[s.dot] }, true));
+  document.title = (s.dot ? '(' + n + ') ' : '') + 'noosphere console';
+}
+const RENDER = { 'needs-you': viewNeeds, conversations: viewConversations, mesh: viewMesh, noise: viewNoise, disclosure: viewDisclosure, health: viewHealth };
+function seg(id, opts, key) {
+  document.getElementById(id).replaceChildren(...opts.map(([v, l]) => h('button', { 'aria-pressed': String(state[key] === v), onclick: () => { state[key] = v; state.shown = 60; render(); } }, l)));
+}
+function render() {
+  TXT.clear(); txtSeq = 0;
+  const v = route(), main = document.getElementById('main');
+  const keep = v === main.dataset.view ? main.scrollTop : 0;
+  seg('scope', [['me', h('span', { class: 'who', 'data-tip': tipText('My node', 'What this machine\u2019s node saw: your plans, what reached you, and what left here.', h('span', { class: 'id', text: ME })) }, h('span', { class: 'mark you', 'aria-hidden': 'true', text: INIT[ME] }), 'My node')], ['org', h('span', { class: 'who', 'data-tip': tipText('Org node', 'What passed through the org node and the counts each node chose to report. Never scores, reasons or code.') }, mark('org', false), 'Org node')]], 'scope');
+  seg('period', [[1, '24 hours'], [7, '7 days']], 'period');
+  const counts = { 'needs-you': waiting().length + 1, conversations: convs().length };
+  brandMark(counts['needs-you']);
+  document.getElementById('rail').replaceChildren(
+    ...VIEWS.filter(x => !x[2] || state.scope === 'me').map(([id, label]) => h('a', { href: '#' + id, 'aria-current': id === v ? 'page' : null }, label,
+      id in counts ? h('span', { class: 'count' + (id === 'needs-you' ? ' hot' : ''), text: counts[id] }) : null)),
+    h('p', { class: 'note', text: state.scope === 'me' ? 'Read from the node on this machine. Nothing here leaves it.' : 'What passed through the org node, and the counts each node chose to report.' }));
+  hideTip();
+  const out = RENDER[v]();
+  main.replaceChildren(out);
+  main.dataset.view = v; main.scrollTop = keep;
+}
+addEventListener('hashchange', render);
+addEventListener('claude:export', e => e.detail.setRows('#rows', convs().filter(c => passes(c)).map(c => ({
+  When: new Date(c.at).toISOString().slice(0, 16).replace('T', ' '), From: c.from, Plan: c.summary, Repo: c.repo,
+  Reached: c.delivered + ' of ' + c.checks.length, Result: STATUS[c.status][0], Findings: c.findings.map(f => f.kind).join(', '),
+}))));
+function start(saved) { Object.assign(state, saved && saved.scope ? saved : {}); if (/scope=org/.test(location.search)) state.scope = 'org'; render(); }
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => state);
+if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+</script>
+</body>
+</html>

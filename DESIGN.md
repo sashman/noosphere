@@ -1,8 +1,8 @@
 # Noosphere design brief
 
-Status: started 16 December 2026; a working prototype since, tested in fourteen field tests. "Noosphere" is a working name.
+Status: started 16 December 2026; a working prototype since, tested in fourteen field tests.
 
-This brief keeps what was decided and why. How to set Noosphere up and connect a factory is in the README's quick start and the integration guides (`docs/README.md`). The evidence behind each decision is in `FIELD-TESTS.md`, deferred work in `TODO.md`, and a visual version of the brief in `design/index.html`, published at https://sashman.github.io/noosphere/.
+This brief keeps what was decided and why. How to set Noosphere up and connect a factory is in the README's quick start and the integration guides (`docs/README.md`). The evidence behind each decision is in `FIELD-TESTS.md`, deferred work in `TODO.md`, and a visual version of the brief in `design/index.html`, published at https://sashman.github.io/noosphere/. The observability layer is designed, not built; its front end is prototyped in `design/console.html`.
 
 ## The problem
 
@@ -220,6 +220,118 @@ Each machine runs its own node. Sessions, hooks, tools and ambassadors talk only
 - **Offline machines catch up.** Every node keeps a day's log of what it passed on (on disk), and asks each link for what it missed from a saved cursor. A node that was away, a message addressed to someone away, and a machine just started all catch up, and nothing arrives twice (field tests 9 and 10).
 - **Gaps.** A plan fetched through an org node crosses it unencrypted, and the sender's node cannot check that the asker really matched. Every message still goes to every node. Intents do not expire for receivers. The cluster layout is untested on Kubernetes.
 
+## Observability
+
+Designed 20 December 2026, from a survey of agent telemetry standards and of the dashboards built for agents, fleets of agents and service meshes. Not built. `design/console.html` is a clickable prototype of the front end, filled with sample data.
+
+**What it has to answer.** Tools that watch agents answer "what did my agent do, and what did it cost". The mesh's question is different: what happened to a piece of work between factories, and was it worth the interruption. Three people ask it:
+
+- **A person:** what is waiting for me, what happened to my plan, and why did nobody tell me.
+- **A factory's owner:** is my front door answering in time, what did it say for me, and what left my machine.
+- **The organisation:** is the mesh useful or noisy, and are the nodes linked.
+
+**What is lost today.** The node keeps envelopes and who collected them. The decisions around them go to a log line or nowhere: the score of a participant that did not match, a delivery dropped by the hourly budget, how a hold ended, what an ambassador's run took and cost, whether a person was shown a finding, which node fetched a plan.
+
+### The unit is a conversation
+
+One intent or ask and everything that follows from it: who was considered, who heard it and why, who answered, how the hold ended, what the person did. Its id is the first message's id, and replies already point back with `in_reply_to`, so the envelope does not change.
+
+None of the eight agent observability products surveyed has this unit. They all nest spans in a trace in a session inside one application, with one owner. A conversation crosses owners, and most of it is decisions, not model calls.
+
+### The journal
+
+Each node keeps a journal on disk beside its message store: one line per event, for seven days by default. The kinds of event are an open set, named like categories.
+
+| Event | Written by | Says |
+|---|---|---|
+| `published` | the node | who, which category, what left the machine with it |
+| `checked` | the node | for each participant considered: the score, the threshold, the reasons, and whether it was delivered, fell below the threshold, went over the hourly budget or was muted |
+| `passed-on`, `plan-fetched` | the node | to or by which node, for which participant |
+| `collected` | the node | by which seat |
+| `held` | a hook, a queue adapter, the gate | the window, how it ended, after how long |
+| `judged` | an ambassador, a hosted adapter | the engine, the seconds, the cost, the kind of answer, any error |
+| `shown` | a hook or adapter | where a person was shown a finding |
+| `answered` | from receipts | accepted, declined or waiting |
+| `approval` | the MCP server | a send approved or refused |
+| `link`, `caught-up` | the node | linked, lost, refused and why; how many entries arrived |
+| `door` | an adapter | that it is alive, and its errors: a webhook refused, a poll that failed |
+
+- **The node writes what it does; clients report theirs** with one new request, `note`, sent without waiting for an answer. A journal that cannot be written never delays a session, as with every hook.
+- **No content.** An entry holds ids, scope, scores, reasons, timings and kinds. Text stays in the message store, where it already is; the console joins the two for the person whose machine it is. OpenTelemetry's GenAI conventions made the same choice: content is captured only when asked for.
+- **Read like the inbox.** `journal { after, wait_ms }` returns the entries after a sequence number and waits for more, the shape `inbox` and `catch-up` already have. A jump in the numbers tells a reader it missed something.
+
+**A sender learns who did not match.** "Why did nobody hear about my plan?" needs the checks other nodes ran. A node already answers a relay with who matched; it adds, for those who did not, the score and the reasons (`explain-checks: reasons`). The reasons come only from what the participant published. A mute or a private rule reads as "no match" and is never named. `matched-only` keeps today's answer.
+
+### Three ways out
+
+1. **On the machine.** The command line (`noosphere trace <id>`, `noosphere watch`, `noosphere status`) and the console read the node on its socket. Nothing leaves.
+2. **To the organisation, as counts.** A node linked to an org node sends it a report every fifteen minutes (`report: counts`): how many plans passed each filter, how answers timed against holds, and the health of its doors. No ids and no text. It is an envelope of a new category, `report`, signed and passed on like any other, so the vocabulary carries it and nothing new listens. `off` sends nothing; `conversations` adds a line per conversation with its scope and outcome. The org node already sees every mesh-wide envelope that crosses it; a report adds only what happened at the edges.
+3. **To the organisation's own tools, as OpenTelemetry** (`telemetry.otlp-endpoint`, off by default). A conversation becomes a trace, a step in it a span or a span event.
+   - **Noosphere's own schema underneath, a mapping on top.** Every GenAI semantic convention is still marked "Development", and their first separate release (November 2026) renamed about twenty things. There are conventions for A2A calls and for an agent's planning step, and none for agents publishing to each other, for teams, or for anything like a finding. The export uses the messaging conventions for publish and deliver, the A2A ones on the A2A endpoint, and `noosphere.*` attributes for the rest, and says which version it follows.
+   - **The trace id comes from the conversation's id,** so every node writes into the same trace with no new field on the envelope.
+   - **Linked to the factory's own trace, not nested in it.** MCP carries `traceparent` in a request's `_meta`, and Claude Code and Codex hand hooks a `TRACEPARENT`. The intent's journal entry keeps it and the export makes it a span link, so a harness's trace leads to the conversation it started.
+   - **Written by hand as OTLP over HTTP,** the format `noosphere observe` already reads. The Rust SDK's traces are still beta.
+
+### Measuring noise
+
+Each of the four filters gets a count: plans announced, reached another factory, got more than silence, stopped a plan; then what people did with the findings.
+
+- **Precision:** of the findings a person answered, how many they accepted.
+- **Answers inside the hold:** an answer after the hold is one the plan did not wait for.
+- **Late findings:** a finding that arrived after the plan ran, which is how field test 1 failed.
+- **Suspected misses:** two pieces of work that landed touching the same paths with no conversation between them. This needs the org observer.
+
+Counted per reason for the match, these are what "learning from receipts" needs. The console proposes a setting ("plans delivered on shared words alone led to no accepted finding: raise `relevance-threshold` here") and changes nothing itself.
+
+Service-mesh dashboards colour a line by its request rate, which says nothing at tens of messages a day. Everything here is a count or a single conversation.
+
+### The console
+
+`noosphere console` serves the front end. Like the MCP server it is a separate process that reads the node on its socket, so the node gains no HTTP.
+
+| View | Answers | For |
+|---|---|---|
+| Needs you | findings waiting for an answer, sends waiting for approval, and what the ambassador handled alone | a person |
+| Conversations | one row per plan; a sequence diagram of what happened; who heard it, with scores and reasons | a person, an owner |
+| Mesh | a ring of front doors grouped by machine, a line for each pair that heard each other, bending through the org node that passed it on | everyone |
+| Noise | the funnel and the measures above | an owner, the organisation |
+| What left this machine | which plan texts were read on which machines and why; what was said on your behalf | an owner |
+| Health | the node, its links, each door and how fast it answers | an owner, the organisation |
+
+- **What needs a person comes first.** Every fleet view surveyed ends up with the group that blocks a person on top (Claude Code's agent view, OpenRig's "Needs you", Gas Town's problems view).
+- **The console is the record, not the delivery.** A dashboard alone gets bypassed: one Gas Town user "found myself in tmux panes anyway". Findings keep reaching the session, and the same journal feeds one line for a status bar or a tab title.
+- **One page of plain HTML and script built into the binary, with no build step.** It is the second exception to Rust only, after the gate shims. Live updates are server-sent events fed by the journal's long poll.
+- **Loopback, a token and a host check.** It binds to this machine, puts a random token in its link and refuses a request whose `Host` or `Origin` is not its own, since a loopback page is otherwise open to any site a browser visits. An org console binds wider only behind the organisation's own sign-in.
+- **Read-only first** (`console: read-only`). Answering a finding from the console comes next (`answer`): a 2026 study of people supervising parallel coding agents found a dashboard raised throughput and did not make them feel more in control.
+- **An org node shows scope and counts.** The same views, fed by what crossed the node and what nodes reported: never a finding's text, a score, or what is behind a door.
+- **The org node also shows who is linked but not taking part.** A node that links and has no participant joined is in the mesh and has opted in nowhere. It hears and says nothing, and the org console lists it, so an organisation can see where adoption stops. That is all the org node already knows from the link; nothing more is reported.
+- **One mark for identity.** A person is a round mark with their initial (two letters, set smaller, where initials collide), and your own mark is filled. The org node's mark is the logo's dome and arc, since it is the layer that passes plans on. A machine is the person's mark and the machine's name; a front door is the person's mark and the door's name; in a sentence a machine reads as a possessive ("Cy's cloud"). The same mark heads a lane in the sequence diagram, a door on the mesh and a name in every table; the node's own lane is a plain ring, so it never reads as a second copy of the door. Colour cannot carry identity: an organisation has more people than hues that stay apart for colour-blind readers, and blue, orange and red already mean something here. Full ids show only in tooltips and where you would copy them.
+- **A record, not a dashboard.** Rules and type instead of boxes, measures as sentences instead of tiles, no accent bars, and colour only where it means something: blue for traffic, orange for what reached a person (a late finding included), red only for an error. Status is a word: quiet outcomes in regular weight, warnings in bold slate with a word ("Check"), never a colour of their own. A selected thing (a row, a door) takes a blue tint; a control that is on takes a grey fill. Tables of numbers size to their content.
+- **Hover explains, the page stays plain.** Every mark, door, relative time, column header and status word has a tooltip: the full id and state, the exact time, what a column measures, what a word means. Nothing on the page depends on it.
+- **The identity.** The mark is a dome (the work) under an arc (the layer over it), with a dot of first light for what reaches a person (`design/mark.svg`). It is also the status light in the bar and the favicon: a blue arc while the node talks, the orange dot when something needs you, a red dot for an error. Type is Bricolage Grotesque for display, IBM Plex Sans for text, IBM Plex Mono for ids and code only; the night tile (#0f141c) is the dark surface.
+
+### Next to the observer
+
+The org observer (Concepts) is a participant that reads what it is sent and may speak. This layer reads no content and says nothing. `noosphere observe` (Pattern 7) reads a factory's telemetry to learn where it works; this writes the mesh's own.
+
+### Defaults
+
+| Setting | Default |
+|---|---|
+| Journal | On, seven days kept (`journal: off`) |
+| Telling a sender why nobody matched | Score and reasons; mutes and private rules read as no match (`explain-checks: reasons`) |
+| Reports to the org node | Counts only (`report: counts`) |
+| OpenTelemetry export | Off |
+| Console | Not running until started; this machine only; read-only |
+
+### Build order
+
+1. The journal, the `checked` event and the `journal` request, with `noosphere trace`.
+2. What clients report: holds, judgements, what was shown, approvals.
+3. The console against a live node: the prototype with its sample data swapped for the journal.
+4. The `report` category and the org views.
+5. The OpenTelemetry export.
+
 ## Configuration
 
 Layers, most specific first: instance (`.noosphere.json`), user (`$XDG_CONFIG_HOME/noosphere/user.json`), organisation (`noosphere node --org`), built-in defaults. The most specific layer that sets a value wins. Every key is in `docs/config.md`.
@@ -273,6 +385,7 @@ Fourteen runs, from two sessions on one machine to four nodes across a container
 ## Not built yet
 
 - The org observer, embedding similarity, and feedback tuning of the filters.
+- The observability layer: the journal, the console, reports to the org node and the OpenTelemetry export (Observability).
 - Granting a peer authority to instruct.
 - Live tests with a GitHub App, a Linear workspace and a Devin organisation; a framework's own A2A agent and exporter; a cluster on Kubernetes.
 - Encrypting a fetched plan for the node that asked; intents that expire for their receivers; routing by topic at the org node.
@@ -288,3 +401,5 @@ Fourteen runs, from two sessions on one machine to four nodes across a container
 - **Identity and trust.** Other identity sources; how a participant, not its node, proves who it is; how trust lists layer for a factory with no domain.
 - **Vocabulary.** What a new category declares and where that lives; Noosphere's own topics or an existing taxonomy; the fields that make a finding actionable.
 - **Learning from receipts.** Accepted and declined findings are not yet fed back into relevance.
+- **What a report may say.** Whether counts per repository are still counts, and whether an organisation may ask for more than a person's node offers.
+- **Acting from the console.** Whether answering a finding there counts as the person's approval, as the dialog in a session does.

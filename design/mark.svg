@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Noosphere">
+  <!-- The mark: a dome (the work) under an arc (the layer over it), and a dot of first light (what reaches a person). -->
+  <defs><clipPath id="t"><rect width="64" height="64" rx="14"/></clipPath></defs>
+  <rect width="64" height="64" rx="14" fill="#0f141c"/>
+  <g clip-path="url(#t)">
+    <circle cx="32" cy="74" r="36" fill="#e5e9f0"/>
+    <path d="M5.6 36.3A46 46 0 0 1 58.4 36.3" fill="none" stroke="#8ca4ff" stroke-width="3.5" stroke-linecap="round"/>
+    <circle cx="49.2" cy="31.3" r="4.5" fill="#f0a04b"/>
+  </g>
+</svg>
