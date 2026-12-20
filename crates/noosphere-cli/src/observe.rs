@@ -1,4 +1,5 @@
-//! `noosphere observe`: receives a factory's telemetry and tells the node
+//! `noosphere observe`: receives a factory's telemetry (OTLP/HTTP in
+//! protobuf or JSON, and CloudEvents) and tells the node
 //! what the factory was seen working on (DESIGN.md, Pattern 7). See
 //! `noosphere_client::observe` for what is read and what is kept.
 
@@ -10,7 +11,9 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use noosphere_client::observe::{ObserveConfig, Window, from_cloudevents, from_otlp};
+use noosphere_client::observe::{
+    ObserveConfig, Signal, Window, from_cloudevents, from_otlp, from_otlp_protobuf,
+};
 use noosphere_client::{Connection, ProjectConfig};
 use noosphere_core::Recipient;
 use serde_json::Value;
@@ -46,33 +49,80 @@ impl Shared {
     }
 }
 
-/// Reads a JSON body, or says why not. OTLP's protobuf encoding is not
-/// read: exporters can send JSON (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`).
-fn json_body(headers: &HeaderMap, body: &[u8]) -> Result<Value, (StatusCode, &'static str)> {
-    let ct = headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    if ct.contains("protobuf") {
-        return Err((
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "send OTLP as JSON: set OTEL_EXPORTER_OTLP_PROTOCOL=http/json",
-        ));
-    }
+/// Reads a JSON body, or says why not.
+fn json_body(body: &[u8]) -> Result<Value, (StatusCode, &'static str)> {
     serde_json::from_slice(body).map_err(|_| (StatusCode::BAD_REQUEST, "not JSON"))
 }
 
-async fn otlp(State(s): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+/// Whether the body is protobuf, and whether it is compressed (not read).
+fn encoding(headers: &HeaderMap) -> (bool, bool) {
+    let h = |n| {
+        headers
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let compressed = !matches!(
+        h(axum::http::header::CONTENT_ENCODING).as_str(),
+        "" | "identity"
+    );
+    (
+        h(axum::http::header::CONTENT_TYPE).contains("protobuf"),
+        compressed,
+    )
+}
+
+async fn otlp_export(
+    s: Arc<Shared>,
+    signal: Signal,
+    headers: HeaderMap,
+    body: Bytes,
+) -> axum::response::Response {
     if !s.authorised(&headers) {
         return (StatusCode::UNAUTHORIZED, "").into_response();
     }
-    match json_body(&headers, &body) {
+    let (protobuf, compressed) = encoding(&headers);
+    if compressed {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send OTLP uncompressed: set OTEL_EXPORTER_OTLP_COMPRESSION=none",
+        )
+            .into_response();
+    }
+    if protobuf {
+        return match from_otlp_protobuf(signal, &body) {
+            Ok(seen) => {
+                s.take_in(seen);
+                // An empty export response is zero bytes in protobuf.
+                (
+                    [(axum::http::header::CONTENT_TYPE, "application/x-protobuf")],
+                    Vec::<u8>::new(),
+                )
+                    .into_response()
+            }
+            Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+        };
+    }
+    match json_body(&body) {
         Ok(v) => {
             s.take_in(from_otlp(&v));
             axum::Json(serde_json::json!({})).into_response()
         }
         Err(e) => e.into_response(),
     }
+}
+
+async fn traces(
+    State(s): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    otlp_export(s, Signal::Traces, headers, body).await
+}
+
+async fn logs(State(s): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    otlp_export(s, Signal::Logs, headers, body).await
 }
 
 /// Metrics carry no paths; they are accepted so exporters do not complain.
@@ -98,7 +148,7 @@ async fn events(
             let data = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
             serde_json::json!({"type": t, "source": h("ce-source"), "data": data})
         }
-        None => match json_body(&headers, &body) {
+        None => match json_body(&body) {
             Ok(v) => v,
             Err(e) => return e.into_response(),
         },
@@ -180,8 +230,8 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
         token,
     });
     let app = axum::Router::new()
-        .route("/v1/traces", axum::routing::post(otlp))
-        .route("/v1/logs", axum::routing::post(otlp))
+        .route("/v1/traces", axum::routing::post(traces))
+        .route("/v1/logs", axum::routing::post(logs))
         .route("/v1/metrics", axum::routing::post(metrics))
         .route("/events", axum::routing::post(events))
         .with_state(shared.clone());
@@ -189,7 +239,7 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
         .await
         .with_context(|| format!("listening on {addr}"))?;
     eprintln!(
-        "noosphere observe: OTLP/HTTP (JSON) on http://{addr}/v1/traces and /v1/logs, CloudEvents on http://{addr}/events; telling the node every {} min as `{}`",
+        "noosphere observe: OTLP/HTTP on http://{addr}/v1/traces and /v1/logs, CloudEvents on http://{addr}/events; telling the node every {} min as `{}`",
         cfg.every_minutes, project.participant
     );
     let server = axum::serve(listener, app);

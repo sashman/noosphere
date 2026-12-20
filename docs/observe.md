@@ -74,15 +74,15 @@ An `observe` section in `.noosphere.json`, all optional:
 
 | Path | What |
 |---|---|
-| `POST /v1/logs`, `POST /v1/traces` | OTLP/HTTP in JSON (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`). Protobuf is refused with a 415 that says so. |
+| `POST /v1/logs`, `POST /v1/traces` | OTLP/HTTP, in protobuf (exporters' default) or JSON. Compressed bodies are refused with a 415 that says to set `OTEL_EXPORTER_OTLP_COMPRESSION=none`. |
 | `POST /v1/metrics` | accepted and ignored: metrics name no files |
 | `POST /events` | CloudEvents: structured (`application/cloudevents+json`), a JSON batch, or binary mode (`ce-type` headers) |
 
 What it reads:
 
 - **Claude Code** (its events): run it with `CLAUDE_CODE_ENABLE_TELEMETRY=1`,
-  `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` and
-  `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It also needs:
+  `OTEL_LOGS_EXPORTER=otlp` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`
+  (`http/protobuf` or `http/json`). It also needs:
   - `OTEL_LOG_TOOL_DETAILS=1`, which puts each tool's arguments, and so its
     `file_path`, on the `claude_code.tool_result` event;
   - `OTEL_METRICS_INCLUDE_REPOSITORY=true`, which names the repository

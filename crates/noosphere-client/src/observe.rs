@@ -234,6 +234,84 @@ pub fn from_otlp(body: &Value) -> Vec<Seen> {
 }
 
 // ---------------------------------------------------------------------------
+// OpenTelemetry (OTLP/HTTP, protobuf encoding: most exporters' default).
+
+/// Which OTLP export a protobuf body is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    Traces,
+    Logs,
+}
+
+fn pb_text(v: &opentelemetry_proto::tonic::common::v1::AnyValue) -> Option<String> {
+    use opentelemetry_proto::tonic::common::v1::any_value::Value as V;
+    match v.value.as_ref()? {
+        V::StringValue(s) => Some(s.clone()),
+        V::BoolValue(b) => Some(b.to_string()),
+        V::IntValue(i) => Some(i.to_string()),
+        V::DoubleValue(d) => Some(d.to_string()),
+        _ => None,
+    }
+}
+
+fn pb_attrs(
+    list: &[opentelemetry_proto::tonic::common::v1::KeyValue],
+    into: &mut BTreeMap<String, String>,
+) {
+    for kv in list {
+        if let Some(v) = kv.value.as_ref().and_then(pb_text) {
+            into.insert(kv.key.clone(), v);
+        }
+    }
+}
+
+/// What an OTLP export request in protobuf shows.
+pub fn from_otlp_protobuf(signal: Signal, body: &[u8]) -> Result<Vec<Seen>, String> {
+    use prost::Message;
+    let mut out = Vec::new();
+    match signal {
+        Signal::Traces => {
+            let req = opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest::decode(body)
+                .map_err(|e| format!("not an OTLP trace export: {e}"))?;
+            for r in &req.resource_spans {
+                let mut base = BTreeMap::new();
+                if let Some(res) = &r.resource {
+                    pb_attrs(&res.attributes, &mut base);
+                }
+                for s in &r.scope_spans {
+                    for span in &s.spans {
+                        let mut a = base.clone();
+                        pb_attrs(&span.attributes, &mut a);
+                        out.extend(seen_in(&a));
+                    }
+                }
+            }
+        }
+        Signal::Logs => {
+            let req =
+                opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest::decode(
+                    body,
+                )
+                .map_err(|e| format!("not an OTLP log export: {e}"))?;
+            for r in &req.resource_logs {
+                let mut base = BTreeMap::new();
+                if let Some(res) = &r.resource {
+                    pb_attrs(&res.attributes, &mut base);
+                }
+                for s in &r.scope_logs {
+                    for rec in &s.log_records {
+                        let mut a = base.clone();
+                        pb_attrs(&rec.attributes, &mut a);
+                        out.extend(seen_in(&a));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
 // CloudEvents (structured or batched JSON).
 
 fn repo_of(v: &Value) -> Option<String> {
@@ -515,6 +593,42 @@ mod tests {
         assert!(obs.iter().all(|o| o.observed));
         // Nothing seen since: nothing new.
         assert!(w.take(None, 12, 1).is_none());
+    }
+
+    #[test]
+    fn protobuf_exports_read_the_same() {
+        use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
+        use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value};
+        use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
+        use prost::Message;
+        let kv = |k: &str, v: &str| KeyValue {
+            key: k.into(),
+            value: Some(AnyValue {
+                value: Some(any_value::Value::StringValue(v.into())),
+            }),
+            ..Default::default()
+        };
+        let req = ExportLogsServiceRequest {
+            resource_logs: vec![ResourceLogs {
+                scope_logs: vec![ScopeLogs {
+                    log_records: vec![LogRecord {
+                        attributes: vec![
+                            kv("tool_name", "Write"),
+                            kv("tool_input", r#"{"file_path":"src/ledger/post.rs"}"#),
+                            kv("vcs.repository.url.full", "https://github.com/acme/ledger"),
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        let seen = from_otlp_protobuf(Signal::Logs, &req.encode_to_vec()).unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path.as_deref(), Some("src/ledger/post.rs"));
+        assert!(seen[0].wrote);
+        assert!(from_otlp_protobuf(Signal::Traces, b"\xff\xff").is_err());
     }
 
     #[test]

@@ -54,11 +54,10 @@ Pattern 6; `docs/a2a.md`). Left:
 
 ## Observer (`noosphere observe`)
 
-Built and tested with a real headless Claude Code run, recorded spans and a
-CloudEvent (DESIGN.md, Pattern 7; `docs/observe.md`). Left:
+Built and tested with real headless Claude Code runs (protobuf and JSON),
+recorded spans and a CloudEvent (DESIGN.md, Pattern 7; `docs/observe.md`). Left:
 
-- [ ] OTLP's protobuf encoding, the default for most exporters (JSON only
-      now).
+- [ ] Compressed OTLP exports (gzip); refused with a 415 now.
 - [ ] A framework's own exporter (OpenAI Agents SDK, LangGraph through
       OpenInference or OpenLLMetry) and Codex, to see what paths they carry.
 - [ ] The org observer: a participant that records findings across the org
