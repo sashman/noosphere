@@ -1,9 +1,10 @@
-//! `noosphere github` and `noosphere linear`: speak for a hosted factory
-//! (DESIGN.md, Patterns 4 and 2). Each receives its factory's webhooks,
-//! checks their signatures, and passes each delivery to the shared driver
-//! (`factory`), which announces new work and posts what comes back. See
-//! `noosphere_client::github` and `noosphere_client::linear` for how each
-//! reads its factory.
+//! `noosphere github`, `noosphere linear` and `noosphere devin`: speak for
+//! a hosted factory (DESIGN.md, Patterns 4, 2 and 3). The first two receive
+//! their factory's webhooks and check their signatures; Devin has none and
+//! is polled. Each passes what it sees to the shared driver (`factory`),
+//! which announces new work and posts what comes back. See
+//! `noosphere_client::github`, `linear` and `devin` for how each reads its
+//! factory.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -213,6 +214,35 @@ pub async fn github(file: PathBuf, project: ProjectConfig) -> Result<()> {
     let mesh = Mesh::new(announce, project.repo.clone());
     let f = Factory::new(GithubQueue::new(cfg, mesh, &dir), project, dir, on_new);
     drive(f, collect, server, rx).await
+}
+
+pub async fn devin(file: PathBuf, project: ProjectConfig) -> Result<()> {
+    let Some(cfg) = project.devin.clone() else {
+        bail!(
+            "{} has no \"devin\" section: it needs at least {{}}, a service user's key in $NOOSPHERE_DEVIN_TOKEN and the organization in devin.org or $NOOSPHERE_DEVIN_ORG",
+            file.display()
+        );
+    };
+    noosphere_client::set_harness("devin");
+    secret_from_env(&cfg.token_env).map_err(anyhow::Error::msg)?;
+    let (collect, announce) = connections(&project).await?;
+    let dir = dir_of(&file);
+    let on_new = cfg.on_new_work;
+    let every = std::time::Duration::from_secs(u64::from(cfg.poll_secs.max(15)));
+    let mesh = Mesh::new(announce, project.repo.clone());
+    let queue = noosphere_client::devin::DevinQueue::new(cfg, mesh, &dir);
+    let org = queue.org().map_err(anyhow::Error::msg)?;
+    eprintln!(
+        "noosphere devin: {} speaks for Devin organization {org}, polling every {}s; new sessions are announced, not held",
+        project.participant,
+        every.as_secs()
+    );
+    let f = Factory::new(queue, project, dir, on_new);
+    tokio::select! {
+        r = f.poll(every) => r,
+        r = f.mesh_to_factory(collect) => r,
+        () = crate::stopped()? => Ok(()),
+    }
 }
 
 pub async fn linear(file: PathBuf, project: ProjectConfig) -> Result<()> {

@@ -5,6 +5,7 @@
 pub mod a2a;
 pub mod beads;
 pub mod claude_tasks;
+pub mod devin;
 pub mod format;
 pub mod gate;
 pub mod github;

@@ -817,7 +817,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
   <ol class="tests">
     <li><span class="n">1</span><strong>Mesh as a tool</strong><span>An MCP server in the factory's connectors (built): one HTTP endpoint for all its agents, both MCP revisions, approval of each send. And a short AGENTS.md note telling agents when to announce.</span><span class="led">Works with every factory surveyed; holds only if the agent waits.</span></li>
     <li><span class="n">2</span><strong>Work-queue adapter</strong><span>Built for OpenRig, Beads, Claude Code's task list and Linear: read the factory's events, announce, hold, annotate, release. Next: Symphony, Jira.</span><span class="led">Sees intent earliest; holds with the factory's own block.</span></li>
-    <li><span class="n">3</span><strong>Session adapter</strong><span>A runtime or vendor API: Codex, opencode, Claude Code hooks, Devin, Cursor, Jules.</span><span class="led">Usually steers rather than holds.</span></li>
+    <li><span class="n">3</span><strong>Session adapter</strong><span>A runtime or vendor API: Codex, opencode, Claude Code hooks, Devin, Cursor, Jules. Built for Devin, the one vendor API out of preview: each new session is announced, and findings go into it as messages.</span><span class="led">Steers rather than holds.</span></li>
     <li><span class="n">4</span><strong>Git-host app</strong><span>Built as a GitHub App: work assigned to an agent is announced, answers are posted on the issue, and a check run can hold a pull request. Next: GitLab.</span><span class="led">Widest reach, latest view; blocks only at merge, and only if the org requires the check.</span></li>
     <li><span class="n">5</span><strong>Gate shim</strong><span>Built for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph: a framework's check before an agent acts, with one set of answers: allow, deny, ask, defer. Next: changing the call.</span><span class="led">The only one that blocks without a person, because the factory installs it.</span></li>
     <li><span class="n">6</span><strong>A2A peer</strong><span>Built: a factory that speaks A2A talks to one endpoint. Its intents are tasks whose findings come back as artifacts. Its Agent Card is signed by the node's key, so peers check it against their trust lists. Peers hear of findings by push notification. Next: between two nodes.</span><span class="led">Neither A2A nor MCP covers presence, topics, trust or intents: Noosphere declares them as an extension.</span></li>
@@ -1085,6 +1085,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <li>Gate shims for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph: a consequential tool call waits for a person while a finding from the mesh is unanswered.</li>
         <li>An A2A endpoint with a signed Agent Card: a factory that speaks A2A announces work as a task and reads findings as its artifacts.</li>
         <li>An observer of a factory's telemetry: what it was seen working on feeds the relevance check, so other factories' intents reach it though it never announced.</li>
+        <li>A Devin session adapter: each new session becomes an intent, and what the mesh says back reaches the agent as a message while it works.</li>
       </ul>
     </div>
     <div>
@@ -1093,7 +1094,7 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <ul>
         <li>An OpenRig human address per person, not per machine; a rig on a remote OpenRig host.</li>
         <li>Cursor and pi adapters; opencode as an ambassador engine.</li>
-        <li>Vendor session adapters, once their APIs leave preview.</li>
+        <li>Cursor, Jules and GitHub agent-task session adapters, once their APIs leave preview.</li>
         <li>Org observer.</li>
         <li>Tuning the filters from your reactions to findings.</li>
         <li>The org node in a cluster: several copies sharing what they hold.</li>

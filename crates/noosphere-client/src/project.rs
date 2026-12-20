@@ -63,6 +63,10 @@ pub struct ProjectConfig {
     /// (`noosphere linear`).
     #[serde(default)]
     pub linear: Option<crate::linear::LinearConfig>,
+    /// Set when this participant speaks for an organization's Devin
+    /// sessions (`noosphere devin`).
+    #[serde(default)]
+    pub devin: Option<crate::devin::DevinConfig>,
     /// How the gate answers a framework's check before a tool call
     /// (`noosphere gate`, and `/gate` on `noosphere-mcp --listen`).
     #[serde(default)]

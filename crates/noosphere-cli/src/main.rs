@@ -203,6 +203,13 @@ enum Command {
     /// the webhook secret in $NOOSPHERE_LINEAR_WEBHOOK_SECRET. Runs until
     /// stopped.
     Linear,
+    /// Speaks for an organization's Devin sessions: polls Devin's API, tells
+    /// the mesh about each new session, and sends what comes back into the
+    /// session as a message while it is working. Never holds. Needs a
+    /// "devin" section in .noosphere.json, a service user's key in
+    /// $NOOSPHERE_DEVIN_TOKEN and the organization in devin.org or
+    /// $NOOSPHERE_DEVIN_ORG. Runs until stopped.
+    Devin,
     /// Receives this factory's telemetry (OpenTelemetry over OTLP/HTTP as
     /// JSON, and CloudEvents) and tells the node every few minutes which
     /// repository and folders the factory was seen working in, so other
@@ -314,6 +321,10 @@ async fn main() -> Result<()> {
         Command::Linear => {
             let (file, project) = cli.project_found()?;
             return hosted::linear(file, project).await;
+        }
+        Command::Devin => {
+            let (file, project) = cli.project_found()?;
+            return hosted::devin(file, project).await;
         }
         Command::Identity { links } => {
             let path = links.key_path();
@@ -503,6 +514,7 @@ async fn main() -> Result<()> {
         | Command::Beads
         | Command::Github
         | Command::Linear
+        | Command::Devin
         | Command::Observe
         | Command::Gate => unreachable!(),
     }

@@ -62,6 +62,31 @@ recorded spans and a CloudEvent (DESIGN.md, Pattern 7; `docs/observe.md`). Left:
 - [ ] The org observer: a participant that records findings across the org
       and catches the third factory planning the same thing.
 
+## Devin (`noosphere devin`)
+
+Built and tested against a stand-in API (DESIGN.md, Pattern 3;
+`docs/devin.md`). Left:
+
+- [ ] A live organization: needs a Devin service user, the owner's decision.
+      Confirms `created_at`'s unit and what a finished session answers.
+- [ ] Announce a pull request opened later in a session (now only the
+      GitHub App sees it).
+
+## Vendor session APIs still in preview (checked 20 December 2026)
+
+Build each when its API is generally available, as Devin's was:
+
+- [ ] Cursor Cloud Agents (v1, public beta): runs, follow-ups, SSE stream;
+      webhooks "coming soon".
+- [ ] Jules (v1alpha): sessions, activities with the plan, `sendMessage`,
+      and `approvePlan`, the one vendor hold.
+- [ ] GitHub agent tasks (public preview): read-only plus start; no
+      follow-up yet.
+- [ ] Factory sessions (v0, selected organizations).
+- [ ] Claude Managed Agents and OpenAI's Agents API (both beta) reach only
+      sessions their caller created; Codex cloud tasks, Claude Code on the
+      web and Amp have no public session API.
+
 ## GitHub and Linear together
 
 - [ ] A judge for hosted factories: something that reads other factories'
