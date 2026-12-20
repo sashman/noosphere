@@ -167,7 +167,8 @@ An `a2a` section in `.noosphere.json`, all optional:
 - `task-hours`: how long an intent's task takes answers before it is
   completed.
 - `withdraw-on-cancel`: whether cancelling a task publishes the intent
-  again, marked `withdrawn` and naming the original.
+  again, marked `withdrawn` and naming the original. The withdrawal reaches
+  only the factories the original reached.
 - `wait-secs`: how long a blocking send waits for answers before it
   returns. The default, 0, returns at once. A2A's blocking call waits for a
   task to finish, but an intent's task lasts as long as the work, and A2A

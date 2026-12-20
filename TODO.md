@@ -42,14 +42,17 @@ Built and tested with each framework's run loop and a scripted model
 
 ## A2A endpoint (`/a2a` on `noosphere-mcp --listen`)
 
-Built and tested with the A2A Python SDK against a scratch node (DESIGN.md,
-Pattern 6; `docs/a2a.md`). Left:
+Built and tested with the A2A Python SDK against a scratch node, and
+across two machines in field test 13 (DESIGN.md, Pattern 6; `docs/a2a.md`).
+Left:
 
 - [ ] A peer built on a framework's own A2A support (Google ADK, Microsoft
       Agent Framework) announcing work from a real model.
-- [ ] Two nodes: a card served on one, checked with `noosphere card` on the
-      other, findings crossing the link.
 - [ ] Streaming (`SendStreamingMessage`); push notifications are built.
+- [ ] Paths from a plain-text plan: only a data part's `paths` count now, so
+      a peer that writes `src/refunds` in prose matches on words only.
+- [ ] Settings changed in `.noosphere.json` take effect only when
+      `noosphere-mcp` restarts (field test 13); read them per call, or say so.
 
 ## Observer (`noosphere observe`)
 

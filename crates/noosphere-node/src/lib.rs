@@ -83,6 +83,19 @@ impl Member {
     }
 }
 
+/// The intent an envelope withdraws: one marked withdrawn that names, as a
+/// `noosphere/intent` ref, an intent its own sender published.
+fn withdraws(st: &State, envelope: &Envelope) -> Option<MessageId> {
+    if envelope.body.get("progress").and_then(|v| v.as_str()) != Some("withdrawn") {
+        return None;
+    }
+    let refs = envelope.body.get("refs")?.as_array()?;
+    refs.iter()
+        .filter(|r| r.get("kind").and_then(|k| k.as_str()) == Some("noosphere/intent"))
+        .filter_map(|r| MessageId::new(r.get("id")?.as_str()?).ok())
+        .find(|id| st.store.get(id).is_some_and(|e| e.from == envelope.from))
+}
+
 fn push_capped(q: &mut VecDeque<Delivered>, d: Delivered) {
     if q.len() >= MAX_HELD {
         q.pop_front();
@@ -885,6 +898,33 @@ impl Node {
                 None => {}
             },
             Recipient::Mesh if checked => {
+                // A withdrawal goes to those its intent reached, and to
+                // nobody else, however well it would match them now.
+                if let Some(original) = withdraws(st, envelope) {
+                    for (id, m) in &st.members {
+                        if id == &envelope.from || !m.config.participate {
+                            continue;
+                        }
+                        let reached = st.store.collected(&original).iter().any(|c| &c.by == id)
+                            || m.front
+                                .iter()
+                                .chain(&m.home)
+                                .any(|d| d.envelope.id == original);
+                        if reached {
+                            deliveries.push((
+                                id.clone(),
+                                Delivered {
+                                    envelope: envelope.clone(),
+                                    score: None,
+                                    reasons: vec![format!(
+                                        "withdraws intent {original}, which reached you"
+                                    )],
+                                },
+                            ));
+                        }
+                    }
+                    return Ok(deliveries);
+                }
                 for (id, m) in &st.members {
                     if id == &envelope.from || !m.config.participate {
                         continue;

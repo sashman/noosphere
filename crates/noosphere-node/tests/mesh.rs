@@ -739,3 +739,87 @@ async fn observed_work_feeds_the_relevance_check() {
         .unwrap();
     assert!(matches!(r, Response::Error { .. }), "{r:?}");
 }
+
+/// A withdrawal reaches those its intent reached, and nobody it would only
+/// match now: here, fac was seen in the same folder after the first intent.
+#[tokio::test]
+async fn a_withdrawal_reaches_only_those_its_intent_reached() {
+    let (dialer, acceptor) = memory::pair();
+    tokio::spawn(serve(Node::builder().build(), acceptor));
+    let mut fac = join(&dialer, "fac", true).await;
+    let mut bob = join(&dialer, "bob", true).await;
+    let intent = |summary: &str| Intent {
+        summary: summary.into(),
+        repo: Some("github.com/acme/payments".into()),
+        paths: vec!["src/refunds/api.rs".into()],
+        ..Default::default()
+    };
+    let withdrawal = |of: &MessageId, summary: &str| {
+        let mut body = intent(summary);
+        body.progress = Some(noosphere_core::work::Progress::Withdrawn);
+        body.refs.push(noosphere_core::work::NativeRef {
+            kind: "noosphere/intent".into(),
+            id: of.to_string(),
+            url: None,
+        });
+        body
+    };
+    let (before, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &intent("Partial refunds"), None),
+    )
+    .await;
+    assert_eq!(n, 0);
+    let seen = InFlight {
+        summary: "Observed: edited src/refunds".into(),
+        repo: Some("github.com/acme/payments".into()),
+        paths: vec!["src/refunds".into()],
+        ..Default::default()
+    };
+    fac.request(Request::Observe {
+        participant: pid("fac"),
+        body: serde_json::to_value(&seen).unwrap(),
+    })
+    .await
+    .unwrap();
+    let (after, n) = publish(
+        &mut bob,
+        draft("bob", Recipient::Mesh, &intent("Refund reasons"), None),
+    )
+    .await;
+    assert_eq!(n, 1);
+
+    // Withdrawn before it is collected: still queued, so it is told.
+    let (_, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &withdrawal(&after, "Refund reasons"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 1);
+    let got = inbox(&mut fac, "fac", 0, None).await;
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got[1].reasons[0].starts_with("withdraws intent"),
+        "{:?}",
+        got[1].reasons
+    );
+
+    // The first intent never reached fac, so neither does its withdrawal.
+    let (_, n) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &withdrawal(&before, "Partial refunds"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(n, 0);
+    assert!(inbox(&mut fac, "fac", 0, None).await.is_empty());
+}

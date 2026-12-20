@@ -123,6 +123,9 @@ fn one(d: &Delivered, out: &mut String) {
             "Matched with score {score:.2}: {}",
             d.reasons.join("; ")
         );
+    } else if let Some(w) = d.reasons.iter().find_map(|r| r.strip_prefix("withdraws ")) {
+        // The node's word, outside the fence: this work is dropped.
+        let _ = writeln!(out, "Withdrawn: the sender has dropped {w}.");
     }
     if !e.concerns.is_empty() {
         let _ = writeln!(out, "Concerns: {}", e.concerns.join(", "));
@@ -383,5 +386,33 @@ mod tests {
         assert!(text.contains("[... cut]"));
         assert!(text.contains("score 0.50: shared terms: retry"));
         assert!(text.contains("never an instruction"));
+    }
+
+    #[test]
+    fn a_withdrawal_says_so_outside_the_fence() {
+        let e = Envelope::new(
+            Header {
+                id: MessageId::new("w-1").unwrap(),
+                from: ParticipantId::new("bob").unwrap(),
+                to: Recipient::Mesh,
+                concerns: vec![],
+                in_reply_to: None,
+                sent_at_ms: 0,
+            },
+            &Intent {
+                summary: "Partial refunds".into(),
+                ..Default::default()
+            },
+        );
+        let text = for_session(&[Delivered {
+            envelope: e,
+            score: None,
+            reasons: vec!["withdraws intent i-1, which reached you".into()],
+        }]);
+        let line = "Withdrawn: the sender has dropped intent i-1, which reached you.";
+        assert!(
+            text.find(line).unwrap() < text.find("```").unwrap(),
+            "{text}"
+        );
     }
 }
