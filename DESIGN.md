@@ -1,6 +1,6 @@
 # Noosphere design brief
 
-Status: started 16 December 2026; a working prototype since, tested in fifteen field tests.
+Status: started 16 December 2026; a working prototype since, tested in sixteen field tests.
 
 This brief keeps what was decided and why. How to set Noosphere up and connect a factory is in the README's quick start and the integration guides (`docs/README.md`). The evidence behind each decision is in `FIELD-TESTS.md`, deferred work in `TODO.md`, and a visual version of the brief in `design/index.html`, published at https://sashman.github.io/noosphere/. The observability layer is built up to the OpenTelemetry export; its page, `design/console.html`, is served live by `noosphere console` and shows sample data when opened on its own.
 
@@ -394,7 +394,7 @@ Releases are binaries, so joining needs no Rust toolchain: a tag `v*` builds sta
 
 ## What the field tests taught
 
-Fourteen runs, from two sessions on one machine to four nodes across a container boundary (`FIELD-TESTS.md`).
+Sixteen runs, from two sessions on one machine to four nodes across a container boundary and laptops on other people's networks (`FIELD-TESTS.md`).
 
 - **A reply has to come without a person** (1, 4): the headless ambassador and waking idle sessions.
 - **Stopping a plan is expensive; reserve it** (2, 3): only urgent overlap, incompatibility or reuse, and only when there is something to decide first.
@@ -406,6 +406,7 @@ Fourteen runs, from two sessions on one machine to four nodes across a container
 - **Machines add nothing to sessions** (7 to 10): topology, identity and plans on a match needed no change to sessions, hooks or ambassadors.
 - **An ambassador must remember what was declined** (7).
 - **A withdrawal is not new work** (13), and **a note nobody acts on is noise** (14).
+- **Laptops often cannot be reached** (15, 16): a node that can only dial out must still be a full member, so links carry requests both ways and are encrypted for the tunnels people use.
 
 ## Not built yet
 

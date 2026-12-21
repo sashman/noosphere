@@ -113,7 +113,33 @@ fn error_line(line: &[u8]) -> String {
 }
 
 /// Opens an encrypted connection over `stream`, as the node that dialled.
-pub async fn dial<S>(mut stream: S, key: &StaticKey) -> Result<Encrypted, NoiseError>
+pub async fn dial<S>(stream: S, key: &StaticKey) -> Result<Encrypted, NoiseError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    dial_inner(stream, key).await.map_err(|e| match e {
+        // Something closed the connection: the node stopped mid-handshake,
+        // or what answers at the address is not a node (a tunnel whose far
+        // end is down, say).
+        NoiseError::Io(io)
+            if matches!(
+                io.kind(),
+                io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::BrokenPipe
+                    | io::ErrorKind::ConnectionReset
+            ) =>
+        {
+            NoiseError::Handshake(
+                "the connection closed before the encryption handshake finished \
+             (the node may be down behind a tunnel or proxy)"
+                    .into(),
+            )
+        }
+        e => e,
+    })
+}
+
+async fn dial_inner<S>(mut stream: S, key: &StaticKey) -> Result<Encrypted, NoiseError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -294,6 +320,22 @@ mod tests {
         let mut rest = Vec::new();
         accepted.stream.read_to_end(&mut rest).await.unwrap();
         assert!(rest.is_empty(), "closing one end closes the other");
+    }
+
+    #[tokio::test]
+    async fn a_connection_closed_mid_handshake_says_so() {
+        // As a tunnel does when its far end is down: it takes the
+        // connection, then closes it.
+        let (a, mut b) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let mut buf = [0u8; 64];
+            let _ = b.read(&mut buf).await;
+        });
+        match dial(a, &key()).await {
+            Err(NoiseError::Handshake(m)) => assert!(m.contains("closed before"), "{m}"),
+            Err(e) => panic!("{e}"),
+            Ok(_) => panic!("linked"),
+        }
     }
 
     #[tokio::test]
