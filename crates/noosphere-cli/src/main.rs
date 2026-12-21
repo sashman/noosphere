@@ -323,8 +323,27 @@ fn ago(ms: u64) -> String {
     }
 }
 
+/// Exits quietly when stdout is closed early, as in `noosphere join | head`,
+/// instead of panicking with "failed printing to stdout: Broken pipe".
+fn quiet_on_broken_pipe() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if message.starts_with("failed printing to stdout") && message.contains("Broken pipe") {
+            std::process::exit(0);
+        }
+        default(info);
+    }));
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    quiet_on_broken_pipe();
     let cli = Cli::parse();
     match &cli.command {
         Command::Hook { event, agent } => return hook::run(*event, *agent).await,

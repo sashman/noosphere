@@ -19,6 +19,7 @@ Each person needs only their own column: the org host does the steps marked
 | `MY_IP` | the private address of the laptop you are on |
 | `YOU` | the org host's name, such as `platform` |
 | `ME` | your own name on a laptop: `alice` or `bob` |
+| `PROJECT_DIR` | the folder of the project you test with, on a laptop (step 5) |
 
 ## 1. Install · Org and Laptop
 
@@ -85,47 +86,72 @@ noosphere node --name ME-laptop --person ME \
 **Check:** `noosphere ping` on each laptop answers, and the org node's
 terminal logs `link accepted` for each laptop.
 
-## 5. One project each · Laptop
+## 5. Opt in and pick a project · Laptop
 
-Both projects name the same repository, so their work overlaps.
-
-**Alice:**
+**Opt in at user level.** Settings in `~/.config/noosphere/user.json` apply to
+every project on your laptop that has a `.noosphere.json`; a project without
+one never joins. (If the file exists already, add the key to it.)
 
 ```sh
-mkdir -p ~/nsp-test/payments && cd ~/nsp-test/payments
-cat > .noosphere.json <<'EOF'
-{ "participant": "payments", "purpose": "Payments service: refunds and retries",
-  "repo": "acme/demo", "settings": { "participate": true } }
-EOF
+mkdir -p ~/.config/noosphere
+echo '{ "participate": true }' > ~/.config/noosphere/user.json
+```
+
+**Pick a project.** Any project you work on. For the test, Alice's and Bob's
+projects must overlap, so that one's work reaches the other. Any one of these
+does it:
+
+- both work on the same repository (the easiest);
+- one lists the other's repository under `uses`;
+- the two purposes share terms (both mention "billing", say).
+
+Use a fresh clone or a `git worktree` of it as `PROJECT_DIR`, so the files
+this test writes stay out of your usual checkout and go away with it.
+
+**Name it.** In `PROJECT_DIR`, write `.noosphere.json`, filling in your
+project's details. It says which factory is speaking; the settings come from
+`user.json`.
+
+```json
+{
+  "participant": "SHORT_NAME",
+  "purpose": "What this project builds, in a sentence",
+  "repo": "OWNER/NAME",
+  "uses": ["OWNER/OTHER"]
+}
+```
+
+`participant` is a short id (`billing`, `web`); `repo` is the repository as
+others name it; `uses` is optional. Every key is described in
+[Configuration](config.md). Then, in `PROJECT_DIR`:
+
+```sh
 noosphere join
 ```
 
-**Bob:**
+**Check:**
 
-```sh
-mkdir -p ~/nsp-test/checkout && cd ~/nsp-test/checkout
-cat > .noosphere.json <<'EOF'
-{ "participant": "checkout", "purpose": "Checkout web app: cart and payment pages",
-  "repo": "acme/demo", "settings": { "participate": true } }
-EOF
-noosphere join
-```
-
-**Check:** within about five seconds, `noosphere participants` on each laptop
-lists both projects, the other one by its full name
-(`bob/bob-laptop/checkout` on Alice's laptop).
+- `noosphere join` shows `participate  true  from user`;
+- within about five seconds, `noosphere participants` on each laptop lists
+  both projects, the other one by its full name (`bob/bob-laptop/SHORT_NAME`
+  on Alice's laptop).
 
 ## 6. Send a message across · Laptop
 
-**Bob**, in `~/nsp-test/checkout`:
+**Bob**, in his `PROJECT_DIR`, announces a change that touches Alice's
+project: in her repository if you share one, or naming something her purpose
+mentions.
 
 ```sh
-noosphere intent "Add retry with backoff to refund calls" --path src/refunds --topic refund
+noosphere intent "WHAT YOU PLAN TO CHANGE" --path SOME/PATH --topic TERM
 ```
 
 It prints the intent's id and how many participants it reached (at least 1).
+If it reached none, the projects don't overlap yet: give them the same `repo`,
+or add Alice's repository to Bob's `uses`, run `noosphere join` again, and
+resend.
 
-**Alice**, in `~/nsp-test/payments`:
+**Alice**, in her `PROJECT_DIR`:
 
 ```sh
 noosphere inbox --wait 30
@@ -144,24 +170,27 @@ Alice sees Bob's intent and why it matched (same repo, shared terms).
 
 Needs Claude Code, signed in, on both laptops.
 
-**Both**, wiring the project to Claude Code (this writes `.mcp.json`,
-`.claude/settings.json` and a skill inside the project folder only):
+**Both** wire the project to Claude Code. This writes `.mcp.json`,
+`.claude/settings.json` and a skill in `.claude/skills/`, inside `PROJECT_DIR`
+only, never in `~/.claude`:
 
 ```sh
-~/.local/share/noosphere/integrations/claude-code/setup-project.sh ~/nsp-test/payments   # Alice
-~/.local/share/noosphere/integrations/claude-code/setup-project.sh ~/nsp-test/checkout   # Bob
+~/.local/share/noosphere/integrations/claude-code/setup-project.sh PROJECT_DIR
 ```
 
-**Alice**, in `~/nsp-test/payments`, leaves this running:
+If the project already has a `.mcp.json` or `.claude/settings.json`, the
+script stops rather than overwrite it; merge the entries by hand from the
+templates in `~/.local/share/noosphere/integrations/claude-code/`.
+
+**Alice**, in her `PROJECT_DIR`, leaves this running:
 
 ```sh
 noosphere ambassador
 ```
 
-**Bob** opens `claude` in `~/nsp-test/checkout` and asks it to plan a change
-that touches refunds, for example: "Plan adding retry with backoff to the
-refund calls in src/refunds." When Claude Code asks to approve the
-`noosphere` MCP server, Bob answers it.
+**Bob** opens `claude` in his `PROJECT_DIR` and asks it to plan a change that
+touches what Alice's project covers, as in step 6. When Claude Code asks to
+approve the `noosphere` MCP server, Bob answers it.
 
 **Check:**
 
@@ -191,21 +220,21 @@ activity.
 1. **Alice** stops her node (Ctrl-C).
 2. **Bob** sends another intent, as in step 6.
 3. **Alice** starts her node again with the same command as in step 4, then
-   runs `noosphere inbox --wait 10` in `~/nsp-test/payments`.
+   runs `noosphere inbox --wait 10` in her `PROJECT_DIR`.
 
 **Check:** Alice gets the intent she missed.
 
 ## 10. Clean up · Org and Laptop
 
-Stop the nodes, the ambassador and the consoles (Ctrl-C), then:
+Stop the nodes, the ambassador and the consoles (Ctrl-C). Then, on a laptop,
+delete the test clone or worktree. If you used your usual checkout instead,
+delete what the test wrote in it: `.noosphere.json`, `.mcp.json`,
+`.claude/settings.json` and `.claude/skills/noosphere-ambassador`.
 
-```sh
-rm -rf ~/nsp-test
-```
-
-To remove Noosphere entirely, also delete `~/.local/bin/noosphere`,
-`~/.local/bin/noosphere-mcp`, `~/.local/share/noosphere` and
-`~/.config/noosphere`.
+To stop taking part everywhere, set `"participate": false` in
+`~/.config/noosphere/user.json`. To remove Noosphere entirely, also delete
+`~/.local/bin/noosphere`, `~/.local/bin/noosphere-mcp`,
+`~/.local/share/noosphere` and `~/.config/noosphere`.
 
 ## Report back
 
