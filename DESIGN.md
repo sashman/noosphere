@@ -214,7 +214,7 @@ The closest thing found to a mesh of factories: a shared DoltHub database where 
 Each machine runs its own node. Sessions, hooks, tools and ambassadors talk only to the node on their machine, over its Unix socket, so nothing about them changes when the mesh spans machines (field test 7: no change, same timings).
 
 - **Topology: both, configurable.** By default each person's node links to an org node (`noosphere node --hub`), which passes envelopes on once, recognised by id. Several org nodes link to each other (field test 10). Direct links stay available for a small team.
-- **Identity: a node key and a trust list by default.** Each node makes an Ed25519 key pair; the trust list names each trusted node's key, person and name. Linking is a two-way challenge inside an encrypted connection (below), and a link may only list, relay, fetch and catch up. The node an envelope starts on signs it, so a relay can pass it on but not change it, and ids are scoped by person (`sash/prime/alice`). Tailscale, SSO or code-host membership could be other identity sources, set at the org layer.
+- **Identity: a node key and a trust list by default.** Each node makes an Ed25519 key pair; the trust list names each trusted node's key, person and name. Linking is a two-way challenge inside an encrypted connection (below), and a link may only list, relay, fetch and catch up. The node an envelope starts on signs it, so a relay can pass it on but not change it, and ids are scoped by person (`sash/prime/alice`). A running node reads its trust list again every few seconds (`--reload-trust-every`), so a node is added, has its key replaced or is removed by editing the list, and the links of a key taken off it close at once. Tailscale, SSO or code-host membership could be other identity sources, set at the org layer.
 - **The receiver decides.** A mesh-wide envelope goes to every node, and each runs its own relevance check against its own participants.
 - **What leaves a machine: interests first, the plan on a match.** In the disclosure evaluation (`eval/disclosure`, 24 plans against five receivers), a summary alone caught 7 of 14 findings; interests (repo, paths, topics) delivered 13 of 14, and judging the full plan only where interests matched caught 13 of 14 while sending plan text to 34 of 120 receivers. So by default (`share-plans: on-match`) an intent leaves without its plan, and a node where someone matches fetches it from the sender's node. `full` sends it everywhere. `never` keeps it home even on a match, for a factory whose briefs must stay there; the receiver is told so.
 - **Offline machines catch up.** Every node keeps a day's log of what it passed on (on disk), and asks each link for what it missed from a saved cursor. A node that was away, a message addressed to someone away, and a machine just started all catch up, and nothing arrives twice (field tests 9 and 10). A node also remembers who had joined it, so a restart does not take its projects off the mesh (field test 15).
@@ -230,6 +230,18 @@ Field test 15 showed that a laptop on a company VPN often reaches the org node b
 - **No plain mode.** Encryption has no off switch: a plain link would only be a way to leak plans by mistake, and its cost is one handshake per link.
 - **Versions.** Links speak protocol 1 from 0.2; 0.1 nodes spoke 0. A 0.2 node that gets a plain hello answers, in the old protocol, that it needs 0.2 or newer, and logs and journals the older node once; a 0.2 node whose preamble gets a plain error back says the peer runs an older noosphere. Every node in an organisation moves to 0.2 together.
 - **Tested** in `crates/noosphere-node/tests/link.rs`, with real TCP: a node with no listener is listed elsewhere, its intent is counted and its plan fetched through the org node, what it published while the org node was down arrives once after an in-process org restart, two nodes that dial each other keep one link, a tap on the wire sees no plan, summary, id or handshake text, and a handshake passed on over a connection encrypted to another key is refused. The same ran with real processes and a 0.1.1 node (both version errors).
+
+### Replacing keys (planned)
+
+Reloading the trust list (above) makes replacing a key an edit, but someone still has to make that edit on every machine, and nothing tells a node whose edit to believe. Two steps would follow, both through the identity-source trait, so nothing above it changes.
+
+- **A planned change: the old key vouches for the new one.** `noosphere identity --rotate` makes a new key pair and a record, "node X's key is now N", signed with the old key. The node shows the record when it links; a node that trusts the old key for X takes the new one, keeps the change next to its trust list, journals it, and refuses the old key from then on. The org node passes records on like messages, so nodes that were away get them when they catch up. This cannot recover from a stolen key, since the thief can sign a record too.
+- **A lost or stolen key: the organisation decides.** An org admin key, kept off the org node (on a person's machine, or a hardware key), signs the trust list as a numbered document. Every node is given the admin public key once, when it is set up; `noosphere trust add|replace|revoke` makes the next version, the org node passes it on, and a node takes a newer version only if the admin key signed it. Revoking a stolen key is publishing a version without it: its links close everywhere within seconds, and nodes that were away learn it when they catch up. The field test's step of copying the list by hand goes too.
+- **Defaults.** With an org admin key, the signed list is the identity source, and a self-vouched change counts only once the admin key has signed a list with it, so a stolen key cannot replace itself. Without one (a small team, no org node), the plain file stays the source and self-vouched changes are taken. `trust-source: file | org-signed` at the org layer picks.
+- **Conflicts.** Two different changes for the same old key mean someone else holds it: the node takes neither, refuses that node, and shows it on the console.
+- **Encryption follows.** A link's encryption key is the node key in X25519 form, so a new node key is a new encryption key.
+
+Open: who holds the admin key, and where; whether to require two admins to sign a revocation.
 
 ## Observability
 
@@ -402,6 +414,7 @@ Fourteen runs, from two sessions on one machine to four nodes across a container
 - Granting a peer authority to instruct.
 - A service unit the node installs for itself (systemd, launchd), a Homebrew tap, and signed and notarised macOS binaries.
 - Live tests with a GitHub App, a Linear workspace and a Devin organisation; a framework's own A2A agent and exporter; a cluster on Kubernetes.
+- Replacing a key by a signed record, and an org-signed trust list (Replacing keys).
 - Encrypting a fetched plan for the node that asked; intents that expire for their receivers; routing by topic at the org node.
 
 ## Open questions

@@ -2067,3 +2067,105 @@ async fn nothing_on_a_link_can_be_read_on_the_wire() {
         assert!(!seen(text), "{text:?} crossed the wire in clear");
     }
 }
+
+/// A node that reads its trust list from `trust` and reads it again every
+/// 100 ms. Listens if `listen`.
+async fn start_trusting(
+    name: &str,
+    key: NodeKey,
+    trust: &std::path::Path,
+    peers: &[&str],
+    listen: bool,
+) -> Started {
+    let source = Arc::new(noosphere_node::TrustFile::open(trust).unwrap());
+    let links = if listen {
+        Some(TcpAcceptor::bind("127.0.0.1:0").await.unwrap())
+    } else {
+        None
+    };
+    let link_addr = links
+        .as_ref()
+        .map(|l| l.local_addr().unwrap().to_string())
+        .unwrap_or_default();
+    let node = Node::builder()
+        .name(name)
+        .person(name)
+        .key(key)
+        .trust(source)
+        .poll_every(Duration::from_millis(50))
+        .build();
+    node.watch_trust(Duration::from_millis(100));
+    let (local, acceptor) = memory::pair();
+    let mut tasks = vec![tokio::spawn(serve(node.clone(), acceptor)).abort_handle()];
+    if let Some(links) = links {
+        tasks.push(tokio::spawn(serve_links(node.clone(), links)).abort_handle());
+    }
+    for p in peers {
+        node.link(p);
+    }
+    Started {
+        node,
+        local,
+        link_addr,
+        tasks,
+    }
+}
+
+async fn until_links(node: &Node, want: usize) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while node.links().len() != want {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{} has links {:?}, wanted {want}",
+            node.name(),
+            node.links()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_changed_trust_list_takes_effect_without_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ann_key, ben_key) = (NodeKey::generate(), NodeKey::generate());
+    let line = |k: &NodeKey, n: &str| format!("{} {n} {n}\n", k.public());
+    let ann_trust = dir.path().join("ann-trust");
+    let ben_trust = dir.path().join("ben-trust");
+    std::fs::write(&ann_trust, line(&ann_key, "ann") + &line(&ben_key, "ben")).unwrap();
+    std::fs::write(&ben_trust, line(&ann_key, "ann") + &line(&ben_key, "ben")).unwrap();
+    let ann_public = ann_key.public();
+    let ann = start_trusting("ann", ann_key, &ann_trust, &[], true).await;
+    let ben = start_trusting("ben", ben_key, &ben_trust, &[&ann.link_addr], false).await;
+    until_links(&ann.node, 1).await;
+
+    // Ann takes Ben off her list: the open link closes, and Ben's node
+    // cannot link again.
+    std::fs::write(&ann_trust, format!("{ann_public} ann ann\n")).unwrap();
+    until_links(&ann.node, 0).await;
+    until_links(&ben.node, 0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(ann.node.links().is_empty());
+
+    // Ben gets a new key. Both lists get his new line; his node restarts
+    // with it and links again, without Ann's node restarting.
+    ben.stop().await;
+    let new_key = NodeKey::generate();
+    std::fs::write(
+        &ann_trust,
+        format!("{ann_public} ann ann\n") + &line(&new_key, "ben"),
+    )
+    .unwrap();
+    std::fs::write(
+        &ben_trust,
+        format!("{ann_public} ann ann\n") + &line(&new_key, "ben"),
+    )
+    .unwrap();
+    let ben = start_trusting("ben", new_key, &ben_trust, &[&ann.link_addr], false).await;
+    until_links(&ann.node, 1).await;
+    until_links(&ben.node, 1).await;
+
+    // A broken edit changes nothing.
+    std::fs::write(&ann_trust, "half a line\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(ann.node.links().len(), 1);
+}

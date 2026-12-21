@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use noosphere_client::{Connection, ProjectConfig, call, connect_anon, format, socket_for};
 use noosphere_core::{CategoryId, Intent, MessageId, PartialConfig, Recipient};
-use noosphere_node::{IdentitySource, Node, NodeKey, TrustList, serve, serve_links};
+use noosphere_node::{IdentitySource, Node, NodeKey, TrustFile, TrustList, serve, serve_links};
 use noosphere_transport::tcp::TcpAcceptor;
 use noosphere_transport::unix::UnixAcceptor;
 use noosphere_transport::{Request, Response};
@@ -73,6 +73,12 @@ struct LinkArgs {
     /// --peer. Defaults to ~/.config/noosphere/trusted-nodes.
     #[arg(long)]
     trust: Option<PathBuf>,
+    /// How often to read the trust list again, in seconds, so adding,
+    /// replacing or removing a node's line takes effect without a restart:
+    /// links whose key is no longer listed close at once. 0 reads it only
+    /// at start.
+    #[arg(long, default_value_t = 5)]
+    reload_trust_every: u64,
     /// Run as an org node: pass on what linked nodes send to the other
     /// linked nodes, so each person's node need only link here.
     #[arg(long)]
@@ -800,7 +806,7 @@ async fn run_node(
             .trust
             .clone()
             .unwrap_or_else(|| config_dir().join("trusted-nodes"));
-        let trust = TrustList::load(&trust_path).map_err(anyhow::Error::msg)?;
+        let trust = TrustFile::open(&trust_path).map_err(anyhow::Error::msg)?;
         if trust.is_empty() {
             bail!("{} lists no trusted nodes", trust_path.display());
         }
@@ -852,6 +858,9 @@ async fn run_node(
     }
     let node = builder.build();
     node.rejoin_saved().await;
+    if linking && links.reload_trust_every > 0 {
+        node.watch_trust(std::time::Duration::from_secs(links.reload_trust_every));
+    }
 
     let acceptor = UnixAcceptor::bind(&socket)
         .await

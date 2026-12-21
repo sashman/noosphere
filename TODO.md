@@ -147,7 +147,14 @@ Links are encrypted and carry requests both ways since 0.2 (DESIGN.md,
       what it published while the org node was down arriving once.
 - [ ] Encrypt a fetched plan end to end for the node that asked, so an org
       node in between cannot read it.
-- [ ] Change a node's key without restarting every node that trusts it.
+- [ ] A key that vouches for its successor: `noosphere identity --rotate`, the
+      record shown when linking and passed on by org nodes (DESIGN.md,
+      "Replacing keys").
+- [ ] An org-signed trust list: an admin key, `noosphere trust
+      add|replace|revoke`, versions passed on over the mesh. Decide who holds
+      the admin key.
+- [ ] When only the org node's list changes, a laptop that was refused
+      learns at its next retry (up to 30 s): the org node could tell it.
 
 ## Sessions
 

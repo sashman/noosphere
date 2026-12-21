@@ -47,6 +47,12 @@ machine (or point to another file with `--trust`). A node refuses a link from
 any key that is not on its list under the name it claims. Distribute the list
 any way you already distribute config; it holds only public keys.
 
+A running node reads the list again every 5 seconds (`--reload-trust-every`,
+0 to read it only at start). To add a node, add its line to every copy; to
+replace a node's key, replace its line; to remove one, delete its line, and
+its open links close at once. No node needs a restart. A list that no longer
+parses is ignored, with a warning, until it is fixed.
+
 ## 3. Run and link
 
 ```sh

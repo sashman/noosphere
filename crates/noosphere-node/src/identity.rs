@@ -297,6 +297,11 @@ pub trait IdentitySource: Send + Sync {
     fn by_name(&self, node: &str) -> Option<(String, NodeIdentity)>;
     /// One line for logs, such as "trust list ~/.config/noosphere/trusted-nodes (3 nodes)".
     fn describe(&self) -> String;
+    /// Reads the source again. `Ok(true)` if who is trusted changed. A
+    /// source that cannot change keeps the default.
+    fn reload(&self) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 /// The default identity source: a list of trusted node keys.
@@ -403,6 +408,67 @@ impl IdentitySource for TrustList {
     }
 }
 
+/// A trust list kept in a file, read again by [`IdentitySource::reload`]
+/// when the file changes. A file that no longer parses leaves the list as
+/// it was.
+#[derive(Debug)]
+pub struct TrustFile {
+    path: std::path::PathBuf,
+    current: std::sync::RwLock<(String, TrustList)>,
+}
+
+impl TrustFile {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let list = TrustList::parse(&text, path.display().to_string())?;
+        Ok(Self {
+            path: path.to_owned(),
+            current: std::sync::RwLock::new((text, list)),
+        })
+    }
+
+    fn list(&self) -> std::sync::RwLockReadGuard<'_, (String, TrustList)> {
+        self.current.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn len(&self) -> usize {
+        self.list().1.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list().1.is_empty()
+    }
+}
+
+impl IdentitySource for TrustFile {
+    fn by_key(&self, key: &str) -> Option<NodeIdentity> {
+        self.list().1.by_key(key)
+    }
+
+    fn by_name(&self, node: &str) -> Option<(String, NodeIdentity)> {
+        self.list().1.by_name(node)
+    }
+
+    fn describe(&self) -> String {
+        self.list().1.describe()
+    }
+
+    fn reload(&self) -> Result<bool, String> {
+        let text = std::fs::read_to_string(&self.path)
+            .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
+        if text == self.list().0 {
+            return Ok(false);
+        }
+        let list = TrustList::parse(&text, self.path.display().to_string())
+            .map_err(|e| format!("{}: {e}; keeping the list as it was", self.path.display()))?;
+        let mut current = self.current.write().unwrap_or_else(|e| e.into_inner());
+        let changed = current.1.entries != list.entries;
+        *current = (text, list);
+        Ok(changed)
+    }
+}
+
 /// A random nonce for a link handshake.
 pub fn nonce() -> String {
     let mut b = [0u8; 18];
@@ -423,6 +489,32 @@ pub fn dial_message(accepting_nonce: &str, calling: &str, accepting: &str) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trust_file_reloads_when_it_changes_and_keeps_its_list_when_it_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trusted-nodes");
+        let (a, b) = (NodeKey::generate(), NodeKey::generate());
+        std::fs::write(&path, format!("{} ann ann\n", a.public())).unwrap();
+        let t = TrustFile::open(&path).unwrap();
+        assert_eq!(t.reload(), Ok(false));
+        // A comment changes the file but not who is trusted.
+        std::fs::write(&path, format!("# team\n{} ann ann\n", a.public())).unwrap();
+        assert_eq!(t.reload(), Ok(false));
+        std::fs::write(
+            &path,
+            format!("{} ann ann\n{} ben ben\n", a.public(), b.public()),
+        )
+        .unwrap();
+        assert_eq!(t.reload(), Ok(true));
+        assert!(t.by_name("ben").is_some());
+        std::fs::write(&path, "not a trust list\n").unwrap();
+        assert!(t.reload().is_err());
+        assert_eq!(t.len(), 2, "a broken file leaves the list as it was");
+        std::fs::write(&path, format!("{} ben ben\n", b.public())).unwrap();
+        assert_eq!(t.reload(), Ok(true));
+        assert!(t.by_key(&a.public()).is_none());
+    }
 
     #[tokio::test]
     async fn a_link_key_is_the_one_the_trust_list_key_names() {

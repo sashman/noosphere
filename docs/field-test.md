@@ -67,9 +67,9 @@ it has one line per node:
 wc -l < ~/.config/noosphere/trusted-nodes    # 3
 ```
 
-Every line must be in every copy before any node starts: a node reads the
-list only when it starts, and refuses a link from a key that is not on it. To
-add someone later, update every copy and restart the nodes.
+A node refuses a link from a key that is not on its list. A running node
+reads the list again every few seconds, so to add someone later, add their
+line to every copy: no restart.
 
 ## 4. Start the nodes · Org first, then Laptop
 

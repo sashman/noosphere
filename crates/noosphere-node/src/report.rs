@@ -397,7 +397,7 @@ impl Node {
         if !entries
             .iter()
             .filter(|e| e.at_ms >= since)
-            .any(|e| !matches!(e.kind.as_str(), "link" | "caught-up" | "reported"))
+            .any(|e| !matches!(e.kind.as_str(), "link" | "caught-up" | "reported" | "trust"))
         {
             return until + 1;
         }

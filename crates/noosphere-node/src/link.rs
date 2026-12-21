@@ -310,6 +310,8 @@ pub(crate) struct Peer {
     pub(crate) dialled: bool,
     state: std::sync::Mutex<PeerState>,
     conn: std::sync::Mutex<Option<Arc<TwoWay>>>,
+    /// Cuts a wait before dialling again short, when the trust list changes.
+    retry: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -331,6 +333,9 @@ struct PeerState {
     /// When the link came up, in the order links do: the newest of two
     /// equal links is kept.
     linked_at: u64,
+    /// The key the peer linked with, so a link whose key is taken off the
+    /// trust list can be closed.
+    key: Option<String>,
 }
 
 /// Orders links by when they came up.
@@ -347,6 +352,7 @@ impl Peer {
             dialled,
             state: std::sync::Mutex::new(PeerState::default()),
             conn: std::sync::Mutex::new(None),
+            retry: tokio::sync::Notify::new(),
         }
     }
 
@@ -670,7 +676,11 @@ impl Node {
             if peer.st().retired || self.links_stopped() {
                 return;
             }
-            tokio::time::sleep(backoff).await;
+            tokio::select! {
+                _ = tokio::time::sleep(backoff) => {}
+                // The trust list changed: what failed may work now.
+                _ = peer.retry.notified() => backoff = Duration::from_secs(1),
+            }
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
     }
@@ -750,6 +760,68 @@ impl Node {
         for p in self.peers() {
             p.close().await;
         }
+    }
+
+    /// Reads the trust list again. If who is trusted changed, closes every
+    /// link whose key is no longer trusted for its node, and has every peer
+    /// that is not linked try again at once. True if it changed.
+    pub async fn reload_trust(&self) -> bool {
+        let Some(trust) = &self.trust else {
+            return false;
+        };
+        match trust.reload() {
+            Ok(false) => return false,
+            Ok(true) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "trust list not reloaded");
+                return false;
+            }
+        }
+        tracing::info!(trust = %trust.describe(), "trust list changed");
+        let mut closed = Vec::new();
+        for p in self.peers() {
+            let (name, key) = {
+                let st = p.st();
+                (st.name.clone(), st.key.clone())
+            };
+            let trusted = match (&name, &key) {
+                (Some(n), Some(k)) => trust.by_name(n).is_some_and(|(tk, _)| &tk == k),
+                _ => true,
+            };
+            if p.is_linked() && !trusted {
+                let name = name.unwrap_or_default();
+                tracing::warn!(node = %name, "closing the link: its key is no longer trusted");
+                self.note_node(
+                    "link",
+                    serde_json::json!({"node": name, "addr": p.addr, "state": "refused", "reason": "no longer trusted"}),
+                );
+                p.close().await;
+                closed.push(name);
+            } else if p.dialled && !p.is_linked() {
+                p.retry.notify_one();
+            }
+        }
+        self.note_node(
+            "trust",
+            serde_json::json!({"trust": trust.describe(), "closed": closed}),
+        );
+        true
+    }
+
+    /// Reloads the trust list every `every`, so a change to it takes effect
+    /// without a restart.
+    pub fn watch_trust(self: &Arc<Self>, every: Duration) {
+        let node = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(node) = node.upgrade() else { return };
+                if node.links_stopped() {
+                    return;
+                }
+                node.reload_trust().await;
+            }
+        });
     }
 
     /// Answers requests from the linked node `from`.
@@ -884,6 +956,7 @@ impl Node {
             st.name = Some(name.clone());
             st.linked = true;
             st.linked_at = next_link_order();
+            st.key = Some(their_key.clone());
         }
         peer.set_conn(Some(conn));
         self.settle(&name).await;
@@ -1588,6 +1661,7 @@ impl Node {
         self: &Arc<Self>,
         name: String,
         addr: Option<String>,
+        key: String,
         conn: ServerConn<BoxStream>,
     ) {
         let peer = Arc::new(Peer::new(
@@ -1601,6 +1675,7 @@ impl Node {
             st.name = Some(name.clone());
             st.linked = true;
             st.linked_at = next_link_order();
+            st.key = Some(key);
         }
         peer.set_conn(Some(two_way));
         self.peers
@@ -1713,7 +1788,7 @@ impl Node {
                     "link",
                     serde_json::json!({"node": node, "person": who.person, "state": "linked", "dialled": false, "org": who.org}),
                 );
-                *link = LinkState::Linked { node, addr };
+                *link = LinkState::Linked { node, addr, key };
                 Response::Linked {
                     node: self.name.clone(),
                 }
@@ -1771,6 +1846,7 @@ enum LinkState {
     Linked {
         node: String,
         addr: Option<String>,
+        key: String,
     },
 }
 
@@ -1866,8 +1942,13 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
                     break;
                 }
             }
-            if let LinkState::Linked { node: name, addr } = link {
-                node.run_accepted(name, addr, conn).await;
+            if let LinkState::Linked {
+                node: name,
+                addr,
+                key,
+            } = link
+            {
+                node.run_accepted(name, addr, key, conn).await;
             }
         });
     }

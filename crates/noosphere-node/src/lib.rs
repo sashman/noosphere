@@ -9,7 +9,7 @@ pub mod relevance;
 pub mod report;
 pub mod store;
 
-pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustList, card_signers};
+pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustFile, TrustList, card_signers};
 pub use journal::{DEFAULT_JOURNAL_DAYS, Journal};
 pub use link::{DEFAULT_LOG_MAX, dial_encrypted, serve_links};
 pub use report::{DEFAULT_REPORT_EVERY, ReportLevel};
