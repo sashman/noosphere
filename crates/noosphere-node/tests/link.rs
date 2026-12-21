@@ -132,11 +132,13 @@ async fn start_on(
         .hub(hub)
         .advertise(link_addr.clone())
         .poll_every(Duration::from_millis(50));
-    // With a folder, the node keeps its relay log, store and cursors there.
+    // With a folder, the node keeps its relay log, store, cursors and who
+    // had joined there.
     let node = match files {
         Some(dir) => node
             .log_file(dir.join("relay-log.jsonl"))
             .cursor_file(dir.join("cursors.json"))
+            .members_file(dir.join("members.json"))
             .store(Box::new(FileStore::open(
                 dir.join("messages.jsonl"),
                 DEFAULT_STORE_MAX,
@@ -144,6 +146,7 @@ async fn start_on(
         None => node,
     }
     .build();
+    node.rejoin_saved().await;
     let (local, acceptor) = memory::pair();
     let tasks = vec![
         tokio::spawn(serve(node.clone(), acceptor)).abort_handle(),
@@ -1669,4 +1672,109 @@ async fn reports_reach_the_org_node_and_no_one_else() {
             .iter()
             .all(|m| m.category.as_str() != "report")
     );
+}
+
+#[tokio::test]
+async fn a_restarted_node_keeps_who_had_joined_until_they_leave() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("beauty-key");
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    key_from_file(&mut o, "beauty", &key);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut alice = join(&prime.local, "alice").await;
+    join_with(
+        &beauty.local,
+        "bob",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+
+    // Beauty's node restarts. Bob is on it again without joining: what
+    // Alice publishes is held for him, and his inbox answers.
+    beauty.stop();
+    o.keys
+        .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
+    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut admin = Client::connect(&beauty.local).await.unwrap();
+    assert!(
+        listed(&mut admin, "bob").await,
+        "bob is back without joining"
+    );
+    let (id, _) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &retry_intent("Add retries."),
+            None,
+        ),
+    )
+    .await;
+    let got = inbox_until(&mut admin, "bob", 1, 3_000).await;
+    assert_eq!(got.len(), 1, "no NotJoined, and the intent arrived");
+    assert_eq!(got[0].envelope.id, id);
+
+    // Once Bob leaves, a restart does not bring him back.
+    let r = admin
+        .request(Request::Leave {
+            participant: pid("bob"),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(r, Response::Left), "{r:?}");
+    beauty.stop();
+    o.keys
+        .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
+    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut admin = Client::connect(&beauty.local).await.unwrap();
+    assert!(!listed(&mut admin, "bob").await);
+}
+
+#[tokio::test]
+async fn a_refused_node_records_why_in_its_own_journal() {
+    let mut o = org(&[("org", "platform"), ("stranger", "eve")]);
+    // The org node's list leaves the stranger out; the stranger trusts the
+    // org node.
+    let everyone = o.trust.clone();
+    let without: String = o
+        .list
+        .lines()
+        .filter(|l| !l.ends_with(" stranger"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    o.trust = Arc::new(TrustList::parse(&without, "test").unwrap());
+    let hub = start_as(&mut o, "org", &[], true).await;
+    o.trust = everyone;
+    let stranger = start(&mut o, "stranger", &[&hub.link_addr]).await;
+
+    let mut c = Client::connect(&stranger.local).await.unwrap();
+    let mut refused = Vec::new();
+    for _ in 0..100 {
+        refused = journal(&mut c, None)
+            .await
+            .into_iter()
+            .filter(|e| e.kind == "link" && e.data["state"] == "refused")
+            .collect();
+        if !refused.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].data["node"], "org");
+    let reason = refused[0].data["reason"].as_str().unwrap();
+    assert!(reason.contains("does not trust stranger"), "{reason}");
+
+    // Retrying does not journal the same refusal again.
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    let again = journal(&mut c, None)
+        .await
+        .into_iter()
+        .filter(|e| e.kind == "link" && e.data["state"] == "refused")
+        .count();
+    assert_eq!(again, 1);
 }

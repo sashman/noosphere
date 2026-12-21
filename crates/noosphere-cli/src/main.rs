@@ -103,6 +103,11 @@ struct JournalArgs {
     /// Seconds between reports.
     #[arg(long, default_value_t = noosphere_node::DEFAULT_REPORT_EVERY.as_secs())]
     report_every: u64,
+    /// Remember who has joined, next to the node key, so after a restart
+    /// they are on the mesh again without each running `noosphere join`.
+    /// `noosphere leave` takes a project off.
+    #[arg(long, value_enum, default_value = "on")]
+    remember_participants: Switch,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +176,10 @@ enum Command {
     },
     /// Checks the node is running.
     Ping,
+    /// Takes this project's participant off the mesh until it joins again
+    /// (any hook, tool or command in the project joins it). The node also
+    /// forgets it, so a restart does not bring it back.
+    Leave,
     /// Lists participants on the mesh.
     Participants {
         #[arg(long)]
@@ -542,6 +551,25 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        Command::Leave => {
+            let project = cli.project()?;
+            let mut c = connect_anon(cli.socket()).await?;
+            match call(
+                &mut c,
+                Request::Leave {
+                    participant: project.participant.clone(),
+                },
+            )
+            .await
+            {
+                Ok(Response::Left) => println!("{} left the mesh.", project.participant),
+                Err(e) if e.code() == Some(noosphere_transport::protocol::ErrorCode::NotJoined) => {
+                    println!("{} was not on the mesh.", project.participant)
+                }
+                Ok(other) => bail!("unexpected answer {other:?}"),
+                Err(e) => return Err(e.into()),
+            }
+        }
         Command::Intent {
             summary,
             paths,
@@ -816,7 +844,11 @@ async fn run_node(
             noosphere_client::now_ms(),
         ),
     });
+    if journal.remember_participants == Switch::On {
+        builder = builder.members_file(links.key_path().with_extension("members.json"));
+    }
     let node = builder.build();
+    node.rejoin_saved().await;
 
     let acceptor = UnixAcceptor::bind(&socket)
         .await

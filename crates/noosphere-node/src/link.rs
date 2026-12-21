@@ -308,6 +308,9 @@ struct PeerState {
     participants: Vec<ParticipantInfo>,
     /// Set when another link to the same node already exists.
     retired: bool,
+    /// Why the peer last refused this node's link, so each refusal is
+    /// journalled once rather than at every retry.
+    refused: Option<String>,
 }
 
 impl Peer {
@@ -542,6 +545,10 @@ impl Node {
 
     async fn keep_link(self: Arc<Self>, peer: Arc<Peer>) {
         let mut backoff = Duration::from_secs(1);
+        // Why the last attempt failed: each new reason is logged once, so
+        // the person running this node can see why it is not linked
+        // without a line every retry.
+        let mut last_error: Option<String> = None;
         loop {
             if peer.st().retired {
                 return;
@@ -549,6 +556,7 @@ impl Node {
             match self.open_link(&peer).await {
                 Ok(()) => {
                     backoff = Duration::from_secs(1);
+                    last_error = None;
                     // Ask for its participants, and for what this node
                     // missed, until the link fails.
                     while self.poll(&peer).await && self.catch_up(&peer).await {
@@ -563,7 +571,14 @@ impl Node {
                     );
                 }
                 Err(e) => {
-                    tracing::debug!(peer = %peer.addr, error = %e, "link failed");
+                    if peer.st().retired {
+                        tracing::debug!(peer = %peer.addr, error = %e, "not linking");
+                    } else if last_error.as_deref() != Some(e.as_str()) {
+                        tracing::warn!(peer = %peer.addr, error = %e, "could not link; retrying");
+                    } else {
+                        tracing::debug!(peer = %peer.addr, error = %e, "could not link");
+                    }
+                    last_error = Some(e);
                 }
             }
             if peer.st().retired {
@@ -653,9 +668,21 @@ impl Node {
             .map_err(|e| e.to_string())?;
         match reply {
             Response::Linked { .. } => {}
-            Response::Error { message, .. } => return Err(message),
+            Response::Error { message, .. } => {
+                // The other node refused: say so here too, so this node's
+                // console shows why it is not linked.
+                if peer.st().refused.as_deref() != Some(message.as_str()) {
+                    self.note_node(
+                        "link",
+                        serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": message}),
+                    );
+                    peer.st().refused = Some(message.clone());
+                }
+                return Err(message);
+            }
             other => return Err(format!("unexpected answer {other:?}")),
         }
+        peer.st().refused = None;
         *peer.conn.lock().await = Some(client);
         {
             let mut st = peer.st();
@@ -1338,6 +1365,23 @@ impl Node {
         Response::Participants { items }
     }
 
+    /// A node that linked here has closed its link. Journalled as lost only
+    /// when this node has no link of its own to it: otherwise its own link
+    /// says when the node is gone.
+    fn link_closed(&self, name: &str) {
+        tracing::info!(node = %name, "link closed");
+        let dialled = self
+            .peers()
+            .iter()
+            .any(|p| p.is_linked() && p.name().as_deref() == Some(name));
+        if !dialled {
+            self.note_node(
+                "link",
+                serde_json::json!({"node": name, "state": "lost", "dialled": false}),
+            );
+        }
+    }
+
     /// Answers one request on a link connection.
     async fn handle_link(self: &Arc<Self>, request: Request, link: &mut LinkState) -> Response {
         match (request, &*link) {
@@ -1485,21 +1529,24 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
             loop {
                 let response = match conn.recv().await {
                     Ok(Some(request)) => node.handle_link(request, &mut link).await,
-                    Ok(None) => return,
+                    Ok(None) => break,
                     Err(TransportError::Decode(e)) => {
                         Response::error(ErrorCode::BadRequest, e.to_string())
                     }
                     Err(e) => {
                         tracing::debug!(error = %e, "link connection dropped");
-                        return;
+                        break;
                     }
                 };
                 // Until linked, one wrong step closes the connection.
                 let refused = matches!(response, Response::Error { .. })
                     && !matches!(link, LinkState::Linked(_));
                 if conn.send(response).await.is_err() || refused {
-                    return;
+                    break;
                 }
+            }
+            if let LinkState::Linked(name) = link {
+                node.link_closed(&name);
             }
         });
     }

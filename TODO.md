@@ -136,3 +136,42 @@ Proposed, not built:
       text and stays on their machine.
 - [ ] A guide in `docs/` for the organisation's sign-in proxy, with a test
       behind a real proxy.
+
+## Nodes that don't listen (`noosphere node` with only `--peer`)
+
+From field test 15 (issues #1, #2, #3): a laptop that can reach the org node
+but not be reached by it. Publishing works and messages reach it, through
+catch-up. The org node never dials it, so it learns only what the node sends.
+
+- [ ] List its participants on the org node and other nodes, from the link it
+      opened.
+- [ ] Count it in `delivered to`, in traces and on the org console, so its
+      sender doesn't see "reached nobody".
+- [ ] Hold a plan when its only listener is such a node (the hook decided
+      "nobody heard the plan" and went on; the plan was fetched 0.5 s later).
+- [ ] Let others fetch its plans over the link it opened, so `on-match` works
+      without `share-plans: full`.
+- [ ] Send what it published while the org node was down once the link is
+      back (the org node catches up only from nodes it dials).
+- [ ] An automated test for all of the above (#2, test 6).
+
+## Links
+
+- [ ] Encrypt links, with the node keys already on the trust list, so a link
+      through a public tunnel doesn't carry messages in clear.
+- [ ] A way to stop a node in tests, its links included, so an org node
+      restart can be tested in-process (#2, test 4 was checked with real
+      processes: both laptops relinked and an intent published while the org
+      node was down arrived once).
+
+## Sessions
+
+- [ ] Show a finding that arrives while Claude Code asks the human to approve
+      a plan: no hook runs then, so it waits for the end of the turn.
+
+## Console conversations (`noosphere console`, Conversations view)
+
+- [ ] Show follow-ups deeper than one reply. A conversation starts only at an
+      intent or ask sent to the mesh and draws only direct replies to it and
+      receipts on those, so an ask that answers a finding, and its answer,
+      appear only in `noosphere trace` and `noosphere messages` (#3).

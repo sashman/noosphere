@@ -61,6 +61,21 @@ noosphere node --name laptop --person alice --listen 100.64.0.2:7476 --peer 100.
 Only one side of a link needs `--peer`; the other links back. Without an org
 node, every node needs a link to every other node.
 
+A node that can't take links (behind NAT, or on a network that blocks
+incoming connections) can run with no `--listen` and `--peer` its org node,
+through a tunnel if need be. The org node never links back, so for now other
+nodes don't list its participants, can't fetch its plans (set
+`share-plans: full` for its projects), and don't count what they send it; and
+what it publishes while the org node is down is not sent when it comes back.
+Links are plain TCP: a tunnel across the internet carries messages in clear.
+The field test's [outbound-only laptop](field-test.md#outbound-only-laptop)
+has the steps.
+
+A node remembers which projects joined it, next to its key, so after a
+restart they are on the mesh again without `noosphere join`
+(`--remember-participants off` to forget them). `noosphere leave`, in a
+project, takes it off until it joins again.
+
 ## What changes across machines
 
 - **Each node reports counts to its org node.** Every 15 minutes in which its
@@ -105,7 +120,7 @@ layout follows from the design but hasn't been tested on Kubernetes yet.
 ## Check
 
 On each node, `noosphere participants` lists the participants of linked nodes
-with their full names within about five seconds of linking. Then run the
+with their full names within about ten seconds of linking. Then run the
 checks in the [guide index](README.md#check-it-works), with the probe on a
 different machine from the factory.
 

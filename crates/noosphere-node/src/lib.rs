@@ -66,6 +66,9 @@ impl Clock for SystemClock {
 struct Member {
     presence: Presence,
     config: Config,
+    /// The layers it joined with, other than the org layer, so a restarted
+    /// node can join it again with the org layer it has then.
+    layers: Layers,
     joined_at_ms: u64,
     /// What asks for an answer: collected by the ambassador if one is
     /// present, else by the session.
@@ -122,6 +125,13 @@ fn take(q: &mut VecDeque<Delivered>, reply_to: Option<&MessageId>) -> Vec<Delive
     }
 }
 
+/// What the members file keeps of each participant.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedMember {
+    presence: Presence,
+    layers: Layers,
+}
+
 pub(crate) struct State {
     members: BTreeMap<ParticipantId, Member>,
     /// What passed through, and who collected it.
@@ -152,6 +162,7 @@ pub struct NodeBuilder {
     hold: Duration,
     cursor_file: Option<std::path::PathBuf>,
     log_file: Option<std::path::PathBuf>,
+    members_file: Option<std::path::PathBuf>,
     log_max: usize,
     journal: Journal,
 }
@@ -203,6 +214,7 @@ impl Default for NodeBuilder {
             hold: DEFAULT_HOLD,
             cursor_file: None,
             log_file: None,
+            members_file: None,
             log_max: link::DEFAULT_LOG_MAX,
             journal: Journal::default(),
         }
@@ -289,6 +301,13 @@ impl NodeBuilder {
         self.log_file = Some(path.into());
         self
     }
+    /// Where to remember who has joined, so a restarted node takes them
+    /// back without each joining again ([`Node::rejoin_saved`]). Without
+    /// one, a restart forgets them.
+    pub fn members_file(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.members_file = Some(path.into());
+        self
+    }
     /// The most entries the relay log keeps, however recent.
     pub fn log_max(mut self, max: usize) -> Self {
         self.log_max = max;
@@ -345,6 +364,8 @@ impl NodeBuilder {
                     .unwrap_or_default(),
             ),
             cursor_file: self.cursor_file,
+            members_file: self.members_file,
+            members_saved: std::sync::Mutex::new(String::new()),
             peers: std::sync::Mutex::new(Vec::new()),
             org: self.org,
             registry: self.registry,
@@ -380,6 +401,10 @@ pub struct Node {
     /// How far this node got in each linked node's log, by node name.
     cursors: std::sync::Mutex<BTreeMap<String, noosphere_transport::protocol::Cursor>>,
     cursor_file: Option<std::path::PathBuf>,
+    members_file: Option<std::path::PathBuf>,
+    /// What was last written to the members file, so an unchanged join
+    /// does not write it again.
+    members_saved: std::sync::Mutex<String>,
     peers: std::sync::Mutex<Vec<Arc<link::Peer>>>,
     org: PartialConfig,
     registry: CategoryRegistry,
@@ -734,6 +759,7 @@ impl Node {
                 let mut st = self.state.lock().await;
                 match st.members.remove(&participant) {
                     Some(_) => {
+                        self.save_members(&st);
                         tracing::info!(%participant, "left");
                         Response::Left
                     }
@@ -817,6 +843,7 @@ impl Node {
         presence: Presence,
         mut layers: Layers,
     ) -> Response {
+        let saved = layers.clone();
         layers.set(Layer::Org, self.org.clone());
         let resolved = match layers.resolve() {
             Ok(r) => r,
@@ -835,6 +862,7 @@ impl Node {
                     ..presence
                 };
                 m.config = config;
+                m.layers = saved;
             }
             None => {
                 st.members.insert(
@@ -842,6 +870,7 @@ impl Node {
                     Member {
                         presence,
                         config,
+                        layers: saved,
                         joined_at_ms: now,
                         front: VecDeque::new(),
                         home: VecDeque::new(),
@@ -851,6 +880,7 @@ impl Node {
                 );
             }
         }
+        self.save_members(&st);
         let mut claimed = self.claim(&mut st, &participant, now);
         // The first time someone joins since the node started, they are
         // checked against what other machines published before and what
@@ -877,6 +907,89 @@ impl Node {
         }
         tracing::info!(%participant, participate = resolved.config.participate, claimed, fetching, "joined");
         Response::Joined { resolved }
+    }
+
+    /// Writes who has joined to the members file, if there is one and it
+    /// changed. A failure is logged, never fatal.
+    fn save_members(&self, st: &State) {
+        let Some(path) = &self.members_file else {
+            return;
+        };
+        let saved: BTreeMap<&ParticipantId, SavedMember> = st
+            .members
+            .iter()
+            .map(|(id, m)| {
+                (
+                    id,
+                    SavedMember {
+                        presence: m.presence.clone(),
+                        layers: m.layers.clone(),
+                    },
+                )
+            })
+            .collect();
+        let Ok(text) = serde_json::to_string_pretty(&saved) else {
+            return;
+        };
+        let mut last = self.members_saved.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == text {
+            return;
+        }
+        let tmp = path.with_extension("tmp");
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&tmp, &text))
+            .and_then(|_| std::fs::rename(&tmp, path));
+        match written {
+            Ok(()) => *last = text,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "could not save who has joined")
+            }
+        }
+    }
+
+    /// Joins again everyone the members file lists, as they last joined,
+    /// with the org layer this node has now. How many joined. Call it once,
+    /// after building the node; a participant that joins later replaces
+    /// what was saved.
+    pub async fn rejoin_saved(self: &Arc<Self>) -> usize {
+        let Some(path) = &self.members_file else {
+            return 0;
+        };
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "could not read who had joined");
+                return 0;
+            }
+        };
+        let saved: BTreeMap<ParticipantId, SavedMember> = match serde_json::from_str(&text) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "ignoring an unreadable members file");
+                return 0;
+            }
+        };
+        let mut joined = 0;
+        for (id, m) in saved {
+            if matches!(
+                self.join(id.clone(), m.presence, m.layers).await,
+                Response::Joined { .. }
+            ) {
+                joined += 1;
+            } else {
+                tracing::warn!(participant = %id, "could not join again after the restart");
+            }
+        }
+        if joined > 0 {
+            tracing::info!(
+                participants = joined,
+                "joined again those who had joined before the restart"
+            );
+        }
+        joined
     }
 
     /// Keeps an envelope from another machine for a participant of this

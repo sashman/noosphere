@@ -6,7 +6,9 @@ node each on their own laptop. It takes about an hour.
 
 The three machines are on one private network already (Tailscale, a VPN or an
 office LAN), and each person knows their machine's private address. Nodes
-listen only on that address.
+listen only on that address. A laptop the org node can't reach, though it can
+reach the org node, can still take part with fewer checks passing: see
+[Outbound-only laptop](#outbound-only-laptop).
 
 Each person needs only their own column: the org host does the steps marked
 **Org**, Alice and Bob the steps marked **Laptop**.
@@ -20,6 +22,7 @@ Each person needs only their own column: the org host does the steps marked
 | `YOU` | the org host's name, such as `platform` |
 | `ME` | your own name on a laptop: `alice` or `bob` |
 | `PROJECT_DIR` | the folder of the project you test with, on a laptop (step 5) |
+| `ORG_ADDR`, `JUMP_HOST` | only for an [outbound-only laptop](#outbound-only-laptop) |
 
 ## 1. Install · Org and Laptop
 
@@ -53,12 +56,20 @@ to the org host. It holds no secret.
 ## 3. Share the trust list · Org, then Laptop
 
 **Org:** put the three lines (yours, Alice's, Bob's) into one file, one per
-line, and send that file to Alice and Bob.
+line, and send it to Alice and Bob **as a file**, not pasted into chat: a chat
+app can hide or rewrap a line (Slack takes a line right after the opening
+backticks as a language label), and a missing line refuses that node.
 
-**Org and Laptop:** save it as `~/.config/noosphere/trusted-nodes`.
+**Org and Laptop:** save it as `~/.config/noosphere/trusted-nodes`, then check
+it has one line per node:
+
+```sh
+wc -l < ~/.config/noosphere/trusted-nodes    # 3
+```
 
 Every line must be in every copy before any node starts: a node reads the
-list only when it starts, and refuses a link from a key that is not on it.
+list only when it starts, and refuses a link from a key that is not on it. To
+add someone later, update every copy and restart the nodes.
 
 ## 4. Start the nodes · Org first, then Laptop
 
@@ -83,19 +94,66 @@ noosphere node --name ME-laptop --person ME \
 `--report-every 60` sends the org node counts every minute instead of every
 15 minutes, so the org console fills in during the test.
 
+On macOS, where `XDG_RUNTIME_DIR` isn't set, a laptop's node puts its socket
+under your temporary folder (`/var/folders/.../noosphere-ME/node.sock`); the
+org node's `--socket` above only keeps it apart from a person's node on the
+same machine.
+
 **Check:** `noosphere ping` on each laptop answers, and the org node's
-terminal logs `link accepted` for each laptop.
+terminal logs `link accepted` for each laptop. A laptop that can't link logs
+why (`could not link; retrying`), for example a key missing from the org
+node's trust list.
+
+### Outbound-only laptop
+
+If the org node can't reach your laptop (no private address, or a network
+that blocks incoming connections) but your laptop can reach the org node,
+directly or through a tunnel, run your node without `--listen`:
+
+```sh
+noosphere node --name ME-laptop --person ME --peer ORG_ADDR --report-every 60
+```
+
+`ORG_ADDR` is where your laptop reaches the org node: `ORG_IP:7477`, or the
+local end of a tunnel to it, such as `127.0.0.1:7477` after
+`ssh -N -L 7477:ORG_IP:7477 JUMP_HOST`. A link is plain TCP, not encrypted: a
+tunnel that crosses the internet (ngrok, say) carries intents and plans in
+clear on that leg, and limiting it to your address doesn't change that. Prefer
+an SSH tunnel or a VPN.
+
+In step 5, also set `"share-plans": "full"` in your `user.json`. By default a
+plan stays on your laptop until another node fetches it, and no node can
+reach yours to fetch it; with `full` it goes out with the intent.
+
+The org node never links back to an outbound-only laptop, so it learns only
+what the laptop sends. Your node sends its own messages and collects
+everyone else's every 5 seconds. Until that is fixed:
+
+- other nodes don't list your project, so step 5's check holds only on your
+  own laptop;
+- an intent sent to you still arrives, but its sender sees `delivered to 0
+  participant(s)` in step 6, the traces on its laptop and on the org node say
+  it reached nobody, and the org console under-counts your laptop;
+- a plan sent to you is not held for your answer in step 7: the sender's
+  session sees no one heard it, though your answer still arrives;
+- what you publish while the org node is down is not sent when it comes
+  back: publish again.
 
 ## 5. Opt in and pick a project · Laptop
 
 **Opt in at user level.** Settings in `~/.config/noosphere/user.json` apply to
 every project on your laptop that has a `.noosphere.json`; a project without
-one never joins. (If the file exists already, add the key to it.)
+one never joins. This writes the file only if you don't have one:
 
 ```sh
 mkdir -p ~/.config/noosphere
-echo '{ "participate": true }' > ~/.config/noosphere/user.json
+f=~/.config/noosphere/user.json
+[ -e "$f" ] || echo '{ "participate": true }' > "$f"
+cat "$f"
 ```
+
+If `cat` shows other settings, the file was already there: add
+`"participate": true` to it by hand.
 
 **Pick a project.** Any project you work on. For the test, Alice's and Bob's
 projects must overlap, so that one's work reaches the other. Any one of these
@@ -132,9 +190,13 @@ noosphere join
 **Check:**
 
 - `noosphere join` shows `participate  true  from user`;
-- within about five seconds, `noosphere participants` on each laptop lists
+- within about ten seconds, `noosphere participants` on each laptop lists
   both projects, the other one by its full name (`bob/bob-laptop/SHORT_NAME`
   on Alice's laptop).
+
+A project stays joined while its node runs. On 0.1.0, run `noosphere join`
+again after restarting your node; later releases remember who had joined.
+`noosphere leave` takes a project off the mesh.
 
 ## 6. Send a message across · Laptop
 
@@ -188,14 +250,25 @@ templates in `~/.local/share/noosphere/integrations/claude-code/`.
 noosphere ambassador
 ```
 
+Run `noosphere ambassador` in a plain terminal, not from inside a Claude Code
+session: it starts `claude` runs of its own. Alice can instead keep a Claude
+Code session open in her `PROJECT_DIR`: the mesh wakes it when Bob's plan
+arrives, and it judges and answers as the ambassador would.
+
 **Bob** opens `claude` in his `PROJECT_DIR` and asks it to plan a change that
-touches what Alice's project covers, as in step 6. When Claude Code asks to
-approve the `noosphere` MCP server, Bob answers it.
+touches what Alice's project covers, as in step 6, then accepts the plan. The
+setup script already enabled the `noosphere` MCP server for the project, so
+there is no approval prompt for it; `/mcp` in the session shows it connected.
 
 **Check:**
 
-- Alice's ambassador terminal shows it judging Bob's plan and answering.
-- Bob's session shows the answer at its next pause.
+- When Bob's session leaves plan mode, it waits up to 20 seconds for answers
+  (`noosphere trace <id>` on his laptop shows the hold).
+- Alice's ambassador shows it judging Bob's plan and answering.
+- Bob's session shows the answer: within the hold if it came in time, else at
+  its next pause, when the turn ends or at Bob's next prompt. An answer that
+  arrives while Claude Code is asking Bob to approve the plan waits until
+  after that.
 - `noosphere trace <id>` on Alice's laptop shows `plan-fetched`: the plan's
   text left Bob's laptop only after it matched Alice's project.
 
@@ -212,17 +285,24 @@ noosphere console --socket ~/.config/noosphere/org/node.sock --open
 
 The org view: both laptops and when each last reported, every plan that
 crossed the org node and what happened to it, and the counts the laptops
-reported. It never shows a message's text. Counts arrive within a minute of
-activity.
+reported. Of a plan it shows the summary and its scope (repository, paths,
+topics), never the plan itself; of a finding, its kind and outcome, never its
+text, score or reasons. Counts arrive within a minute of activity. The org
+node's terminal logs `link closed` when a laptop goes away.
 
 ## 9. Catch-up after time away · Laptop
 
+Each node keeps what it passes on for a day (`--hold-hours`, default 24). A
+node that links again asks for what it missed, so nothing is lost and nothing
+arrives twice.
+
 1. **Alice** stops her node (Ctrl-C).
 2. **Bob** sends another intent, as in step 6.
-3. **Alice** starts her node again with the same command as in step 4, then
-   runs `noosphere inbox --wait 10` in her `PROJECT_DIR`.
+3. **Alice** starts her node again with the same command as in step 4 (on
+   0.1.0, then runs `noosphere join` in her `PROJECT_DIR`), then runs
+   `noosphere inbox --wait 10` there.
 
-**Check:** Alice gets the intent she missed.
+**Check:** Alice gets the intent she missed, once.
 
 ## 10. Clean up · Org and Laptop
 
