@@ -5,10 +5,11 @@ one person runs the **org node**, and two people, **Alice** and **Bob**, run a
 node each on their own laptop. It takes about an hour.
 
 The three machines are on one private network already (Tailscale, a VPN or an
-office LAN), and each person knows their machine's private address. Nodes
-listen only on that address. A laptop the org node can't reach, though it can
-reach the org node, can still take part with fewer checks passing: see
-[Outbound-only laptop](#outbound-only-laptop).
+office LAN), and each person knows their machine's private address. Only
+the org node listens for links, on its private address; laptops only dial it,
+so a laptop the org node can't reach takes part just the same. A laptop that
+reaches the org node only through a tunnel: see
+[Through a tunnel](#through-a-tunnel).
 
 Each person needs only their own column: the org host does the steps marked
 **Org**, Alice and Bob the steps marked **Laptop**.
@@ -18,11 +19,10 @@ Each person needs only their own column: the org host does the steps marked
 | Placeholder | What it is |
 |---|---|
 | `ORG_IP` | the org host's private address |
-| `MY_IP` | the private address of the laptop you are on |
 | `YOU` | the org host's name, such as `platform` |
 | `ME` | your own name on a laptop: `alice` or `bob` |
 | `PROJECT_DIR` | the folder of the project you test with, on a laptop (step 5) |
-| `ORG_ADDR`, `JUMP_HOST` | only for an [outbound-only laptop](#outbound-only-laptop) |
+| `ORG_ADDR`, `JUMP_HOST` | only [through a tunnel](#through-a-tunnel) |
 
 ## 1. Install · Org and Laptop
 
@@ -88,7 +88,7 @@ noosphere node --hub --name org --person YOU \
 
 ```sh
 noosphere node --name ME-laptop --person ME \
-  --listen MY_IP:7476 --peer ORG_IP:7477 --report-every 60
+  --peer ORG_IP:7477 --report-every 60
 ```
 
 `--report-every 60` sends the org node counts every minute instead of every
@@ -104,40 +104,22 @@ terminal logs `link accepted` for each laptop. A laptop that can't link logs
 why (`could not link; retrying`), for example a key missing from the org
 node's trust list.
 
-### Outbound-only laptop
+A laptop needs no `--listen`: the org node sends it everything over the link
+the laptop opened, so the org node never has to reach it. The org node's log
+shows `addr="-"` for each laptop.
 
-If the org node can't reach your laptop (no private address, or a network
-that blocks incoming connections) but your laptop can reach the org node,
-directly or through a tunnel, run your node without `--listen`:
+### Through a tunnel
+
+If your laptop can't reach `ORG_IP` directly, open a tunnel to the org node
+and `--peer` its local end instead:
 
 ```sh
+ssh -N -L 7477:ORG_IP:7477 JUMP_HOST
 noosphere node --name ME-laptop --person ME --peer ORG_ADDR --report-every 60
 ```
 
-`ORG_ADDR` is where your laptop reaches the org node: `ORG_IP:7477`, or the
-local end of a tunnel to it, such as `127.0.0.1:7477` after
-`ssh -N -L 7477:ORG_IP:7477 JUMP_HOST`. A link is plain TCP, not encrypted: a
-tunnel that crosses the internet (ngrok, say) carries intents and plans in
-clear on that leg, and limiting it to your address doesn't change that. Prefer
-an SSH tunnel or a VPN.
-
-In step 5, also set `"share-plans": "full"` in your `user.json`. By default a
-plan stays on your laptop until another node fetches it, and no node can
-reach yours to fetch it; with `full` it goes out with the intent.
-
-The org node never links back to an outbound-only laptop, so it learns only
-what the laptop sends. Your node sends its own messages and collects
-everyone else's every 5 seconds. Until that is fixed:
-
-- other nodes don't list your project, so step 5's check holds only on your
-  own laptop;
-- an intent sent to you still arrives, but its sender sees `delivered to 0
-  participant(s)` in step 6, the traces on its laptop and on the org node say
-  it reached nobody, and the org console under-counts your laptop;
-- a plan sent to you is not held for your answer in step 7: the sender's
-  session sees no one heard it, though your answer still arrives;
-- what you publish while the org node is down is not sent when it comes
-  back: publish again.
+`ORG_ADDR` is the tunnel's local end, here `127.0.0.1:7477`. Links are
+encrypted with the node keys, so any tunnel will do. Nothing else changes.
 
 ## 5. Opt in and pick a project · Laptop
 
@@ -194,8 +176,7 @@ noosphere join
   both projects, the other one by its full name (`bob/bob-laptop/SHORT_NAME`
   on Alice's laptop).
 
-A project stays joined while its node runs. On 0.1.0, run `noosphere join`
-again after restarting your node; later releases remember who had joined.
+A project stays joined while its node runs, and after it restarts.
 `noosphere leave` takes a project off the mesh.
 
 ## 6. Send a message across · Laptop
@@ -298,9 +279,8 @@ arrives twice.
 
 1. **Alice** stops her node (Ctrl-C).
 2. **Bob** sends another intent, as in step 6.
-3. **Alice** starts her node again with the same command as in step 4 (on
-   0.1.0, then runs `noosphere join` in her `PROJECT_DIR`), then runs
-   `noosphere inbox --wait 10` there.
+3. **Alice** starts her node again with the same command as in step 4, then
+   runs `noosphere inbox --wait 10` in her `PROJECT_DIR`.
 
 **Check:** Alice gets the intent she missed, once.
 

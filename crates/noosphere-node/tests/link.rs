@@ -16,8 +16,9 @@ use noosphere_transport::memory::{self, MemoryDialer};
 use noosphere_transport::protocol::{
     Delivered, Draft, ErrorCode, JournalEntry, ParticipantInfo, Seat,
 };
-use noosphere_transport::tcp::{TcpAcceptor, TcpDialer};
-use noosphere_transport::{Client, Request, Response};
+use noosphere_transport::tcp::TcpAcceptor;
+use noosphere_transport::two_way::TwoWay;
+use noosphere_transport::{BoxStream, Client, Request, Response};
 use tokio::io::DuplexStream;
 
 type C = Client<DuplexStream>;
@@ -87,11 +88,13 @@ struct Started {
 }
 
 impl Started {
-    /// Stops listening, as when the node's process stops.
-    fn stop(&self) {
+    /// Stops listening and closes its links, as when the node's process
+    /// stops.
+    async fn stop(&self) {
         for t in &self.tasks {
             t.abort();
         }
+        self.node.stop_links().await;
     }
 }
 
@@ -122,16 +125,43 @@ async fn start_on(
     files: Option<&std::path::Path>,
     listen: &str,
 ) -> Started {
-    let links = TcpAcceptor::bind(listen).await.unwrap();
-    let link_addr = links.local_addr().unwrap().to_string();
+    start_node(org, name, peers, hub, files, Some(listen)).await
+}
+
+/// A node nobody can reach, as a laptop behind a VPN: it dials `peers`
+/// and takes no links.
+async fn start_outbound(org: &mut Org, name: &str, peers: &[&str]) -> Started {
+    start_node(org, name, peers, false, None, None).await
+}
+
+async fn start_node(
+    org: &mut Org,
+    name: &str,
+    peers: &[&str],
+    hub: bool,
+    files: Option<&std::path::Path>,
+    listen: Option<&str>,
+) -> Started {
+    let links = match listen {
+        Some(addr) => Some(TcpAcceptor::bind(addr).await.unwrap()),
+        None => None,
+    };
+    let link_addr = links
+        .as_ref()
+        .map(|l| l.local_addr().unwrap().to_string())
+        .unwrap_or_default();
     let node = Node::builder()
         .name(name)
         .person(org.owners[name].clone())
         .key(org.keys.remove(name).unwrap())
         .trust(org.trust.clone())
         .hub(hub)
-        .advertise(link_addr.clone())
         .poll_every(Duration::from_millis(50));
+    let node = if link_addr.is_empty() {
+        node
+    } else {
+        node.advertise(link_addr.clone())
+    };
     // With a folder, the node keeps its relay log, store, cursors and who
     // had joined there.
     let node = match files {
@@ -148,10 +178,10 @@ async fn start_on(
     .build();
     node.rejoin_saved().await;
     let (local, acceptor) = memory::pair();
-    let tasks = vec![
-        tokio::spawn(serve(node.clone(), acceptor)).abort_handle(),
-        tokio::spawn(serve_links(node.clone(), links)).abort_handle(),
-    ];
+    let mut tasks = vec![tokio::spawn(serve(node.clone(), acceptor)).abort_handle()];
+    if let Some(links) = links {
+        tasks.push(tokio::spawn(serve_links(node.clone(), links)).abort_handle());
+    }
     for p in peers {
         node.link(p);
     }
@@ -572,18 +602,14 @@ async fn an_org_node_connects_people_who_only_link_to_it() {
     assert_eq!(on_hub.body_as::<Intent>().unwrap().plan, None);
 }
 
-async fn link_client(addr: &str) -> Client<tokio::net::TcpStream> {
-    use noosphere_transport::Dialer;
-    Client::new(TcpDialer::new(addr).dial().await.unwrap())
+/// An encrypted connection to a node's link listener, encrypted with
+/// `key`, before any handshake.
+async fn link_client(addr: &str, key: &NodeKey) -> Client<BoxStream> {
+    noosphere_node::dial_encrypted(addr, key).await.unwrap().0
 }
 
 /// Links to `addr` as `node`, holding `key`. The answer to `link`.
-async fn link_as(
-    c: &mut Client<tokio::net::TcpStream>,
-    node: &str,
-    key: &NodeKey,
-    to: &str,
-) -> Response {
+async fn link_as(c: &mut Client<BoxStream>, node: &str, key: &NodeKey, to: &str) -> Response {
     let r = c
         .request(Request::Hello {
             node: node.into(),
@@ -613,12 +639,12 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
     let mut alice = join(&prime.local, "alice").await;
 
     // Nothing before hello and link.
-    let mut c = link_client(&prime.link_addr).await;
+    let mut c = link_client(&prime.link_addr, &other_key).await;
     let r = c.request(Request::Participants).await.unwrap();
     assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
 
     // The challenge proves prime holds its key.
-    let mut c = link_client(&prime.link_addr).await;
+    let mut c = link_client(&prime.link_addr, &other_key).await;
     let r = c
         .request(Request::Hello {
             node: "other".into(),
@@ -640,19 +666,46 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
     // nowhere.
     let mallory = NodeKey::generate();
     for name in ["mallory", "other"] {
-        let mut c = link_client(&prime.link_addr).await;
+        let mut c = link_client(&prime.link_addr, &mallory).await;
         let r = link_as(&mut c, name, &mallory, "prime").await;
         assert!(is_error(&r, ErrorCode::Unauthorized), "{name}: {r:?}");
     }
 
+    // Other's key and proof, over a connection encrypted to another key,
+    // as if mallory passed on other's handshake: refused.
+    let mut c = link_client(&prime.link_addr, &mallory).await;
+    let r = link_as(&mut c, "other", &other_key, "prime").await;
+    match &r {
+        Response::Error {
+            code: ErrorCode::Unauthorized,
+            message,
+        } => assert!(message.contains("not encrypted"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+
     // Trusted: participants and relays, but no client requests.
-    let mut c = link_client(&prime.link_addr).await;
+    let mut c = link_client(&prime.link_addr, &other_key).await;
     let r = link_as(&mut c, "other", &other_key, "prime").await;
     assert_eq!(
         r,
         Response::Linked {
             node: "prime".into()
         }
+    );
+    // Linked: requests go both ways now. Prime asks too; this end lists
+    // no one and has nothing to catch up.
+    let (reader, writer) = c.into_parts();
+    let c = TwoWay::start(
+        reader,
+        writer,
+        Arc::new(|r| {
+            Box::pin(async move {
+                match r {
+                    Request::Participants => Response::Participants { items: vec![] },
+                    _ => Response::error(ErrorCode::NotFound, "nothing here"),
+                }
+            })
+        }),
     );
     let r = c
         .request(Request::Inbox {
@@ -1039,11 +1092,11 @@ async fn an_org_node_that_restarts_keeps_what_it_holds() {
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
 
     // The org node restarts, at a new address, from its file.
-    hub.stop();
+    hub.stop().await;
     o.keys
         .insert("org".into(), NodeKey::load_or_create(&key).unwrap());
     // Beauty is off now too: only the org node's file has Bob's messages.
-    beauty.stop();
+    beauty.stop().await;
     let hub = start_with(&mut o, "org", &[], true, files).await;
 
     // Prime comes back and links only to the restarted org node.
@@ -1228,7 +1281,7 @@ async fn what_one_org_node_holds_reaches_a_machine_linked_to_the_other() {
 }
 
 #[tokio::test]
-async fn a_node_that_links_in_is_linked_back_at_once() {
+async fn a_node_that_links_in_is_listed_at_once() {
     let mut o = org(&[("org", "platform"), ("prime", "sash")]);
     let hub = start_as(&mut o, "org", &[], true).await;
     // An address with nothing on it yet, as when prime's node is down.
@@ -1242,13 +1295,14 @@ async fn a_node_that_links_in_is_linked_back_at_once() {
 
     let prime = start_on(&mut o, "prime", &[&hub.link_addr], false, None, &addr).await;
     let _alice = join(&prime.local, "alice").await;
-    // The org node lists Alice only through its own link to prime.
+    // The org node lists Alice over the link prime opened, without
+    // waiting out its own backoff.
     let mut admin = Client::connect(&hub.local).await.unwrap();
     let started = std::time::Instant::now();
     while !listed(&mut admin, "sash/prime/alice").await {
         assert!(
             started.elapsed() < Duration::from_millis(1_500),
-            "the org node waited out its backoff before linking back"
+            "the org node waited out its backoff"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -1305,7 +1359,7 @@ async fn a_node_that_restarts_delivers_only_what_was_not_collected() {
 
     // Beauty's node restarts, as if before its cursor was saved: the org
     // node offers both intents again.
-    beauty.stop();
+    beauty.stop().await;
     std::fs::remove_file(dir.path().join("cursors.json")).unwrap();
     o.keys
         .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
@@ -1695,7 +1749,7 @@ async fn a_restarted_node_keeps_who_had_joined_until_they_leave() {
 
     // Beauty's node restarts. Bob is on it again without joining: what
     // Alice publishes is held for him, and his inbox answers.
-    beauty.stop();
+    beauty.stop().await;
     o.keys
         .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
     let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
@@ -1726,7 +1780,7 @@ async fn a_restarted_node_keeps_who_had_joined_until_they_leave() {
         .await
         .unwrap();
     assert!(matches!(r, Response::Left), "{r:?}");
-    beauty.stop();
+    beauty.stop().await;
     o.keys
         .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
     let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
@@ -1777,4 +1831,239 @@ async fn a_refused_node_records_why_in_its_own_journal() {
         .filter(|e| e.kind == "link" && e.data["state"] == "refused")
         .count();
     assert_eq!(again, 1);
+}
+
+/// The participant on an outbound-only node whose work overlaps Alice's.
+async fn carol(lap: &Started) -> C {
+    join_with(
+        &lap.local,
+        "carol",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_node_that_cannot_be_reached_is_a_full_member() {
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("lap", "lee")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let lap = start_outbound(&mut o, "lap", &[&hub.link_addr]).await;
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let mut carol = carol(&lap).await;
+
+    // The org node lists Carol, over the link her node opened, and so
+    // Alice's node lists her too.
+    until_listed(&mut alice, "lee/lap/carol", "lap").await;
+    until_listed(&mut carol, "sash/prime/alice", "prime").await;
+    assert_eq!(hub.node.links().len(), 2);
+    assert!(hub.node.links().iter().all(|(_, dialled)| !dialled));
+
+    // Carol's intent reaches Alice, is counted, and Alice's node fetches
+    // the plan from Carol's node through the org node.
+    let (id, delivered) = publish(
+        &mut carol,
+        draft(
+            "carol",
+            Recipient::Mesh,
+            &retry_intent("Wrap every call in a retry with jitter."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(delivered, 1, "Alice's delivery is counted");
+    let got = inbox_until(&mut alice, "alice", 1, 3_000).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].envelope.id, id);
+    let plan = got[0].envelope.body_as::<Intent>().unwrap().plan;
+    assert_eq!(
+        plan.as_deref(),
+        Some("Wrap every call in a retry with jitter.")
+    );
+
+    // And the other way: the org node passes Alice's intent to Carol's
+    // node at once, and counts it.
+    let (id, delivered) = publish(
+        &mut alice,
+        draft(
+            "alice",
+            Recipient::Mesh,
+            &retry_intent("Add retries."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(delivered, 1, "Carol's delivery is counted");
+    let got = inbox_until(&mut carol, "carol", 1, 3_000).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].envelope.id, id);
+}
+
+#[tokio::test]
+async fn what_a_node_that_cannot_be_reached_publishes_while_the_org_node_is_down_arrives_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("lap", "lee")]);
+    key_from_file(&mut o, "org", &dir.path().join("org-key"));
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let addr = hub.link_addr.clone();
+    let prime = start(&mut o, "prime", &[&addr]).await;
+    let lap = start_outbound(&mut o, "lap", &[&addr]).await;
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let mut carol = carol(&lap).await;
+    until_listed(&mut alice, "lee/lap/carol", "lap").await;
+
+    // The org node stops; Carol publishes meanwhile.
+    hub.stop().await;
+    let (id, delivered) = publish(
+        &mut carol,
+        draft(
+            "carol",
+            Recipient::Mesh,
+            &retry_intent("Wrap every call in a retry with jitter."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(delivered, 0);
+
+    // The org node comes back at the same address. Carol's node links
+    // again, the org node catches up from it, and Alice gets the intent
+    // once.
+    o.keys.insert(
+        "org".into(),
+        NodeKey::load_or_create(&dir.path().join("org-key")).unwrap(),
+    );
+    let _hub = start_on(&mut o, "org", &[], true, None, &addr).await;
+    let got = inbox_until(&mut alice, "alice", 1, 10_000).await;
+    assert_eq!(got.len(), 1, "arrived after the org node came back");
+    assert_eq!(got[0].envelope.id, id);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(inbox(&mut alice, "alice", 0, None).await.is_empty(), "once");
+}
+
+#[tokio::test]
+async fn two_nodes_that_dial_each_other_keep_one_link() {
+    let mut o = org(&[("ann", "ann"), ("ben", "ben")]);
+    let ann = start(&mut o, "ann", &[]).await;
+    let ben = start(&mut o, "ben", &[&ann.link_addr]).await;
+    ann.node.link(&ben.link_addr);
+    // Both keep the link the node whose name sorts first dialled.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (x, y) = (ann.node.links(), ben.node.links());
+        if x == [("ben".to_owned(), true)] && y == [("ann".to_owned(), false)] {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ann has {x:?}, ben has {y:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // And stay that way.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(ann.node.links(), [("ben".to_owned(), true)]);
+    assert_eq!(ben.node.links(), [("ann".to_owned(), false)]);
+}
+
+/// Copies `r` to `w`, keeping a copy of every byte in `wire`.
+async fn copy(
+    mut r: tokio::net::tcp::OwnedReadHalf,
+    mut w: tokio::net::tcp::OwnedWriteHalf,
+    wire: Arc<std::sync::Mutex<Vec<u8>>>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = vec![0u8; 8192];
+    while let Ok(n) = r.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        wire.lock().unwrap().extend_from_slice(&buf[..n]);
+        if w.write_all(&buf[..n]).await.is_err() {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn nothing_on_a_link_can_be_read_on_the_wire() {
+    use std::sync::Mutex;
+
+    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("lap", "lee")]);
+    let hub = start_as(&mut o, "org", &[], true).await;
+
+    // A tap between Carol's node and the org node that keeps every byte.
+    let tap = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tap_addr = tap.local_addr().unwrap().to_string();
+    let wire: Arc<Mutex<Vec<u8>>> = Arc::default();
+    {
+        let wire = wire.clone();
+        let to = hub.link_addr.clone();
+        tokio::spawn(async move {
+            while let Ok((inbound, _)) = tap.accept().await {
+                let outbound = tokio::net::TcpStream::connect(&to).await.unwrap();
+                let (ir, iw) = inbound.into_split();
+                let (or, ow) = outbound.into_split();
+                tokio::spawn(copy(ir, ow, wire.clone()));
+                tokio::spawn(copy(or, iw, wire.clone()));
+            }
+        });
+    }
+
+    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let lap = start_outbound(&mut o, "lap", &[&tap_addr]).await;
+    let mut alice = join_with(
+        &prime.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let mut carol = join_with(
+        &lap.local,
+        "carol",
+        Some("Retry library with exponential backoff"),
+        Some(SharePlans::Full),
+    )
+    .await;
+    until_listed(&mut alice, "lee/lap/carol", "lap").await;
+    publish(
+        &mut carol,
+        draft(
+            "carol",
+            Recipient::Mesh,
+            &retry_intent("Use the hush-hush backoff table."),
+            None,
+        ),
+    )
+    .await;
+    let got = inbox_until(&mut alice, "alice", 1, 3_000).await;
+    assert_eq!(got.len(), 1);
+
+    let wire = wire.lock().unwrap().clone();
+    assert!(wire.len() > 1_000, "the tap saw the link");
+    let seen = |text: &str| wire.windows(text.len()).any(|w| w == text.as_bytes());
+    for text in [
+        "hush-hush",
+        "Add a retry wrapper",
+        "carol",
+        "lee/lap",
+        "hello",
+        "nonce",
+    ] {
+        assert!(!seen(text), "{text:?} crossed the wire in clear");
+    }
 }

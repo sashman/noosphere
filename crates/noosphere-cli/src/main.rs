@@ -52,9 +52,12 @@ struct LinkArgs {
     #[arg(long)]
     listen: Option<String>,
     /// Where other nodes can reach the link listener, if not --listen.
+    /// Shown in their logs and journals; they do not dial it.
     #[arg(long)]
     advertise: Option<String>,
-    /// A node to link to, as host:port. Repeat for more.
+    /// A node to link to, as host:port. Repeat for more. Links are
+    /// encrypted and carry requests both ways, so a node that cannot be
+    /// reached (no --listen) is still a full member through its --peer.
     #[arg(long = "peer")]
     peers: Vec<String>,
     /// The person this node belongs to. Its participants are known on

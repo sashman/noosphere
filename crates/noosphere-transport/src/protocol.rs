@@ -8,9 +8,9 @@ use noosphere_core::{CategoryId, Envelope, MessageId, ParticipantId, Presence, R
 use serde::{Deserialize, Serialize};
 
 /// Bumped on any change a node or client of the previous version would
-/// misread. Version 0 makes no promises; it changes freely until the first
-/// build has been used for real.
-pub const PROTOCOL_VERSION: u32 = 0;
+/// misread. Version 1 (noosphere 0.2) encrypts links and carries requests
+/// both ways on one link; version 0 was noosphere 0.1.
+pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Where a node got to in a linked node's log of what it passes on. `log`
 /// names that log, which starts afresh when the node restarts.
@@ -291,6 +291,8 @@ pub enum ErrorCode {
     Unauthorized,
     /// What was asked for is not known here.
     NotFound,
+    /// The two nodes already share a link, which both keep.
+    AlreadyLinked,
     /// Something went wrong in the node.
     Internal,
 }
@@ -429,7 +431,7 @@ mod tests {
         let s = serde_json::to_string(&f).unwrap();
         assert_eq!(
             s,
-            r#"{"v":0,"op":"inbox","participant":"alice","wait_ms":20000}"#
+            r#"{"v":1,"op":"inbox","participant":"alice","wait_ms":20000}"#
         );
         assert_eq!(serde_json::from_str::<RequestFrame>(&s).unwrap(), f);
 

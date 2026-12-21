@@ -55,21 +55,22 @@ noosphere node --hub --name org --person platform \
   --key-file ~/.config/noosphere/org/node-key --listen 100.64.0.1:7477
 
 # each person's node
-noosphere node --name laptop --person alice --listen 100.64.0.2:7476 --peer 100.64.0.1:7477
+noosphere node --name laptop --person alice --peer 100.64.0.1:7477
 ```
 
-Only one side of a link needs `--peer`; the other links back. Without an org
-node, every node needs a link to every other node.
+Only one side of a link needs `--peer`: a link carries requests both ways,
+whichever node opened it. If both sides name each other, they keep one link.
+Without an org node, every node needs a link to every other node.
 
 A node that can't take links (behind NAT, or on a network that blocks
 incoming connections) can run with no `--listen` and `--peer` its org node,
-through a tunnel if need be. The org node never links back, so for now other
-nodes don't list its participants, can't fetch its plans (set
-`share-plans: full` for its projects), and don't count what they send it; and
-what it publishes while the org node is down is not sent when it comes back.
-Links are plain TCP: a tunnel across the internet carries messages in clear.
-The field test's [outbound-only laptop](field-test.md#outbound-only-laptop)
-has the steps.
+through a tunnel if need be. It is a full member over the link it opens: other
+nodes list its participants, fetch its plans, count what they send it, and
+the org node catches up on what it published while the org node was down.
+
+Links are encrypted (Noise, with the node keys on the trust list), so a tunnel
+across the internet carries nothing readable. Every node must run 0.2 or
+newer: an older node that tries to link is told to upgrade.
 
 A node remembers which projects joined it, next to its key, so after a
 restart they are on the mesh again without `noosphere join`

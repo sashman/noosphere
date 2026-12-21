@@ -2,8 +2,9 @@
 //!
 //! Only node-to-node links use it. Sessions, hooks and tools always talk to
 //! the node on their own machine over the Unix socket, so a TCP listener
-//! answers link requests and nothing else, and only after the peer has
-//! shown the shared link key (see `Request::Link`).
+//! answers link requests and nothing else. Every link is encrypted first
+//! (see [`crate::noise`]), and answers nothing until the peer has proved it
+//! holds a trusted key (see `Request::Link`).
 
 use std::io;
 use std::net::SocketAddr;

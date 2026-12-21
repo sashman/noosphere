@@ -8,8 +8,10 @@
 //! is a few dozen lines.
 
 pub mod memory;
+pub mod noise;
 pub mod protocol;
 pub mod tcp;
+pub mod two_way;
 pub mod unix;
 
 mod frame;
@@ -74,6 +76,12 @@ impl<S: Stream> Client<S> {
         }
     }
 
+    /// The connection's two halves, with anything already read, to carry
+    /// on with after a handshake.
+    pub fn into_parts(self) -> (BufReader<ReadHalf<S>>, WriteHalf<S>) {
+        (self.reader, self.writer)
+    }
+
     pub async fn connect<D: Dialer<Stream = S>>(dialer: &D) -> Result<Self, TransportError> {
         Ok(Self::new(dialer.dial().await?))
     }
@@ -111,6 +119,12 @@ impl<S: Stream> ServerConn<S> {
             writer: w,
             buf: Vec::new(),
         }
+    }
+
+    /// The connection's two halves, with anything already read, to carry
+    /// on with after a handshake.
+    pub fn into_parts(self) -> (BufReader<ReadHalf<S>>, WriteHalf<S>) {
+        (self.reader, self.writer)
     }
 
     /// Waits for the next request. `Ok(None)` means the client closed the
@@ -180,7 +194,9 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(
                 a.request(Request::Ping).await.unwrap(),
-                Response::Pong { version: 0 }
+                Response::Pong {
+                    version: PROTOCOL_VERSION
+                }
             );
             assert_eq!(
                 b.request(Request::Participants).await.unwrap(),
@@ -261,7 +277,9 @@ mod tests {
         ));
         assert_eq!(
             client.request(Request::Ping).await.unwrap(),
-            Response::Pong { version: 0 }
+            Response::Pong {
+                version: PROTOCOL_VERSION
+            }
         );
     }
 

@@ -132,14 +132,15 @@ noosphere identity --name laptop --person alice
 
 Put every machine's line in `~/.config/noosphere/trusted-nodes` on every
 machine. For a team, run one org node and link each person's node to it.
-Listen only on a private address, such as a Tailscale address:
+The org node listens on a private address, such as a Tailscale address;
+people's nodes only dial it. Links are encrypted with the node keys:
 
 ```sh
 noosphere identity --hub --name org --person platform --key-file ~/.config/noosphere/org/node-key
 noosphere node --hub --name org --person platform \
   --key-file ~/.config/noosphere/org/node-key --listen 100.64.0.1:7477      # org node
 
-noosphere node --name laptop --person alice --listen 100.64.0.2:7476 --peer 100.64.0.1:7477   # each person
+noosphere node --name laptop --person alice --peer 100.64.0.1:7477   # each person
 ```
 
 Projects don't change: they still talk to their own machine's node. Repeat

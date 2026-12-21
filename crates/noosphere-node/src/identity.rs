@@ -76,6 +76,15 @@ impl NodeKey {
         B64.encode(self.signing.verifying_key().to_bytes())
     }
 
+    /// The key this node encrypts its links with: its Ed25519 key in
+    /// X25519 form (as libsodium converts it), so the trust list needs no
+    /// second key.
+    pub fn link_key(&self) -> noosphere_transport::noise::StaticKey {
+        noosphere_transport::noise::StaticKey {
+            private: self.signing.to_scalar_bytes(),
+        }
+    }
+
     pub fn sign(&self, message: &[u8]) -> String {
         B64.encode(self.signing.sign(message).to_bytes())
     }
@@ -183,6 +192,16 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::write(path, format!("{text}\n"))
+}
+
+/// The X25519 form of a trust-list key: the static key that node encrypts
+/// its links with.
+pub fn link_public(key: &str) -> Option<[u8; 32]> {
+    B64.decode(key)
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+        .map(|k| k.to_montgomery().to_bytes())
 }
 
 /// Whether `signature` is `key`'s signature over `message`.
@@ -404,6 +423,21 @@ pub fn dial_message(accepting_nonce: &str, calling: &str, accepting: &str) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_link_key_is_the_one_the_trust_list_key_names() {
+        let (a, b) = (NodeKey::generate(), NodeKey::generate());
+        let (x, y) = tokio::io::duplex(1 << 16);
+        let kb = b.link_key();
+        let acc = tokio::spawn(async move { noosphere_transport::noise::accept(y, &kb).await });
+        let dialled = noosphere_transport::noise::dial(x, &a.link_key())
+            .await
+            .unwrap();
+        let accepted = acc.await.unwrap().unwrap();
+        assert_eq!(Some(dialled.remote_static), link_public(&b.public()));
+        assert_eq!(Some(accepted.remote_static), link_public(&a.public()));
+        assert_ne!(link_public(&a.public()), link_public(&b.public()));
+    }
 
     #[test]
     fn a_signed_card_checks_out_and_a_changed_one_does_not() {

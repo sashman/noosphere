@@ -137,32 +137,17 @@ Proposed, not built:
 - [ ] A guide in `docs/` for the organisation's sign-in proxy, with a test
       behind a real proxy.
 
-## Nodes that don't listen (`noosphere node` with only `--peer`)
-
-From field test 15 (issues #1, #2, #3): a laptop that can reach the org node
-but not be reached by it. Publishing works and messages reach it, through
-catch-up. The org node never dials it, so it learns only what the node sends.
-
-- [ ] List its participants on the org node and other nodes, from the link it
-      opened.
-- [ ] Count it in `delivered to`, in traces and on the org console, so its
-      sender doesn't see "reached nobody".
-- [ ] Hold a plan when its only listener is such a node (the hook decided
-      "nobody heard the plan" and went on; the plan was fetched 0.5 s later).
-- [ ] Let others fetch its plans over the link it opened, so `on-match` works
-      without `share-plans: full`.
-- [ ] Send what it published while the org node was down once the link is
-      back (the org node catches up only from nodes it dials).
-- [ ] An automated test for all of the above (#2, test 6).
-
 ## Links
 
-- [ ] Encrypt links, with the node keys already on the trust list, so a link
-      through a public tunnel doesn't carry messages in clear.
-- [ ] A way to stop a node in tests, its links included, so an org node
-      restart can be tested in-process (#2, test 4 was checked with real
-      processes: both laptops relinked and an intent published while the org
-      node was down arrived once).
+Links are encrypted and carry requests both ways since 0.2 (DESIGN.md,
+"Two-way, encrypted links"). Left:
+
+- [ ] Run the field test again with an outbound-only laptop on 0.2: listed on
+      the other laptop, counted, plan held and fetched with `on-match`, and
+      what it published while the org node was down arriving once.
+- [ ] Encrypt a fetched plan end to end for the node that asked, so an org
+      node in between cannot read it.
+- [ ] Change a node's key without restarting every node that trusts it.
 
 ## Sessions
 

@@ -11,7 +11,7 @@ pub mod store;
 
 pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustList, card_signers};
 pub use journal::{DEFAULT_JOURNAL_DAYS, Journal};
-pub use link::{DEFAULT_LOG_MAX, serve_links};
+pub use link::{DEFAULT_LOG_MAX, dial_encrypted, serve_links};
 pub use report::{DEFAULT_REPORT_EVERY, ReportLevel};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -276,8 +276,8 @@ impl NodeBuilder {
         self.relay_timeout = within;
         self
     }
-    /// Where peers can reach this node's link listener, sent so they can
-    /// link back.
+    /// Where peers can reach this node's link listener, sent when linking
+    /// so their logs and journals can show it. Nothing dials it.
     pub fn advertise(mut self, addr: impl Into<String>) -> Self {
         self.advertise = Some(addr.into());
         self
@@ -367,6 +367,8 @@ impl NodeBuilder {
             members_file: self.members_file,
             members_saved: std::sync::Mutex::new(String::new()),
             peers: std::sync::Mutex::new(Vec::new()),
+            links_stopped: std::sync::atomic::AtomicBool::new(false),
+            older_seen: std::sync::Mutex::new(BTreeSet::new()),
             org: self.org,
             registry: self.registry,
             relevance: self.relevance,
@@ -406,6 +408,10 @@ pub struct Node {
     /// does not write it again.
     members_saved: std::sync::Mutex<String>,
     peers: std::sync::Mutex<Vec<Arc<link::Peer>>>,
+    /// Set by `stop_links`: no more dialling.
+    links_stopped: std::sync::atomic::AtomicBool,
+    /// Older nodes that tried to link, each warned about once.
+    older_seen: std::sync::Mutex<BTreeSet<String>>,
     org: PartialConfig,
     registry: CategoryRegistry,
     relevance: Arc<dyn Relevance>,

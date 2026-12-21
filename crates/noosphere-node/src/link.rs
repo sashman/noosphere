@@ -6,9 +6,17 @@
 //! participants by its own relevance check, so a receiver's settings still
 //! decide what reaches it.
 //!
-//! Nodes prove who they are when they link: each signs the other's nonce
-//! with its own key, and each key must be trusted by the other's identity
-//! source. The node an envelope is published on signs it, and every node
+//! A link is one encrypted connection between two nodes, whichever opened
+//! it, and either node sends requests over it (see
+//! `noosphere_transport::two_way`). So a node that cannot be reached is a
+//! full member through the links it opens, and no node dials back. If two
+//! nodes end up with two links, both keep the one the node whose name sorts
+//! first dialled.
+//!
+//! Links are encrypted with Noise, each node's static key being its node
+//! key in X25519 form. Inside, nodes prove who they are: each signs the
+//! other's nonce with its own key, each key must be trusted by the other's
+//! identity source, and the connection must be encrypted to that key. The node an envelope is published on signs it, and every node
 //! that receives it checks that signature and that the sender's id carries
 //! that node's `person/node/` prefix, so no node can speak for another
 //! person's participants.
@@ -46,17 +54,20 @@ use noosphere_core::category::defaults;
 use noosphere_core::{Envelope, Intent, MessageId, ParticipantId, Recipient, SharePlans};
 use noosphere_transport::protocol::{Cursor, ErrorCode, ParticipantInfo, Signed};
 use noosphere_transport::tcp::TcpDialer;
+use noosphere_transport::two_way::{Handler, TwoWay};
 use noosphere_transport::{
-    Acceptor, BoxStream, Client, Dialer, Request, Response, ServerConn, TransportError,
+    Acceptor, BoxStream, Client, Dialer, Request, Response, ServerConn, TransportError, noise,
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
 
+use crate::NodeKey;
 use crate::identity::{self, NodeIdentity};
 use crate::{Node, not_joined};
 
 /// How long to wait before dialing a peer again after a failure, at most.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// How long a link's encryption handshake may take.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Most entries a relay log keeps, however recent, unless the node is told
 /// otherwise.
@@ -289,42 +300,76 @@ pub(crate) fn load_cursors(path: &Path) -> BTreeMap<String, Cursor> {
         .unwrap_or_default()
 }
 
-/// One linked node, as this node sees it.
+/// One linked node, as this node sees it: a link this node dialled, or one
+/// the other node opened. Either way requests go both ways over it.
 pub(crate) struct Peer {
+    /// The address dialled, or for a link the other node opened, the
+    /// address it advertised.
     pub(crate) addr: String,
+    /// Whether this node opened the link.
+    pub(crate) dialled: bool,
     state: std::sync::Mutex<PeerState>,
-    conn: Mutex<Option<Client<BoxStream>>>,
-    /// Cuts a wait before dialing again short.
-    wake: tokio::sync::Notify,
+    conn: std::sync::Mutex<Option<Arc<TwoWay>>>,
 }
 
 #[derive(Default)]
 struct PeerState {
-    /// The peer's name, once a link has succeeded.
+    /// The peer's name, once a handshake has named it.
     name: Option<String>,
     linked: bool,
     /// The participants the peer lists: its own, and for an org node those
     /// of the nodes linked to it. Ids are full (`person/node/id`).
     participants: Vec<ParticipantInfo>,
-    /// Set when another link to the same node already exists.
+    /// Set when the address turned out to be this node: never dialled again.
     retired: bool,
+    /// Set when this link closed because the other link between the same
+    /// two nodes is the one both keep.
+    superseded: bool,
     /// Why the peer last refused this node's link, so each refusal is
     /// journalled once rather than at every retry.
     refused: Option<String>,
+    /// When the link came up, in the order links do: the newest of two
+    /// equal links is kept.
+    linked_at: u64,
+}
+
+/// Orders links by when they came up.
+static LINK_ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_link_order() -> u64 {
+    LINK_ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Peer {
-    fn new(addr: String) -> Self {
+    fn new(addr: String, dialled: bool) -> Self {
         Self {
             addr,
+            dialled,
             state: std::sync::Mutex::new(PeerState::default()),
-            conn: Mutex::new(None),
-            wake: tokio::sync::Notify::new(),
+            conn: std::sync::Mutex::new(None),
         }
     }
 
     fn st(&self) -> std::sync::MutexGuard<'_, PeerState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn conn(&self) -> Option<Arc<TwoWay>> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn set_conn(&self, conn: Option<Arc<TwoWay>>) -> Option<Arc<TwoWay>> {
+        std::mem::replace(
+            &mut *self.conn.lock().unwrap_or_else(|e| e.into_inner()),
+            conn,
+        )
+    }
+
+    /// Closes the connection, if there is one.
+    async fn close(&self) {
+        if let Some(c) = self.set_conn(None) {
+            c.close().await;
+        }
     }
 
     pub(crate) fn name(&self) -> Option<String> {
@@ -333,7 +378,7 @@ impl Peer {
 
     pub(crate) fn is_linked(&self) -> bool {
         let st = self.st();
-        st.linked && !st.retired
+        st.linked && !st.retired && !st.superseded
     }
 
     /// The node `who` is on, if this peer lists them.
@@ -352,10 +397,10 @@ impl Peer {
 
     /// The participants the peer lists, each marked with its node.
     pub(crate) fn participants(&self) -> Vec<ParticipantInfo> {
-        let st = self.st();
-        if !st.linked || st.retired {
+        if !self.is_linked() {
             return vec![];
         }
+        let st = self.st();
         st.participants
             .iter()
             .cloned()
@@ -400,15 +445,23 @@ impl Node {
     pub fn link(self: &Arc<Self>, addr: &str) {
         let peer = {
             let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-            if peers.iter().any(|p| p.addr == addr) {
+            if peers.iter().any(|p| p.dialled && p.addr == addr) {
                 return;
             }
-            let peer = Arc::new(Peer::new(addr.to_owned()));
+            let peer = Arc::new(Peer::new(addr.to_owned(), true));
             peers.push(peer.clone());
             peer
         };
         tracing::info!(peer = %addr, "linking");
         tokio::spawn(self.clone().keep_link(peer));
+    }
+
+    /// The nodes this node is linked to, and whether it dialled each link.
+    pub fn links(&self) -> Vec<(String, bool)> {
+        self.linked_peers()
+            .into_iter()
+            .filter_map(|p| Some((p.name()?, p.dialled)))
+            .collect()
     }
 
     pub(crate) fn peers(&self) -> Vec<Arc<Peer>> {
@@ -550,27 +603,60 @@ impl Node {
         // without a line every retry.
         let mut last_error: Option<String> = None;
         loop {
-            if peer.st().retired {
+            if peer.st().retired || self.links_stopped() {
                 return;
+            }
+            // While the other link between the two nodes is the one kept,
+            // wait; dial again only once it is lost.
+            if let Some(name) = peer.name()
+                && self.kept_link_to(&name, &peer).is_some()
+            {
+                tracing::debug!(peer = %peer.addr, node = %name, "linked the other way; waiting");
+                while self.kept_link_to(&name, &peer).is_some() {
+                    if self.links_stopped() {
+                        return;
+                    }
+                    tokio::time::sleep(self.poll_every).await;
+                }
+                peer.st().superseded = false;
+                backoff = Duration::from_secs(1);
+                continue;
             }
             match self.open_link(&peer).await {
                 Ok(()) => {
                     backoff = Duration::from_secs(1);
                     last_error = None;
-                    // Ask for its participants, and for what this node
-                    // missed, until the link fails.
-                    while self.poll(&peer).await && self.catch_up(&peer).await {
-                        tokio::time::sleep(self.poll_every).await;
-                    }
+                    self.run_link(&peer).await;
                     let name = peer.name();
+                    let superseded = peer.st().superseded;
                     peer.down();
+                    if superseded {
+                        tracing::debug!(peer = %peer.addr, "closed: the other link is kept");
+                        continue;
+                    }
+                    if self.links_stopped() {
+                        return;
+                    }
                     tracing::warn!(peer = %peer.addr, "link lost");
                     self.note_node(
                         "link",
                         serde_json::json!({"node": name, "addr": peer.addr, "state": "lost"}),
                     );
                 }
-                Err(e) => {
+                Err(LinkError::Standby) => {
+                    // Waiting on a link of this node's own: see above.
+                    if peer
+                        .name()
+                        .is_some_and(|n| self.kept_link_to(&n, &peer).is_some())
+                    {
+                        continue;
+                    }
+                    // The other node keeps a link it dialled here that this
+                    // node does not have: it will find that link dead and
+                    // dial again, or take this one at the next try.
+                    tracing::debug!(peer = %peer.addr, "the other node keeps its own link; retrying");
+                }
+                Err(LinkError::Failed(e)) => {
                     if peer.st().retired {
                         tracing::debug!(peer = %peer.addr, error = %e, "not linking");
                     } else if last_error.as_deref() != Some(e.as_str()) {
@@ -581,34 +667,130 @@ impl Node {
                     last_error = Some(e);
                 }
             }
-            if peer.st().retired {
+            if peer.st().retired || self.links_stopped() {
                 return;
             }
-            tokio::select! {
-                _ = tokio::time::sleep(backoff) => {}
-                // The peer linked here: it is back, so dial it now.
-                _ = peer.wake.notified() => backoff = Duration::from_secs(1),
-            }
+            tokio::time::sleep(backoff).await;
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
     }
 
-    async fn open_link(&self, peer: &Peer) -> Result<(), String> {
-        let key = self.key.as_ref().ok_or("this node has no key")?;
-        let trust = self.trust.as_ref().ok_or("this node trusts no one")?;
-        let stream = TcpDialer::new(&peer.addr)
-            .dial()
+    /// Asks a linked peer for its participants and what this node missed,
+    /// every poll, until the link closes.
+    async fn run_link(self: &Arc<Self>, peer: &Peer) {
+        let Some(conn) = peer.conn() else {
+            return;
+        };
+        while !self.links_stopped() && self.poll(peer).await && self.catch_up(peer).await {
+            tokio::select! {
+                _ = tokio::time::sleep(self.poll_every) => {}
+                _ = conn.closed() => break,
+            }
+        }
+        peer.close().await;
+    }
+
+    /// Which of two links between this node and `other` both keep: the one
+    /// dialled by the node whose name sorts first. True if that is the one
+    /// `dialled` (by this node, or else by `other`) describes.
+    fn keeps(&self, other: &str, dialled: bool) -> bool {
+        let dialler = if dialled { self.name.as_str() } else { other };
+        dialler == self.name.as_str().min(other)
+    }
+
+    /// Another linked peer named `name` that both nodes keep over `peer`.
+    fn kept_link_to(&self, name: &str, peer: &Peer) -> Option<Arc<Peer>> {
+        self.linked_peers().into_iter().find(|p| {
+            !std::ptr::eq(p.as_ref(), peer)
+                && p.name().as_deref() == Some(name)
+                && self.keeps(name, p.dialled)
+        })
+    }
+
+    /// Of the links to `name`, keeps one and closes the rest: the one
+    /// dialled by the node whose name sorts first, so both nodes keep the
+    /// same one, and of those the newest (a node that dials again has
+    /// restarted, or lost the old link without noticing).
+    async fn settle(&self, name: &str) {
+        let same: Vec<Arc<Peer>> = self
+            .linked_peers()
+            .into_iter()
+            .filter(|p| p.name().as_deref() == Some(name))
+            .collect();
+        if same.len() < 2 {
+            return;
+        }
+        let Some(keep) = same
+            .iter()
+            .max_by_key(|p| (self.keeps(name, p.dialled), p.st().linked_at))
+            .cloned()
+        else {
+            return;
+        };
+        for p in same {
+            if Arc::ptr_eq(&p, &keep) {
+                continue;
+            }
+            tracing::debug!(node = %name, addr = %p.addr, dialled = p.dialled, "closing the second link");
+            p.st().superseded = true;
+            p.close().await;
+        }
+    }
+
+    /// Whether [`Node::stop_links`] was called.
+    fn links_stopped(&self) -> bool {
+        self.links_stopped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Closes every link and stops dialling, as when the node's process
+    /// stops. The node takes no more links if its listener is stopped too.
+    pub async fn stop_links(&self) {
+        self.links_stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        for p in self.peers() {
+            p.close().await;
+        }
+    }
+
+    /// Answers requests from the linked node `from`.
+    fn link_handler(self: &Arc<Self>, from: String) -> Handler {
+        let node = Arc::downgrade(self);
+        Arc::new(move |request| {
+            let node = node.clone();
+            let from = from.clone();
+            Box::pin(async move {
+                match node.upgrade() {
+                    Some(n) => n.handle_linked(request, &from).await,
+                    None => Response::error(ErrorCode::Internal, "this node is stopping"),
+                }
+            })
+        })
+    }
+
+    async fn open_link(self: &Arc<Self>, peer: &Peer) -> Result<(), LinkError> {
+        let failed = |e: String| LinkError::Failed(e);
+        let key = self
+            .key
+            .as_ref()
+            .ok_or(failed("this node has no key".into()))?;
+        let trust = self
+            .trust
+            .as_ref()
+            .ok_or(failed("this node trusts no one".into()))?;
+        let mut client = tokio::time::timeout(HANDSHAKE_TIMEOUT, dial_encrypted(&peer.addr, key))
             .await
-            .map_err(|e| e.to_string())?;
-        let mut client = Client::new(Box::new(stream) as BoxStream);
+            .map_err(|_| failed("no answer to the handshake".into()))?
+            .map_err(failed)?;
+        let remote_static = client.1;
         let ours = identity::nonce();
         let reply = client
+            .0
             .request(Request::Hello {
                 node: self.name.clone(),
                 nonce: ours.clone(),
             })
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| failed(e.to_string()))?;
         let (name, their_key, proof, theirs) = match reply {
             Response::Challenge {
                 node,
@@ -616,26 +798,26 @@ impl Node {
                 proof,
                 nonce,
             } => (node, key, proof, nonce),
-            Response::Error { message, .. } => return Err(message),
-            other => return Err(format!("unexpected answer {other:?}")),
+            Response::Error { message, .. } => return Err(failed(message)),
+            other => return Err(failed(format!("unexpected answer {other:?}"))),
+        };
+        let refuse = |reason: &str| {
+            self.note_node(
+                "link",
+                serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": reason}),
+            );
         };
         match trust.by_key(&their_key) {
             Some(id) if id.node == name => {}
             Some(id) => {
                 tracing::warn!(peer = %peer.addr, claimed = %name, key_of = %id.node, "link refused: key belongs to another node");
-                self.note_node(
-                    "link",
-                    serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": "key belongs to another node"}),
-                );
-                return Err(format!("{name}'s key belongs to {}", id.node));
+                refuse("key belongs to another node");
+                return Err(failed(format!("{name}'s key belongs to {}", id.node)));
             }
             None => {
                 tracing::warn!(peer = %peer.addr, node = %name, "link refused: untrusted key");
-                self.note_node(
-                    "link",
-                    serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": "untrusted key"}),
-                );
-                return Err(format!("{name}'s key is not trusted"));
+                refuse("untrusted key");
+                return Err(failed(format!("{name}'s key is not trusted")));
             }
         }
         if !identity::verify(
@@ -643,21 +825,27 @@ impl Node {
             &identity::accept_message(&ours, &name, &self.name),
             &proof,
         ) {
-            return Err(format!("{name} did not prove it holds its key"));
+            return Err(failed(format!("{name} did not prove it holds its key")));
+        }
+        // The connection is encrypted to the key the trust list names, so
+        // no node can relay another's handshake.
+        if identity::link_public(&their_key) != Some(remote_static) {
+            tracing::warn!(peer = %peer.addr, node = %name, "link refused: encryption key does not match");
+            refuse("encryption key does not match");
+            return Err(failed(format!(
+                "{name}'s link is not encrypted to its trusted key"
+            )));
         }
         if name == self.name {
             peer.st().retired = true;
-            return Err(format!("{} is this node", peer.addr));
+            return Err(failed(format!("{} is this node", peer.addr)));
         }
-        let duplicate = self.peers().iter().any(|p| {
-            !std::ptr::eq(p.as_ref(), peer) && p.is_linked() && p.name().as_deref() == Some(&name)
-        });
-        if duplicate {
-            tracing::info!(peer = %peer.addr, node = %name, "already linked to this node");
-            peer.st().retired = true;
-            return Err("already linked".into());
+        if self.kept_link_to(&name, peer).is_some() {
+            peer.st().name = Some(name);
+            return Err(LinkError::Standby);
         }
         let reply = client
+            .0
             .request(Request::Link {
                 node: self.name.clone(),
                 addr: self.advertise.clone(),
@@ -665,29 +853,43 @@ impl Node {
                 proof: key.sign(&identity::dial_message(&theirs, &self.name, &name)),
             })
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| failed(e.to_string()))?;
         match reply {
             Response::Linked { .. } => {}
+            Response::Error {
+                code: ErrorCode::AlreadyLinked,
+                ..
+            } => {
+                // The other node keeps the link it has to this one.
+                peer.st().name = Some(name);
+                return Err(LinkError::Standby);
+            }
             Response::Error { message, .. } => {
                 // The other node refused: say so here too, so this node's
                 // console shows why it is not linked.
                 if peer.st().refused.as_deref() != Some(message.as_str()) {
-                    self.note_node(
-                        "link",
-                        serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": message}),
-                    );
+                    refuse(&message);
                     peer.st().refused = Some(message.clone());
                 }
-                return Err(message);
+                return Err(failed(message));
             }
-            other => return Err(format!("unexpected answer {other:?}")),
+            other => return Err(failed(format!("unexpected answer {other:?}"))),
         }
-        peer.st().refused = None;
-        *peer.conn.lock().await = Some(client);
+        let (reader, writer) = client.0.into_parts();
+        let conn = TwoWay::start(reader, writer, self.link_handler(name.clone()));
         {
             let mut st = peer.st();
+            st.refused = None;
+            st.superseded = false;
             st.name = Some(name.clone());
             st.linked = true;
+            st.linked_at = next_link_order();
+        }
+        peer.set_conn(Some(conn));
+        self.settle(&name).await;
+        if peer.st().superseded {
+            // Both nodes keep the link the other way.
+            return Ok(());
         }
         tracing::info!(peer = %peer.addr, node = %name, "linked");
         self.note_node(
@@ -816,21 +1018,20 @@ impl Node {
         }
     }
 
-    /// Sends one request over a peer's link. `None`, and the link dropped,
+    /// Sends one request over a peer's link. `None`, and the link closed,
     /// if it fails or takes longer than `within`.
     async fn ask(&self, peer: &Peer, request: Request, within: Duration) -> Option<Response> {
-        let mut conn = peer.conn.lock().await;
-        let client = conn.as_mut()?;
-        match tokio::time::timeout(within, client.request(request)).await {
+        let conn = peer.conn()?;
+        match tokio::time::timeout(within, conn.request(request)).await {
             Ok(Ok(r)) => Some(r),
             Ok(Err(e)) => {
                 tracing::debug!(peer = %peer.addr, error = %e, "link request failed");
-                *conn = None;
+                conn.close().await;
                 None
             }
             Err(_) => {
                 tracing::warn!(peer = %peer.addr, "link request timed out");
-                *conn = None;
+                conn.close().await;
                 None
             }
         }
@@ -1366,15 +1567,14 @@ impl Node {
     }
 
     /// A node that linked here has closed its link. Journalled as lost only
-    /// when this node has no link of its own to it: otherwise its own link
-    /// says when the node is gone.
+    /// when this node has no other link to it.
     fn link_closed(&self, name: &str) {
         tracing::info!(node = %name, "link closed");
-        let dialled = self
+        let other = self
             .peers()
             .iter()
             .any(|p| p.is_linked() && p.name().as_deref() == Some(name));
-        if !dialled {
+        if !other && !self.links_stopped() {
             self.note_node(
                 "link",
                 serde_json::json!({"node": name, "state": "lost", "dialled": false}),
@@ -1382,10 +1582,48 @@ impl Node {
         }
     }
 
-    /// Answers one request on a link connection.
+    /// Carries a link another node opened, once its handshake is done:
+    /// the same as a link this node dialled, until it closes.
+    async fn run_accepted(
+        self: &Arc<Self>,
+        name: String,
+        addr: Option<String>,
+        conn: ServerConn<BoxStream>,
+    ) {
+        let peer = Arc::new(Peer::new(
+            addr.unwrap_or_else(|| "(linked in)".into()),
+            false,
+        ));
+        let (reader, writer) = conn.into_parts();
+        let two_way = TwoWay::start(reader, writer, self.link_handler(name.clone()));
+        {
+            let mut st = peer.st();
+            st.name = Some(name.clone());
+            st.linked = true;
+            st.linked_at = next_link_order();
+        }
+        peer.set_conn(Some(two_way));
+        self.peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(peer.clone());
+        self.settle(&name).await;
+        self.run_link(&peer).await;
+        let superseded = peer.st().superseded;
+        peer.down();
+        self.peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| !Arc::ptr_eq(p, &peer));
+        if !superseded {
+            self.link_closed(&name);
+        }
+    }
+
+    /// Answers one step of a link's handshake.
     async fn handle_link(self: &Arc<Self>, request: Request, link: &mut LinkState) -> Response {
         match (request, &*link) {
-            (Request::Hello { node, nonce }, LinkState::New) => {
+            (Request::Hello { node, nonce }, LinkState::New { remote }) => {
                 let (Some(key), Some(_)) = (&self.key, &self.trust) else {
                     return Response::error(ErrorCode::Unauthorized, "this node takes no links");
                 };
@@ -1394,6 +1632,7 @@ impl Node {
                 *link = LinkState::Challenged {
                     node,
                     nonce: ours.clone(),
+                    remote: *remote,
                 };
                 Response::Challenge {
                     node: self.name.clone(),
@@ -1412,17 +1651,21 @@ impl Node {
                 LinkState::Challenged {
                     node: said,
                     nonce: ours,
+                    remote,
                 },
             ) => {
+                let refuse = |reason: &str| {
+                    self.note_node(
+                        "link",
+                        serde_json::json!({"node": node, "state": "refused", "reason": reason}),
+                    );
+                };
                 let trust = self.trust.as_ref().expect("checked at hello");
                 let who = match trust.by_key(&key) {
                     Some(id) if id.node == node && &node == said => id,
                     _ => {
                         tracing::warn!(%node, "link refused: untrusted key");
-                        self.note_node(
-                            "link",
-                            serde_json::json!({"node": node, "state": "refused", "reason": "untrusted key"}),
-                        );
+                        refuse("untrusted key");
                         return Response::error(
                             ErrorCode::Unauthorized,
                             format!("this node does not trust {node}'s key"),
@@ -1435,11 +1678,16 @@ impl Node {
                     &proof,
                 ) {
                     tracing::warn!(%node, "link refused: bad proof");
-                    self.note_node(
-                        "link",
-                        serde_json::json!({"node": node, "state": "refused", "reason": "bad proof"}),
-                    );
+                    refuse("bad proof");
                     return Response::error(ErrorCode::Unauthorized, "proof does not match");
+                }
+                if identity::link_public(&key) != Some(*remote) {
+                    tracing::warn!(%node, "link refused: encryption key does not match");
+                    refuse("encryption key does not match");
+                    return Response::error(
+                        ErrorCode::Unauthorized,
+                        "the link is not encrypted to your trusted key",
+                    );
                 }
                 if node == self.name {
                     return Response::error(
@@ -1447,62 +1695,54 @@ impl Node {
                         format!("this node is also called {node}"),
                     );
                 }
+                // The two nodes already have the link both keep, and this
+                // node dialled it. A second link dialled by the other node
+                // replaces its first: that node restarted, or lost it.
+                let kept = self.linked_peers().into_iter().any(|p| {
+                    p.dialled && p.name().as_deref() == Some(&node) && self.keeps(&node, true)
+                });
+                if kept {
+                    tracing::debug!(%node, "already linked the way both keep");
+                    return Response::error(
+                        ErrorCode::AlreadyLinked,
+                        format!("already linked to {node}"),
+                    );
+                }
                 tracing::info!(%node, person = %who.person, addr = addr.as_deref().unwrap_or("-"), "link accepted");
                 self.note_node(
                     "link",
                     serde_json::json!({"node": node, "person": who.person, "state": "linked", "dialled": false, "org": who.org}),
                 );
-                if let Some(addr) = addr {
-                    let known: Vec<Arc<Peer>> = self
-                        .peers()
-                        .into_iter()
-                        .filter(|p| p.addr == addr || p.name().as_deref() == Some(&node))
-                        .collect();
-                    if known.is_empty() {
-                        self.link(&addr);
-                    }
-                    // A link back that is waiting to dial again need not
-                    // wait: the node has just shown it is up.
-                    for p in known.iter().filter(|p| !p.is_linked()) {
-                        p.wake.notify_one();
-                    }
-                }
-                *link = LinkState::Linked(node);
+                *link = LinkState::Linked { node, addr };
                 Response::Linked {
                     node: self.name.clone(),
                 }
             }
-            (_, LinkState::New | LinkState::Challenged { .. }) => Response::error(
+            _ => Response::error(
                 ErrorCode::Unauthorized,
                 "send hello, then link, before anything else",
             ),
-            (Request::Ping, LinkState::Linked(_)) => Response::Pong {
+        }
+    }
+
+    /// Answers one request from a linked node, over a link either opened.
+    async fn handle_linked(self: &Arc<Self>, request: Request, from: &str) -> Response {
+        match request {
+            Request::Ping => Response::Pong {
                 version: noosphere_transport::PROTOCOL_VERSION,
             },
-            (Request::Participants, LinkState::Linked(from)) => {
-                let from = from.clone();
-                self.link_participants(&from).await
-            }
-            (
-                Request::Relay {
-                    envelope,
-                    origin,
-                    signature,
-                },
-                LinkState::Linked(from),
-            ) => {
-                let from = from.clone();
+            Request::Participants => self.link_participants(from).await,
+            Request::Relay {
+                envelope,
+                origin,
+                signature,
+            } => {
                 tracing::debug!(node = %from, id = %envelope.id, "relay");
-                self.accept_relay(envelope, origin, signature, &from).await
+                self.accept_relay(envelope, origin, signature, from).await
             }
-            (Request::Fetch { id }, LinkState::Linked(from)) => {
-                let from = from.clone();
-                self.answer_fetch(id, &from).await
-            }
-            (Request::CatchUp { after }, LinkState::Linked(from)) => {
-                self.answer_catch_up(after, from)
-            }
-            (_, LinkState::Linked(_)) => Response::error(
+            Request::Fetch { id } => self.answer_fetch(id, from).await,
+            Request::CatchUp { after } => self.answer_catch_up(after, from),
+            _ => Response::error(
                 ErrorCode::Unauthorized,
                 "a link may only relay, fetch, catch up and list participants",
             ),
@@ -1510,11 +1750,48 @@ impl Node {
     }
 }
 
-/// Where a link connection is in its handshake.
+/// Why a link could not be opened.
+enum LinkError {
+    /// The two nodes already have the link both keep: wait for it to close.
+    Standby,
+    Failed(String),
+}
+
+/// Where a link connection is in its handshake. `remote` is the key the
+/// connection is encrypted to.
 enum LinkState {
-    New,
-    Challenged { node: String, nonce: String },
-    Linked(String),
+    New {
+        remote: [u8; 32],
+    },
+    Challenged {
+        node: String,
+        nonce: String,
+        remote: [u8; 32],
+    },
+    Linked {
+        node: String,
+        addr: Option<String>,
+    },
+}
+
+/// Opens an encrypted connection to the node at `addr`, ready for its
+/// handshake, and the key it is encrypted to. Nodes use it to link; tests
+/// use it to speak the link protocol by hand.
+pub async fn dial_encrypted(
+    addr: &str,
+    key: &NodeKey,
+) -> Result<(Client<BoxStream>, [u8; 32]), String> {
+    let stream = TcpDialer::new(addr)
+        .dial()
+        .await
+        .map_err(|e| e.to_string())?;
+    let enc = noise::dial(stream, &key.link_key())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((
+        Client::new(Box::new(enc.stream) as BoxStream),
+        enc.remote_static,
+    ))
 }
 
 /// Accepts links from other nodes until the acceptor fails. Only link
@@ -1524,29 +1801,73 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
         let stream = acceptor.accept().await?;
         let node = node.clone();
         tokio::spawn(async move {
-            let mut conn = ServerConn::new(stream);
-            let mut link = LinkState::New;
+            let Some(key) = &node.key else {
+                tracing::debug!("a node tried to link, but this node has no key");
+                return;
+            };
+            let enc = match tokio::time::timeout(
+                HANDSHAKE_TIMEOUT,
+                noise::accept(stream, &key.link_key()),
+            )
+            .await
+            {
+                Ok(Ok(enc)) => enc,
+                Ok(Err(noise::NoiseError::PlainPeer { node: name })) => {
+                    let name = name.unwrap_or_else(|| "a node".into());
+                    // Once per node: an older node retries every few seconds.
+                    let first = node
+                        .older_seen
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(name.clone());
+                    if first {
+                        tracing::warn!(node = %name, "an older node tried to link; it needs noosphere 0.2 or newer");
+                        node.note_node(
+                            "link",
+                            serde_json::json!({"node": name, "state": "refused", "reason": "older version without encrypted links"}),
+                        );
+                    } else {
+                        tracing::debug!(node = %name, "an older node tried to link again");
+                    }
+                    return;
+                }
+                Ok(Err(e)) => {
+                    tracing::debug!(error = %e, "link handshake failed");
+                    return;
+                }
+                Err(_) => {
+                    tracing::debug!("link handshake timed out");
+                    return;
+                }
+            };
+            let mut conn = ServerConn::new(Box::new(enc.stream) as BoxStream);
+            let mut link = LinkState::New {
+                remote: enc.remote_static,
+            };
+            // The handshake: one request at a time, and one wrong step
+            // closes the connection.
             loop {
                 let response = match conn.recv().await {
                     Ok(Some(request)) => node.handle_link(request, &mut link).await,
-                    Ok(None) => break,
+                    Ok(None) => return,
                     Err(TransportError::Decode(e)) => {
                         Response::error(ErrorCode::BadRequest, e.to_string())
                     }
                     Err(e) => {
                         tracing::debug!(error = %e, "link connection dropped");
-                        break;
+                        return;
                     }
                 };
-                // Until linked, one wrong step closes the connection.
-                let refused = matches!(response, Response::Error { .. })
-                    && !matches!(link, LinkState::Linked(_));
-                if conn.send(response).await.is_err() || refused {
+                let failed = matches!(response, Response::Error { .. });
+                if conn.send(response).await.is_err() || failed {
+                    return;
+                }
+                if matches!(link, LinkState::Linked { .. }) {
                     break;
                 }
             }
-            if let LinkState::Linked(name) = link {
-                node.link_closed(&name);
+            if let LinkState::Linked { node: name, addr } = link {
+                node.run_accepted(name, addr, conn).await;
             }
         });
     }
