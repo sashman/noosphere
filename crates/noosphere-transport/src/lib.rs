@@ -45,6 +45,43 @@ pub trait Acceptor: Send {
     fn accept(&mut self) -> impl Future<Output = io::Result<Self::Stream>> + Send;
 }
 
+/// What a listener should do after `accept` failed with `e`: `Some(wait)`
+/// to wait that long and accept again, when the error concerns one
+/// connection (the peer reset it before it was taken) or is a passing
+/// shortage (out of file descriptors or memory); `None` when the listener
+/// itself is gone.
+pub fn accept_retry(e: &io::Error) -> Option<std::time::Duration> {
+    use io::ErrorKind::*;
+    use std::time::Duration;
+    // Out of file descriptors (EMFILE, ENFILE) or buffers: wait for some
+    // to be freed, rather than spin.
+    const SHORTAGE: &[i32] = &[
+        23,
+        24,
+        #[cfg(target_os = "linux")]
+        105,
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+        55,
+    ];
+    if e.raw_os_error().is_some_and(|c| SHORTAGE.contains(&c)) || e.kind() == OutOfMemory {
+        return Some(Duration::from_millis(200));
+    }
+    // Per connection: the peer went before it was taken, or the network
+    // said no for that one. Linux reports pending network errors on the
+    // new socket through accept (EPROTO among them).
+    #[cfg(target_os = "linux")]
+    if e.raw_os_error() == Some(71) {
+        return Some(Duration::ZERO);
+    }
+    match e.kind() {
+        ConnectionAborted | ConnectionReset | ConnectionRefused | Interrupted | WouldBlock
+        | TimedOut | PermissionDenied | NetworkDown | NetworkUnreachable | HostUnreachable => {
+            Some(Duration::ZERO)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
     #[error(transparent)]
@@ -310,5 +347,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let unix = unix::UnixDialer::new(dir.path().join("none.sock"));
         assert!(Client::connect(&unix).await.is_err());
+    }
+
+    #[test]
+    fn an_accept_that_fails_for_one_connection_is_retried() {
+        use io::{Error, ErrorKind};
+        // Out of file descriptors: wait, then go on.
+        assert!(accept_retry(&Error::from_raw_os_error(24)).is_some_and(|w| !w.is_zero()));
+        assert!(accept_retry(&Error::from_raw_os_error(23)).is_some_and(|w| !w.is_zero()));
+        // The peer went before it was taken: go on at once.
+        assert_eq!(
+            accept_retry(&Error::from(ErrorKind::ConnectionAborted)),
+            Some(std::time::Duration::ZERO)
+        );
+        // The listener is gone.
+        assert_eq!(accept_retry(&Error::from(ErrorKind::BrokenPipe)), None);
+        assert_eq!(accept_retry(&Error::from(ErrorKind::InvalidInput)), None);
     }
 }

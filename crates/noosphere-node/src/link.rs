@@ -69,10 +69,31 @@ use crate::{Node, not_joined};
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// How long a link's encryption handshake may take.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a link connection may take from being accepted, or dialled,
+/// until it is linked: encryption, hello and the proof of each key.
+const LINK_DEADLINE: Duration = Duration::from_secs(30);
+/// How long the listener waits for each request on a connection that is
+/// not linked yet.
+const LINK_IDLE: Duration = Duration::from_secs(10);
+/// The most link connections not linked yet at once; one more is closed.
+pub const MAX_UNLINKED: usize = 256;
+/// How long a connection that asked how to enroll may wait for the
+/// enrollment itself: the person signs in, in a browser, meanwhile.
+const ENROLL_WAIT: Duration = Duration::from_secs(30 * 60);
+/// The most connections waiting to enroll at once.
+const MAX_ENROLLING: usize = 64;
 /// The most key changes taken from one handshake or message.
 const MAX_KEY_CHANGES: usize = 256;
 /// The most certificates taken from one handshake or message.
 const MAX_CERTS: usize = 4096;
+/// Of what a node shows in its handshake, the most of its own key changes
+/// and of its own certificates taken before it has proved its key.
+const PRE_PROOF_CHANGES: usize = 16;
+const PRE_PROOF_CERTS: usize = 4;
+/// How long a catch-up waits on an envelope this node cannot take yet
+/// (its origin's certificate has not arrived, its recipient has not
+/// joined) before it moves on without it.
+const CATCH_UP_RETRY_FOR: Duration = Duration::from_secs(10 * 60);
 /// The most refused link connections held open at once, to tell their
 /// nodes when the trust list changes.
 const MAX_PARKED: usize = 64;
@@ -447,9 +468,21 @@ impl Node {
         format!("{}/{}/", self.person, self.name)
     }
 
-    /// A local participant's id as other machines see it.
-    pub(crate) fn qualify(&self, id: &ParticipantId) -> ParticipantId {
-        ParticipantId::new(format!("{}{id}", self.prefix())).unwrap_or_else(|_| id.clone())
+    /// A local participant's id as other machines see it; none if it would
+    /// be too long. A join is refused for such an id, so every participant
+    /// here has one; an id without the prefix never goes out in its place.
+    pub(crate) fn qualify(&self, id: &ParticipantId) -> Option<ParticipantId> {
+        ParticipantId::new(format!("{}{id}", self.prefix())).ok()
+    }
+
+    /// Whether this node published `e`: one of its own participants sent
+    /// it. What came from another node names that node in its sender's id
+    /// (`check_origin` saw to it), and that decides it. The id's last part
+    /// only narrows it down: two node names can give the same tag, and a
+    /// sender can pick any id.
+    pub(crate) fn published_here(&self, e: &Envelope) -> bool {
+        e.id.as_str().ends_with(&format!("-{}", self.id_tag))
+            && !self.on_trusted_node(&e.from, None)
     }
 
     /// An id from another machine as this node uses it: its own
@@ -1152,20 +1185,23 @@ impl Node {
             .trust
             .as_ref()
             .ok_or(failed("this node trusts no one".into()))?;
+        let deadline = tokio::time::Instant::now() + LINK_DEADLINE;
         let mut client = tokio::time::timeout(HANDSHAKE_TIMEOUT, dial_encrypted(&peer.addr, key))
             .await
             .map_err(|_| failed("no answer to the handshake".into()))?
             .map_err(failed)?;
         let remote_static = client.1;
         let ours = identity::nonce();
-        let reply = client
-            .0
-            .request(Request::Hello {
+        let reply = tokio::time::timeout_at(
+            deadline,
+            client.0.request(Request::Hello {
                 node: self.name.clone(),
                 nonce: ours.clone(),
-            })
-            .await
-            .map_err(|e| failed(e.to_string()))?;
+            }),
+        )
+        .await
+        .map_err(|_| failed("no answer to hello".into()))?
+        .map_err(|e| failed(e.to_string()))?;
         let (name, their_key, proof, theirs, changes, certs) = match reply {
             Response::Challenge {
                 node,
@@ -1184,9 +1220,12 @@ impl Node {
                 serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": reason}),
             );
         };
-        self.take_key_changes(changes, &name).await;
+        // Only what concerns the node it says it is, before it has proved
+        // its key; the rest once it has.
         let shows_certs = !certs.is_empty();
-        self.take_certificates(certs, &name).await;
+        let (before, after) = split_handshake(&name, &their_key, changes, certs);
+        self.take_key_changes(before.0, &name).await;
+        self.take_certificates(before.1, &name).await;
         match trust.by_key(&their_key) {
             Some(id) if id.node == name => {}
             Some(id) => {
@@ -1220,22 +1259,28 @@ impl Node {
             peer.st().retired = true;
             return Err(failed(format!("{} is this node", peer.addr)));
         }
+        self.take_key_changes(after.0, &name).await;
+        self.take_certificates(after.1, &name).await;
         if self.kept_link_to(&name, peer).is_some() {
             peer.st().name = Some(name);
             return Err(LinkError::Standby);
         }
-        let reply = client
-            .0
-            .request(Request::Link {
+        // The other node has proved its key: it may see every certificate
+        // and key change this node knows of.
+        let reply = tokio::time::timeout_at(
+            deadline,
+            client.0.request(Request::Link {
                 node: self.name.clone(),
                 addr: self.advertise.clone(),
                 key: key.public(),
                 proof: key.sign(&identity::dial_message(&theirs, &self.name, &name)),
                 changes: self.known_key_changes(),
                 certs: self.known_certificates(),
-            })
-            .await
-            .map_err(|e| failed(e.to_string()))?;
+            }),
+        )
+        .await
+        .map_err(|_| failed("no answer to link".into()))?
+        .map_err(|e| failed(e.to_string()))?;
         match reply {
             Response::Linked { .. } => {}
             Response::Error {
@@ -1301,6 +1346,14 @@ impl Node {
 
     /// Asks the peer for what this node missed since it last asked, and
     /// takes it in as if it had been relayed. False when the link has failed.
+    ///
+    /// The cursor moves past what was taken and what can never be (a bad
+    /// signature, a body that does not match its category), not past what
+    /// this node cannot take yet: an origin whose certificate or key has
+    /// not arrived, a recipient who has not joined. Then the same batch is
+    /// asked for again at the next poll (what was taken already is
+    /// recognised by id), for up to [`CATCH_UP_RETRY_FOR`], after which
+    /// the cursor moves on without it, with a warning.
     async fn catch_up(self: &Arc<Self>, peer: &Peer) -> bool {
         let Some(name) = peer.name() else {
             return true;
@@ -1313,7 +1366,13 @@ impl Node {
                 .get(&name)
                 .cloned();
             let (items, cursor, more) = match self
-                .ask(peer, Request::CatchUp { after }, self.relay_timeout)
+                .ask(
+                    peer,
+                    Request::CatchUp {
+                        after: after.clone(),
+                    },
+                    self.relay_timeout,
+                )
                 .await
             {
                 Some(Response::CaughtUp {
@@ -1327,29 +1386,81 @@ impl Node {
             };
             let n = items.len();
             let mut taken = 0;
+            let mut refused = Vec::new();
+            let mut not_yet = Vec::new();
             for s in items {
-                match self
-                    .accept_relay(s.envelope, s.origin, s.signature, &name)
-                    .await
-                {
-                    Response::Relayed { .. } => taken += 1,
-                    Response::Error { message, .. } => {
-                        tracing::debug!(peer = %name, %message, "missed envelope not taken")
-                    }
-                    _ => {}
+                let id = s.envelope.id.clone();
+                let origin = s.origin.clone();
+                match self.take_missed(s, &name).await {
+                    Missed::Taken => taken += 1,
+                    Missed::Refused(why) => refused.push((id, origin, why)),
+                    Missed::NotYet(why) => not_yet.push((id, origin, why)),
                 }
             }
             if n > 0 {
                 tracing::debug!(peer = %name, offered = n, taken, "caught up");
                 self.note_node(
                     "caught-up",
-                    serde_json::json!({"node": name, "offered": n, "taken": taken}),
+                    serde_json::json!({"node": name, "offered": n, "taken": taken, "waiting": not_yet.len()}),
                 );
+            }
+            if !not_yet.is_empty() {
+                let now = self.clock.now_ms();
+                let since = {
+                    let mut held = self.catch_up_held.lock().unwrap_or_else(|e| e.into_inner());
+                    let entry = held.entry(name.clone()).or_insert((after.clone(), now));
+                    if entry.0 != after {
+                        *entry = (after.clone(), now);
+                    }
+                    entry.1
+                };
+                if now.saturating_sub(since) < CATCH_UP_RETRY_FOR.as_millis() as u64 {
+                    for (id, origin, why) in &not_yet {
+                        tracing::debug!(peer = %name, %id, %origin, %why, "missed envelope not taken yet; asking again later");
+                    }
+                    return true;
+                }
+                for (id, origin, why) in not_yet {
+                    tracing::warn!(peer = %name, %id, %origin, %why, "gave up on a missed envelope");
+                }
+            }
+            self.catch_up_held
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&name);
+            for (id, origin, why) in refused {
+                tracing::warn!(peer = %name, %id, %origin, %why, "missed envelope refused");
             }
             self.set_cursor(&name, cursor);
             if !more {
                 return true;
             }
+        }
+    }
+
+    /// Takes one envelope a catch-up offered, and says whether it may be
+    /// taken later if not now.
+    async fn take_missed(self: &Arc<Self>, s: Signed, hop: &str) -> Missed {
+        // Its origin's certificate, or a change of its key, may arrive
+        // later, over this link or another: not refused for good, and not
+        // journalled as refused at each try.
+        if self
+            .trust
+            .as_ref()
+            .is_none_or(|t| t.by_name(&s.origin).is_none())
+        {
+            return Missed::NotYet(format!("{} is not a trusted node yet", s.origin));
+        }
+        match self
+            .accept_relay(s.envelope, s.origin, s.signature, hop)
+            .await
+        {
+            Response::Error {
+                code: ErrorCode::NotJoined | ErrorCode::NotParticipating,
+                message,
+            } => Missed::NotYet(message),
+            Response::Error { message, .. } => Missed::Refused(message),
+            _ => Missed::Taken,
         }
     }
 
@@ -1428,9 +1539,11 @@ impl Node {
     /// The copy of a local participant's envelope that leaves this machine:
     /// ids carry this node's prefix, and an intent loses its plan unless
     /// the sender shares plans in full: kept back until a match, or for good.
-    pub(crate) fn outgoing(&self, envelope: &Envelope, share: SharePlans) -> Envelope {
+    /// None if the sender's id is too long to carry the prefix, which a
+    /// join refuses.
+    pub(crate) fn outgoing(&self, envelope: &Envelope, share: SharePlans) -> Option<Envelope> {
         let mut out = envelope.clone();
-        out.from = self.qualify(&envelope.from);
+        out.from = self.qualify(&envelope.from)?;
         if share != SharePlans::Full
             && out.category.as_str() == defaults::INTENT
             && let Ok(mut intent) = out.body_as::<Intent>()
@@ -1441,7 +1554,7 @@ impl Node {
             intent.plan_private = share == SharePlans::Never;
             out.body = serde_json::to_value(intent).expect("intents serialise");
         }
-        out
+        Some(out)
     }
 
     /// Signs an outgoing envelope as its origin, logs it for nodes that are
@@ -1695,7 +1808,8 @@ impl Node {
         if !delivered.is_empty() {
             self.arrived.notify_waiters();
         }
-        let mut all: Vec<ParticipantId> = delivered.iter().map(|p| self.qualify(p)).collect();
+        let mut all: Vec<ParticipantId> =
+            delivered.iter().filter_map(|p| self.qualify(p)).collect();
         if !onward.is_empty() {
             let onward_names: Vec<String> = onward.iter().filter_map(|p| p.name()).collect();
             // Shorter than the sender's own wait, so its count includes
@@ -1747,10 +1861,10 @@ impl Node {
             }
             st.store.append(envelope.clone());
         }
-        let mut entry = match &envelope.body {
-            serde_json::Value::Object(m) => serde_json::Value::Object(m.clone()),
-            _ => serde_json::json!({}),
-        };
+        // Checked with the category on the way in: the journal keeps the
+        // fields a report has, and no others.
+        let mut entry =
+            crate::report::check_report(&envelope.body).unwrap_or_else(|_| serde_json::json!({}));
         entry["direction"] = serde_json::json!("in");
         entry["node"] = serde_json::json!(origin);
         entry["via"] = serde_json::json!(hop);
@@ -1840,7 +1954,7 @@ impl Node {
         if e.category.as_str() != defaults::INTENT {
             return Response::error(ErrorCode::BadRequest, format!("{id} is not an intent"));
         }
-        if id.as_str().ends_with(&format!("-{}", self.id_tag)) {
+        if self.published_here(&e) {
             let private = self
                 .state
                 .lock()
@@ -1863,7 +1977,9 @@ impl Node {
             let Some(key) = &self.key else {
                 return Response::error(ErrorCode::Internal, "this node has no key");
             };
-            let full = self.outgoing(&e, SharePlans::Full);
+            let Some(full) = self.outgoing(&e, SharePlans::Full) else {
+                return Response::error(ErrorCode::NotFound, format!("{id} cannot be named here"));
+            };
             tracing::info!(%id, to = %hop, "plan fetched");
             self.note(
                 "plan-fetched",
@@ -1926,13 +2042,15 @@ impl Node {
             .members
             .iter()
             .filter(|(_, m)| m.config.participate)
-            .map(|(id, m)| ParticipantInfo {
-                id: self.qualify(id),
-                presence: m.presence.clone(),
-                joined_at_ms: m.joined_at_ms,
-                held: m.held(),
-                ambassador: m.ambassador_present(now),
-                node: Some(self.name.clone()),
+            .filter_map(|(id, m)| {
+                Some(ParticipantInfo {
+                    id: self.qualify(id)?,
+                    presence: m.presence.clone(),
+                    joined_at_ms: m.joined_at_ms,
+                    held: m.held(),
+                    ambassador: m.ambassador_present(now),
+                    node: Some(self.name.clone()),
+                })
             })
             .collect();
         drop(st);
@@ -2039,13 +2157,21 @@ impl Node {
                     nonce: ours.clone(),
                     remote: *remote,
                 };
+                // Whoever asks has not proved anything yet: only what
+                // makes this node's own key trusted, its certificate and
+                // the changes of its key. The rest follows once linked.
                 Response::Challenge {
                     node: self.name.clone(),
                     key: key.public(),
                     proof,
                     nonce: ours,
-                    changes: Box::new(self.known_key_changes()),
-                    certs: Box::new(self.known_certificates()),
+                    changes: Box::new(
+                        self.known_key_changes()
+                            .into_iter()
+                            .filter(|c| c.node == self.name)
+                            .collect(),
+                    ),
+                    certs: Box::new(self.own_cert().into_iter().collect()),
                 }
             }
             (
@@ -2070,9 +2196,12 @@ impl Node {
                     );
                 };
                 let trust = self.trust.as_ref().expect("checked at hello");
-                self.take_key_changes(changes, &node).await;
+                // Only what concerns the node it says it is, before it has
+                // proved its key; the rest once it has.
                 let shows_certs = !certs.is_empty();
-                self.take_certificates(certs, &node).await;
+                let (before, after) = split_handshake(&node, &key, changes, certs);
+                self.take_key_changes(before.0, &node).await;
+                self.take_certificates(before.1, &node).await;
                 let who = match trust.by_key(&key) {
                     Some(id) if id.node == node && &node == said => id,
                     _ => {
@@ -2108,6 +2237,8 @@ impl Node {
                         format!("this node is also called {node}"),
                     );
                 }
+                self.take_key_changes(after.0, &node).await;
+                self.take_certificates(after.1, &node).await;
                 // The two nodes already have the link both keep, and this
                 // node dialled it. A second link dialled by the other node
                 // replaces its first: that node restarted, or lost it.
@@ -2239,6 +2370,39 @@ impl Node {
     }
 }
 
+/// What a node showed in its handshake, split into what it may show before
+/// proving it holds `key` as `node` (its own key changes and its own
+/// certificate for that key: under certificate trust that certificate is
+/// what makes the key trusted) and the rest, taken once it has proved it.
+#[allow(clippy::type_complexity)]
+fn split_handshake(
+    node: &str,
+    key: &str,
+    changes: Vec<KeyChange>,
+    certs: Vec<NodeCert>,
+) -> (
+    (Vec<KeyChange>, Vec<NodeCert>),
+    (Vec<KeyChange>, Vec<NodeCert>),
+) {
+    let (mut own_changes, other_changes): (Vec<_>, Vec<_>) =
+        changes.into_iter().partition(|c| c.node == node);
+    let (mut own_certs, other_certs): (Vec<_>, Vec<_>) = certs
+        .into_iter()
+        .partition(|c| c.node == node && c.key == key);
+    own_changes.truncate(PRE_PROOF_CHANGES);
+    own_certs.truncate(PRE_PROOF_CERTS);
+    ((own_changes, own_certs), (other_changes, other_certs))
+}
+
+/// What became of one envelope a catch-up offered.
+enum Missed {
+    Taken,
+    /// Never: a bad signature, a body that does not match its category.
+    Refused(String),
+    /// Not yet, and maybe later.
+    NotYet(String),
+}
+
 /// Why a link could not be opened.
 enum LinkError {
     /// The two nodes already have the link both keep: wait for it to close.
@@ -2289,95 +2453,204 @@ pub async fn dial_encrypted(
     ))
 }
 
-/// Accepts links from other nodes until the acceptor fails. Only link
-/// requests are answered here; participants use the local socket.
-pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::io::Result<()> {
+/// Limits on link connections that are not linked yet. The defaults are
+/// what [`serve_links`] uses; tests shorten them.
+#[derive(Debug, Clone, Copy)]
+pub struct LinkLimits {
+    /// From accepting a connection until it is linked: encryption, hello,
+    /// and the proof of each key.
+    pub deadline: Duration,
+    /// The longest wait for each request until then.
+    pub idle: Duration,
+    /// The most connections not linked yet at once: one more is closed at
+    /// once, until one of them links or closes.
+    pub unlinked: usize,
+    /// How long a connection that asked how to enroll may wait to enroll,
+    /// and how many may wait at once. They do not count as unlinked.
+    pub enroll_wait: Duration,
+    pub enrolling: usize,
+}
+
+impl Default for LinkLimits {
+    fn default() -> Self {
+        Self {
+            deadline: LINK_DEADLINE,
+            idle: LINK_IDLE,
+            unlinked: MAX_UNLINKED,
+            enroll_wait: ENROLL_WAIT,
+            enrolling: MAX_ENROLLING,
+        }
+    }
+}
+
+/// Accepts links from other nodes until the acceptor fails for good. Only
+/// link requests are answered here; participants use the local socket.
+pub async fn serve_links<A: Acceptor>(node: Arc<Node>, acceptor: A) -> std::io::Result<()> {
+    serve_links_with(node, acceptor, LinkLimits::default()).await
+}
+
+/// As [`serve_links`], with `limits` on connections not linked yet.
+pub async fn serve_links_with<A: Acceptor>(
+    node: Arc<Node>,
+    mut acceptor: A,
+    limits: LinkLimits,
+) -> std::io::Result<()> {
+    let unlinked = Arc::new(tokio::sync::Semaphore::new(limits.unlinked));
+    let enrolling = Arc::new(tokio::sync::Semaphore::new(limits.enrolling));
+    // Whether connections are being turned away, so that is logged once
+    // each time it starts.
+    let mut full = false;
     loop {
-        let stream = acceptor.accept().await?;
-        let node = node.clone();
-        tokio::spawn(async move {
-            let Some(key) = &node.key else {
-                tracing::debug!("a node tried to link, but this node has no key");
+        let stream = match acceptor.accept().await {
+            Ok(s) => s,
+            Err(e) => {
+                crate::accept_failed(e, "links").await?;
+                continue;
+            }
+        };
+        let Ok(permit) = unlinked.clone().try_acquire_owned() else {
+            if !full {
+                tracing::warn!(
+                    max = limits.unlinked,
+                    "too many link connections not linked yet: closing new ones"
+                );
+                full = true;
+            }
+            drop(stream);
+            continue;
+        };
+        full = false;
+        tokio::spawn(node.clone().take_link(
+            Box::new(stream) as BoxStream,
+            permit,
+            enrolling.clone(),
+            limits,
+        ));
+    }
+}
+
+impl Node {
+    /// Carries one connection to the link listener through its handshake,
+    /// within `limits`, and then the link. `permit` counts it as not linked
+    /// yet until then.
+    async fn take_link(
+        self: Arc<Self>,
+        stream: BoxStream,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        enrolling: Arc<tokio::sync::Semaphore>,
+        limits: LinkLimits,
+    ) {
+        let node = self;
+        let mut permit = Some(permit);
+        let mut enroll_permit = None;
+        let mut deadline = tokio::time::Instant::now() + limits.deadline;
+        let mut idle = limits.idle;
+        let Some(key) = &node.key else {
+            tracing::debug!("a node tried to link, but this node has no key");
+            return;
+        };
+        let enc = match tokio::time::timeout(
+            HANDSHAKE_TIMEOUT.min(limits.deadline),
+            noise::accept(stream, &key.link_key()),
+        )
+        .await
+        {
+            Ok(Ok(enc)) => enc,
+            Ok(Err(noise::NoiseError::PlainPeer { node: name })) => {
+                let name = name.unwrap_or_else(|| "a node".into());
+                // Once per node: an older node retries every few seconds.
+                let first = node
+                    .older_seen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(name.clone());
+                if first {
+                    tracing::warn!(node = %name, "an older node tried to link; it needs noosphere 0.2 or newer");
+                    node.note_node(
+                        "link",
+                        serde_json::json!({"node": name, "state": "refused", "reason": "older version without encrypted links"}),
+                    );
+                } else {
+                    tracing::debug!(node = %name, "an older node tried to link again");
+                }
                 return;
-            };
-            let enc = match tokio::time::timeout(
-                HANDSHAKE_TIMEOUT,
-                noise::accept(stream, &key.link_key()),
-            )
-            .await
-            {
-                Ok(Ok(enc)) => enc,
-                Ok(Err(noise::NoiseError::PlainPeer { node: name })) => {
-                    let name = name.unwrap_or_else(|| "a node".into());
-                    // Once per node: an older node retries every few seconds.
-                    let first = node
-                        .older_seen
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(name.clone());
-                    if first {
-                        tracing::warn!(node = %name, "an older node tried to link; it needs noosphere 0.2 or newer");
-                        node.note_node(
-                            "link",
-                            serde_json::json!({"node": name, "state": "refused", "reason": "older version without encrypted links"}),
-                        );
-                    } else {
-                        tracing::debug!(node = %name, "an older node tried to link again");
-                    }
-                    return;
-                }
-                Ok(Err(e)) => {
-                    tracing::debug!(error = %e, "link handshake failed");
-                    return;
-                }
+            }
+            Ok(Err(e)) => {
+                tracing::debug!(error = %e, "link handshake failed");
+                return;
+            }
+            Err(_) => {
+                tracing::debug!("link handshake timed out");
+                return;
+            }
+        };
+        let mut conn = ServerConn::new(Box::new(enc.stream) as BoxStream);
+        let mut link = LinkState::New {
+            remote: enc.remote_static,
+        };
+        // The handshake: one request at a time, and one wrong step closes
+        // the connection, as does saying nothing in time.
+        loop {
+            let wait = idle.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+            let received = match tokio::time::timeout(wait, conn.recv()).await {
+                Ok(r) => r,
                 Err(_) => {
-                    tracing::debug!("link handshake timed out");
+                    tracing::debug!("a link connection was not linked in time; closing it");
                     return;
                 }
             };
-            let mut conn = ServerConn::new(Box::new(enc.stream) as BoxStream);
-            let mut link = LinkState::New {
-                remote: enc.remote_static,
+            let response = match received {
+                Ok(Some(request)) => node.handle_link(request, &mut link).await,
+                Ok(None) => return,
+                Err(TransportError::Decode(e)) => {
+                    Response::error(ErrorCode::BadRequest, e.to_string())
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "link connection dropped");
+                    return;
+                }
             };
-            // The handshake: one request at a time, and one wrong step
-            // closes the connection.
-            loop {
-                let response = match conn.recv().await {
-                    Ok(Some(request)) => node.handle_link(request, &mut link).await,
-                    Ok(None) => return,
-                    Err(TransportError::Decode(e)) => {
-                        Response::error(ErrorCode::BadRequest, e.to_string())
-                    }
-                    Err(e) => {
-                        tracing::debug!(error = %e, "link connection dropped");
-                        return;
-                    }
+            let failed = matches!(response, Response::Error { .. });
+            let enroll = matches!(response, Response::EnrollInfo { .. });
+            if conn.send(response).await.is_err() {
+                return;
+            }
+            if matches!(link, LinkState::Refused) {
+                // Held apart, under its own cap.
+                drop(permit.take());
+                node.hold_refused(conn).await;
+                return;
+            }
+            if failed {
+                return;
+            }
+            // A node about to enroll waits while its person signs in: it
+            // gets longer, and stops counting as a link not linked yet.
+            if enroll && enroll_permit.is_none() {
+                let Ok(p) = enrolling.clone().try_acquire_owned() else {
+                    tracing::debug!("too many nodes waiting to enroll: closing one more");
+                    return;
                 };
-                let failed = matches!(response, Response::Error { .. });
-                if conn.send(response).await.is_err() {
-                    return;
-                }
-                if matches!(link, LinkState::Refused) {
-                    node.hold_refused(conn).await;
-                    return;
-                }
-                if failed {
-                    return;
-                }
-                if matches!(link, LinkState::Linked { .. }) {
-                    break;
-                }
+                enroll_permit = Some(p);
+                drop(permit.take());
+                deadline = tokio::time::Instant::now() + limits.enroll_wait;
+                idle = limits.enroll_wait;
             }
-            if let LinkState::Linked {
-                node: name,
-                addr,
-                key,
-                certs,
-            } = link
-            {
-                node.run_accepted(name, addr, key, certs, conn).await;
+            if matches!(link, LinkState::Linked { .. }) {
+                break;
             }
-        });
+        }
+        drop(permit);
+        drop(enroll_permit);
+        if let LinkState::Linked {
+            node: name,
+            addr,
+            key,
+            certs,
+        } = link
+        {
+            node.run_accepted(name, addr, key, certs, conn).await;
+        }
     }
 }
 
@@ -2530,5 +2803,67 @@ mod tests {
         let (got, c, _) = log.since(None, 20_000, 10_000, 10, not_b);
         assert_eq!(got.len(), 1);
         assert_eq!(c.seq, 6);
+    }
+
+    #[tokio::test]
+    async fn a_node_whose_name_gives_the_same_id_tag_is_told_apart() {
+        let (here, there) = (NodeKey::generate(), NodeKey::generate());
+        let list = format!(
+            "{} ann ann.laptop\n{} bea ann_laptop\n",
+            here.public(),
+            there.public()
+        );
+        let trust = Arc::new(crate::TrustList::parse(&list, "test").unwrap());
+        let node = Node::builder()
+            .name("ann.laptop")
+            .person("ann")
+            .key(here)
+            .trust(trust)
+            .build();
+        let other = Node::builder().name("ann_laptop").person("bea").build();
+        assert_eq!(node.id_tag, other.id_tag, "the tags collide");
+
+        let intent = |id: &str, from: &str| -> Envelope {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "from": from,
+                "to": {"kind": "mesh"},
+                "category": "intent",
+                "sent_at_ms": 1,
+                "body": {"summary": "s", "plan_withheld": true}
+            }))
+            .unwrap()
+        };
+        let tag = node.id_tag.clone();
+        let ours = intent(&format!("1-0-{tag}"), "alice");
+        let theirs = intent(&format!("1-1-{tag}"), "bea/ann_laptop/bob");
+        assert!(node.published_here(&ours));
+        assert!(!node.published_here(&theirs), "from the other node");
+        assert!(!node.published_here(&intent("1-2-elsewhere", "alice")));
+
+        {
+            let mut st = node.state.lock().await;
+            st.store.append(ours.clone());
+            st.store.append(theirs.clone());
+        }
+        // Asked for the other node's plan, this node does not answer for
+        // it: it was not published here.
+        match node.answer_fetch(theirs.id.clone(), "charlie").await {
+            Response::Error {
+                code: ErrorCode::NotFound,
+                message,
+            } => assert!(message.contains("not published here"), "{message}"),
+            other => panic!("{other:?}"),
+        }
+        // Its own, it answers, signed and named as itself.
+        match node.answer_fetch(ours.id.clone(), "charlie").await {
+            Response::Fetched {
+                envelope, origin, ..
+            } => {
+                assert_eq!(origin, "ann.laptop");
+                assert_eq!(envelope.from.as_str(), "ann/ann.laptop/alice");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

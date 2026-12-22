@@ -275,6 +275,11 @@ pub fn verify_cert(cert: &NodeCert, issuers: &[String], now: u64) -> Result<(), 
     if !identity::verify(&cert.issuer, &cert_message(cert), &cert.sig) {
         return Err(CertError::BadSignature);
     }
+    check_times(cert, now)
+}
+
+/// Whether `cert` is in force at `now`, as far as its times go.
+fn check_times(cert: &NodeCert, now: u64) -> Result<(), CertError> {
     if cert.issued > now + CLOCK_SKEW_SECS {
         return Err(CertError::NotYetValid);
     }
@@ -592,9 +597,32 @@ impl CertTrust {
 
     fn take(&self, cert: &NodeCert) -> CertOutcome {
         let now = self.now();
-        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
-        if let Err(e) = state.check(cert, now) {
+        // The signature is checked without holding the lock, so a node
+        // shown many certificates does not hold up every lookup meanwhile.
+        // One taken already had its signature checked then.
+        let (known, issuers) = {
+            let state = self.read();
+            (
+                state.certs.get(&cert.node) == Some(cert),
+                state.issuers.clone(),
+            )
+        };
+        let checked = if known {
+            check_times(cert, now)
+        } else {
+            verify_cert(cert, &issuers, now)
+        };
+        if let Err(e) = checked {
             return CertOutcome::Refused(e);
+        }
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        // Checked again, cheaply: the issuers or revocations may have
+        // changed meanwhile.
+        if !state.issuers.contains(&cert.issuer) {
+            return CertOutcome::Refused(CertError::UnknownIssuer);
+        }
+        if state.revoked.iter().any(|r| revokes(r, cert)) {
+            return CertOutcome::Refused(CertError::Revoked);
         }
         if let Some(have) = state.certs.get(&cert.node)
             && (have == cert || have.issued > cert.issued)

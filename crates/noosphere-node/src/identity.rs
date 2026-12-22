@@ -685,30 +685,38 @@ impl IdentitySource for TrustFile {
     }
 
     fn take_key_change(&self, change: &KeyChange) -> KeyChangeOutcome {
+        // Known, or of a key this list never trusted: no signature to
+        // check. Signatures are checked without holding the lock.
+        let ahead = |state: &TrustState| {
+            if state
+                .changes
+                .iter()
+                .any(|c| c.node == change.node && c.old == change.old && c.new == change.new)
+            {
+                return Some(KeyChangeOutcome::Known);
+            }
+            // The old key must be one this list trusted for the node at
+            // some point: listed for it, or reached by a change taken before.
+            let listed = state
+                .listed
+                .entries
+                .iter()
+                .any(|(k, id)| id.node == change.node && *k == change.old);
+            let reached = state
+                .changes
+                .iter()
+                .any(|c| c.node == change.node && c.new == change.old);
+            (!listed && !reached).then_some(KeyChangeOutcome::NotTrusted)
+        };
+        if let Some(outcome) = ahead(&self.state()) {
+            return outcome;
+        }
         if !verify_key_change(change) {
             return KeyChangeOutcome::Invalid;
         }
         let mut state = self.current.write().unwrap_or_else(|e| e.into_inner());
-        if state
-            .changes
-            .iter()
-            .any(|c| c.node == change.node && c.old == change.old && c.new == change.new)
-        {
-            return KeyChangeOutcome::Known;
-        }
-        // The old key must be one this list trusted for the node at some
-        // point: listed for it, or reached by a change taken before.
-        let listed = state
-            .listed
-            .entries
-            .iter()
-            .any(|(k, id)| id.node == change.node && *k == change.old);
-        let reached = state
-            .changes
-            .iter()
-            .any(|c| c.node == change.node && c.new == change.old);
-        if !listed && !reached {
-            return KeyChangeOutcome::NotTrusted;
+        if let Some(outcome) = ahead(&state) {
+            return outcome;
         }
         if let Err(e) = append_key_change(&self.changes_path, change) {
             tracing::warn!(error = %e, path = %self.changes_path.display(), "key change not saved");

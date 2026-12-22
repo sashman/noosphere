@@ -79,7 +79,8 @@ given its public half once. A
 <dfn title="The organisation's signed statement that a key is node N of person P or team T, until a time">certificate</dfn>
 says "key K is node N of person P (or of team T, for a service node), until
 time E", signed by that key, and a node trusts any node holding a valid
-one. Certificates travel in the link handshake and are passed on, so a node
+one. A node's own certificate travels in the link handshake; the others it
+knows go to a node once it has proved its key, and are passed on, so a node
 can check messages from nodes it never linked to; a newer certificate for
 the same node replaces the older one, which is how a key is replaced under
 sign-in. A trust list, if present, still counts, for nodes outside the

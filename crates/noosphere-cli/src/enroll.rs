@@ -881,10 +881,16 @@ async fn connect(
                 me.org_ca.display()
             )
         })?;
-    let (mut client, remote) = noosphere_node::dial_encrypted(org, me.key)
+    let wait = Duration::from_secs(30);
+    let (mut client, remote) =
+        tokio::time::timeout(wait, noosphere_node::dial_encrypted(org, me.key))
+            .await
+            .map_err(|_| anyhow::anyhow!("reaching {org}: no answer in {}s", wait.as_secs()))?
+            .map_err(|e| anyhow::anyhow!("reaching {org}: {e}"))?;
+    let info = match tokio::time::timeout(wait, client.request(Request::EnrollInfo))
         .await
-        .map_err(|e| anyhow::anyhow!("reaching {org}: {e}"))?;
-    let info = match client.request(Request::EnrollInfo).await? {
+        .map_err(|_| anyhow::anyhow!("{org}: no answer in {}s", wait.as_secs()))??
+    {
         Response::EnrollInfo { info } => *info,
         Response::Error { message, .. } => bail!("{org}: {message}"),
         other => bail!("{org}: unexpected answer {other:?}"),
