@@ -4,8 +4,8 @@
 //! over a byte stream. A transport only has to say how a client gets a
 //! stream to the node ([`Dialer`]) and how the node accepts one
 //! ([`Acceptor`]). The framing, the protocol and the request and response
-//! handling are shared, so a new transport (TCP, TLS, a cluster service)
-//! is a few dozen lines.
+//! handling are shared, so a new transport (a socket, a Noise-encrypted
+//! link, a cluster service) is a few dozen lines.
 
 pub mod lock;
 pub mod memory;

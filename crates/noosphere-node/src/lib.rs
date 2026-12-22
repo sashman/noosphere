@@ -294,15 +294,15 @@ impl NodeBuilder {
         self.take_key_changes = take;
         self
     }
-    /// This node's certificate from its organisation (`noosphere enroll`),
-    /// shown to each node it links with, so nodes that trust the
-    /// organisation's key trust this one.
     /// Appends enrollments and revocations to an audit journal; none by
     /// default.
     pub fn audit(mut self, audit: audit::Audit) -> Self {
         self.audit = audit;
         self
     }
+    /// This node's certificate from its organisation (`noosphere enroll`),
+    /// shown to each node it links with, so nodes that trust the
+    /// organisation's key trust this one.
     pub fn own_cert(mut self, cert: Option<cert::NodeCert>) -> Self {
         self.own_cert = cert;
         self
@@ -574,7 +574,6 @@ impl Node {
         NodeBuilder::default()
     }
 
-    /// The node's name among linked nodes.
     /// Resolves when a client asks the node to restart. The program that
     /// runs the node stops it and starts it again; the node itself does
     /// nothing more.
@@ -582,6 +581,7 @@ impl Node {
         self.restart.notified().await
     }
 
+    /// The node's name among linked nodes.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -738,7 +738,13 @@ impl Node {
     async fn observe(&self, participant: ParticipantId, mut body: serde_json::Value) -> Response {
         let category =
             noosphere_core::CategoryId::new(defaults::IN_FLIGHT).expect("a valid category");
-        body["observed"] = true.into();
+        let Some(obj) = body.as_object_mut() else {
+            return Response::error(
+                ErrorCode::BadRequest,
+                "an observation must be a JSON object",
+            );
+        };
+        obj.insert("observed".into(), true.into());
         if let Err(e) = check_body(&category, &body) {
             return Response::error(
                 ErrorCode::BadRequest,

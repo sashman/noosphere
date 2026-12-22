@@ -415,6 +415,6 @@ Anyone matching one entry may open the console. Empty lets nobody in.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `emails` | list of strings | `[]` | Email addresses, matched without regard to case. |
+| `emails` | list of strings | `[]` | Email addresses, matched without regard to case against the token's `email` claim, never a user name or subject. An email counts unless the provider marks it unverified (`email_verified: false`). |
 | `domains` | list of strings | `[]` | Email domains, such as `example.com`. An email counts unless the provider marks it unverified (`email_verified: false`). |
 | `groups` | list of strings | `[]` | Groups at the identity provider. |

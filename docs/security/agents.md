@@ -55,13 +55,17 @@ server's tools: `noosphere_publish_intent`, `noosphere_ask`,
 `noosphere_finding` and `noosphere_acknowledge` (an intent, an ask, a
 finding, a receipt). With `"session-sends": "ask"` (the default), the
 server itself asks you in a dialog tied to the exact message, before
-anything is sent:
+anything is sent. The dialog shows every part that goes on the mesh: the
+summary, paths, topics, progress and refs of an intent, the urgency and
+what a finding is about, and the plan, saying how much of it is shown when
+it is long (the first 1,500 characters, or 600 over A2A):
 
 - **MCP 2026-07-28 and later.** The tool call returns
   `resultType: "input_required"` with an elicitation form holding one box,
   `send`, and a `requestState`; the client asks you and calls again with
-  `inputResponses`. The state is tied to the exact message, so an answer
-  cannot approve a different one. No session is needed.
+  `inputResponses`. The state is a SHA-256 of the dialog's text and every
+  parameter of the call, so an answer cannot approve a different message,
+  even one that differs only past what the dialog shows. No session is needed.
 - **MCP 2025-11-25 and older, with forms.** The server sends
   `elicitation/create` during the call and waits for you for up to ten
   minutes. Over HTTP these clients get a session (`Mcp-Session-Id`), which

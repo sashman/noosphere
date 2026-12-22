@@ -203,8 +203,8 @@ pub enum Request {
     Certificates { certs: Vec<NodeCert> },
     /// Completes a link from another node, after `hello`. `key` is the
     /// calling node's public key and `proof` its signature over this node's
-    /// nonce; `addr` is where the calling node listens, so this node can
-    /// link back without being told about it.
+    /// nonce; `addr` is where the calling node says it listens, for logs and
+    /// journals. Nothing dials it: links are two-way, so no node dials back.
     Link {
         node: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

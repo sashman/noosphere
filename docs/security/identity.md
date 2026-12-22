@@ -132,8 +132,9 @@ console shows message text. One of two ways in:
   attaches to every request against the issuer's keys and the audience. An
   identity header on its own is never trusted.
 
-`allow` lists emails, email domains and groups; empty admits nobody. A
-domain counts only from an email the provider has not marked unverified.
+`allow` lists emails, email domains and groups; empty admits nobody. An
+email or domain matches only the token's `email` claim, never a user name,
+and only when the provider has not marked it unverified.
 The `Host` and `Origin` checks take the public address, and the console
 stays read-only. Every sign-in, refusal, page opened and sign-out goes to
 the audit journal. See [The org console](../guides/org/console.md).

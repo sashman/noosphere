@@ -4,7 +4,7 @@
 //! The provider pushes users and groups here as it does to any app it
 //! provisions. Noosphere keeps only what it needs to act on a later change:
 //! each user's id, name and whether they are active, and each group's
-//! members. It acts on four changes by signing a revocation and passing it
+//! members. It acts on three changes by signing a revocation and passing it
 //! on, so every node closes the links in seconds:
 //!
 //! - a user deactivated or deleted: every certificate of that person;

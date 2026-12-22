@@ -16,6 +16,8 @@ Four tools send a message on the person's behalf: `noosphere_publish_intent`,
 `noosphere_ask`, `noosphere_finding` and `noosphere_acknowledge`. While
 `session-sends` is `ask` (the default; see [Configuration](config.md)), each
 asks the person first, and anything but an explicit yes returns `Not sent`.
+The question shows every field the message carries, and a yes holds only for
+that exact message: a retry that changes any parameter is asked again.
 How it asks, for each kind of client, is in
 [Approval of every send](../security/agents.md#approval-of-every-send). The
 other four tools only read and need no approval.

@@ -76,7 +76,7 @@ struct Mesh {
 
 type Out = Result<String, String>;
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 struct PublishIntent {
     /// One line: what you are about to build.
     summary: String,
@@ -106,7 +106,7 @@ struct PublishIntent {
 }
 
 /// An item in a factory's own system.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 struct RefParam {
     /// What kind of item: "ticket", "git/branch", "openrig/qitem", ...
     kind: String,
@@ -141,7 +141,7 @@ struct RepliesParams {
     wait_secs: Option<u32>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 struct AskParams {
     /// The question or need, in plain words.
     question: String,
@@ -156,7 +156,7 @@ struct AskParams {
     context: Option<String>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 struct FindingParams {
     /// Participant to send the finding to: usually the one whose intent
     /// started the conversation.
@@ -183,7 +183,7 @@ struct FindingParams {
     refs: Vec<RefParam>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
 struct AcknowledgeParams {
     /// Participant whose message this answers.
     to: String,
@@ -227,9 +227,10 @@ impl Mesh {
         state: Option<String>,
         answers: Option<rmcp::model::InputResponses>,
         what: &str,
+        sent: &impl serde::Serialize,
     ) -> Result<Option<CallToolResponse>, String> {
         let asking = state.is_none();
-        let out = self.decide(ctx, state, answers, what).await;
+        let out = self.decide(ctx, state, answers, what, sent).await;
         if let Ok(project) = self.project.as_ref() {
             let sends = match self.conn().await {
                 Ok((_, _, s)) => s,
@@ -270,6 +271,7 @@ impl Mesh {
         state: Option<String>,
         answers: Option<rmcp::model::InputResponses>,
         what: &str,
+        sent: &impl serde::Serialize,
     ) -> Result<Option<CallToolResponse>, String> {
         let (_, project, sends) = self.conn().await?;
         if sends == SessionSends::Allow {
@@ -293,7 +295,7 @@ impl Mesh {
         if !modern {
             return approve(&ctx.peer, sends, what).await.map(|()| None);
         }
-        let key = approval_key(what);
+        let key = approval_key(what, sent);
         match state.as_deref() {
             None => {
                 let schema = approval_schema()?;
@@ -697,12 +699,83 @@ async fn finish(
     })
 }
 
-/// Ties an approval to the exact message it was given for.
-fn approval_key(what: &str) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    what.hash(&mut h);
-    format!("noosphere-approve-{:016x}", h.finish())
+/// Ties an approval to the exact message it was given for: every parameter
+/// of the tool call, not only the part the dialog shows, and the dialog's
+/// text too. SHA-256, so the key is the same whichever build computes it.
+fn approval_key(what: &str, sent: &impl serde::Serialize) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(what.as_bytes());
+    h.update([0]);
+    h.update(serde_json::to_vec(sent).unwrap_or_default());
+    format!("noosphere-approve-{}", hex::encode(h.finalize()))
+}
+
+/// The plan as the dialog shows it, saying so when it is cut.
+fn plan_shown(plan: &str) -> String {
+    let len = plan.chars().count();
+    if len <= PLAN_SHOWN {
+        format!("\n\nPlan:\n{plan}")
+    } else {
+        format!(
+            "\n\nPlan (first {PLAN_SHOWN} of {len} characters shown):\n{}",
+            cut(plan, PLAN_SHOWN)
+        )
+    }
+}
+
+/// How much of a plan the approval dialog shows.
+const PLAN_SHOWN: usize = 1_500;
+
+/// A line naming the items of a list, or nothing when it is empty.
+fn listed(label: &str, items: &[String]) -> String {
+    if items.is_empty() {
+        String::new()
+    } else {
+        format!("\n{label}: {}", items.join(", "))
+    }
+}
+
+fn refs_shown(refs: &[RefParam]) -> Vec<String> {
+    refs.iter()
+        .map(|r| format!("{} {}", r.kind, r.id))
+        .collect()
+}
+
+/// What the dialog shows for an intent: everything that goes on the mesh.
+fn intent_what(p: &PublishIntent) -> String {
+    format!(
+        "An intent, to everyone it concerns:\n{}{}{}{}{}{}",
+        p.summary,
+        listed("Paths", &p.paths),
+        listed("Topics", &p.topics),
+        p.progress
+            .as_deref()
+            .map(|w| format!("\nProgress: {w}"))
+            .unwrap_or_default(),
+        listed("Refs", &refs_shown(&p.refs)),
+        p.plan.as_deref().map(plan_shown).unwrap_or_default()
+    )
+}
+
+/// What the dialog shows for a finding: everything that goes on the mesh.
+fn finding_what(p: &FindingParams) -> String {
+    format!(
+        "A {} finding to {}{}:\n{}{}{}{}",
+        p.kind,
+        p.to,
+        p.urgency
+            .as_deref()
+            .map(|u| format!(" ({u})"))
+            .unwrap_or_default(),
+        p.summary,
+        p.recommendation
+            .as_deref()
+            .map(|r| format!("\n\nRecommendation: {r}"))
+            .unwrap_or_default(),
+        listed("About", &p.about),
+        listed("Refs", &refs_shown(&p.refs)),
+    )
 }
 
 const DECLINED: &str =
@@ -773,16 +846,9 @@ impl Mesh {
         ToolInputResponses(answers): ToolInputResponses,
         Parameters(p): Parameters<PublishIntent>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let what = format!(
-            "An intent, to everyone it concerns:\n{}{}",
-            p.summary,
-            p.plan
-                .as_deref()
-                .map(|pl| format!("\n\nPlan:\n{}", cut(pl, 1_500)))
-                .unwrap_or_default()
-        );
+        let what = intent_what(&p);
         finish(
-            self.gate(&ctx, state, answers, &what).await,
+            self.gate(&ctx, state, answers, &what, &p).await,
             self.send_intent(p),
         )
         .await
@@ -815,7 +881,7 @@ impl Mesh {
                 .unwrap_or_default()
         );
         finish(
-            self.gate(&ctx, state, answers, &what).await,
+            self.gate(&ctx, state, answers, &what, &p).await,
             self.send_ask(p),
         )
         .await
@@ -831,18 +897,9 @@ impl Mesh {
         ToolInputResponses(answers): ToolInputResponses,
         Parameters(p): Parameters<FindingParams>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let what = format!(
-            "A {} finding to {}:\n{}{}",
-            p.kind,
-            p.to,
-            p.summary,
-            p.recommendation
-                .as_deref()
-                .map(|r| format!("\n\nRecommendation: {r}"))
-                .unwrap_or_default()
-        );
+        let what = finding_what(&p);
         finish(
-            self.gate(&ctx, state, answers, &what).await,
+            self.gate(&ctx, state, answers, &what, &p).await,
             self.send_finding(p),
         )
         .await
@@ -874,7 +931,7 @@ impl Mesh {
                 .unwrap_or_default()
         );
         finish(
-            self.gate(&ctx, state, answers, &what).await,
+            self.gate(&ctx, state, answers, &what, &p).await,
             self.send_acknowledge(p),
         )
         .await
@@ -1251,8 +1308,6 @@ fn host_allowed(host: &str, hosts: &[String]) -> bool {
     !name.is_empty() && hosts.iter().any(|h| h.eq_ignore_ascii_case(name))
 }
 
-/// Whether the request carries `Authorization: Bearer <token>`, compared in
-/// constant time.
 /// Why a request to /mcp, /gate or /a2a is refused, if it is: a Host this
 /// server does not answer to (a page rebinding its name to this address), or
 /// a missing or wrong bearer token when one is set.
@@ -1282,6 +1337,8 @@ fn refuse(
     None
 }
 
+/// Whether the request carries `Authorization: Bearer <token>`, compared in
+/// constant time.
 fn bearer_matches(headers: &axum::http::HeaderMap, token: &str) -> bool {
     let Some(given) = headers
         .get(axum::http::header::AUTHORIZATION)
@@ -1300,6 +1357,54 @@ mod docs;
 
 #[cfg(test)]
 mod tests {
+    fn intent(paths: &[&str], plan: &str) -> super::PublishIntent {
+        serde_json::from_value(serde_json::json!({
+            "summary": "Add rate limits to the billing API",
+            "paths": paths,
+            "plan": plan,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_approval_holds_only_for_the_message_it_was_given_for() {
+        use super::{approval_key, intent_what};
+        let key = |p: &super::PublishIntent| approval_key(&intent_what(p), p);
+        let plan = "x".repeat(2_000);
+        let approved = key(&intent(&["billing/"], &plan));
+        // The same message again: the approval stands.
+        assert_eq!(key(&intent(&["billing/"], &plan)), approved);
+        // One more path: a new message.
+        assert_ne!(key(&intent(&["billing/", "auth/"], &plan)), approved);
+        // Plan text changed past what the dialog shows: a new message.
+        let later = format!("{}y", "x".repeat(1_999));
+        assert_eq!(
+            intent_what(&intent(&["billing/"], &later)),
+            intent_what(&intent(&["billing/"], &plan))
+        );
+        assert_ne!(key(&intent(&["billing/"], &later)), approved);
+    }
+
+    #[test]
+    fn the_dialog_shows_what_is_sent_and_says_when_the_plan_is_cut() {
+        let what = super::intent_what(&intent(&["billing/"], &"x".repeat(4_210)));
+        assert!(what.contains("Paths: billing/"), "{what}");
+        assert!(
+            what.contains("first 1500 of 4210 characters shown"),
+            "{what}"
+        );
+        let f: super::FindingParams = serde_json::from_value(serde_json::json!({
+            "to": "payments", "kind": "overlap", "summary": "Both add limits",
+            "urgency": "interrupt", "about": ["m1"],
+            "refs": [{"kind": "ticket", "id": "PAY-7"}],
+        }))
+        .unwrap();
+        let what = super::finding_what(&f);
+        for part in ["(interrupt)", "About: m1", "Refs: ticket PAY-7"] {
+            assert!(what.contains(part), "{part} in {what}");
+        }
+    }
+
     #[test]
     fn a_page_rebinding_its_name_to_this_address_is_refused() {
         use axum::http::{HeaderMap, HeaderValue, StatusCode, header};

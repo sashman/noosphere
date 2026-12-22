@@ -88,8 +88,10 @@ token, which is how enrollment works (see
 [Identity and access](identity.md#enrolling-a-persons-node)).
 
 A node needs no listener to be a full member: one that only dials out
-(`--peer`) is treated exactly like one that was dialled. A link carries
-requests both ways. If two nodes end up with two links (both name each
+(`--peer`) is treated exactly like one that was dialled, and nothing dials
+back the address a node advertises: peers only show it in logs and journals.
+A link carries requests both ways, and a large frame (a plan) arriving while
+the node is answering another request is read whole, never cut off. If two nodes end up with two links (both name each
 other with `--peer`, or an old connection lingers after a restart), both
 keep the one dialled by the node whose name sorts first, the newest of
 equals, and close the other quietly.

@@ -1,6 +1,6 @@
 //! Categories: the kinds of information exchanged on the mesh.
 //!
-//! The six defaults ship with every registry. Anyone can register more.
+//! The default categories ship with every registry. Anyone can register more.
 //! A participant that meets an envelope whose category it does not know
 //! still carries and stores it, and simply does not act on it.
 
@@ -72,7 +72,7 @@ impl CategoryRegistry {
         }
     }
 
-    /// A registry holding the seven default categories.
+    /// A registry holding the default categories.
     pub fn with_defaults() -> Self {
         use defaults::*;
         let mut r = Self::empty();

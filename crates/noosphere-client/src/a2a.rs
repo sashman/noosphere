@@ -124,7 +124,7 @@ pub fn card(project: &ProjectConfig, url: &str, bearer: bool) -> Value {
         "name": project.display_name(),
         "description": description,
         "version": env!("CARGO_PKG_VERSION"),
-        "documentationUrl": "https://github.com/sashman/noosphere/blob/main/docs/a2a.md",
+        "documentationUrl": "https://github.com/sashman/noosphere/blob/main/docs/guides/connect/a2a.md",
         "supportedInterfaces": [
             {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"},
             {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "0.3"},
@@ -355,18 +355,56 @@ fn describe(send: &Send) -> String {
     match send {
         Send::Intent(i) => {
             let mut s = format!("Intent: {}", i.summary);
+            listed(&mut s, "Paths", &i.paths);
+            listed(&mut s, "Topics", &i.topics);
+            if let Some(w) = &i.progress {
+                s.push_str(&format!("\nProgress: {w}"));
+            }
+            let refs: Vec<String> = i
+                .refs
+                .iter()
+                .map(|r| format!("{} {}", r.kind, r.id))
+                .collect();
+            listed(&mut s, "Refs", &refs);
             if let Some(p) = &i.plan {
-                s.push_str(&format!("\nPlan: {}", cut(p, 600)));
+                let len = p.chars().count();
+                if len <= PLAN_SHOWN {
+                    s.push_str(&format!("\nPlan: {p}"));
+                } else {
+                    s.push_str(&format!(
+                        "\nPlan (first {PLAN_SHOWN} of {len} characters shown): {}",
+                        cut(p, PLAN_SHOWN)
+                    ));
+                }
             }
             s
         }
-        Send::Finding(f) => format!("Finding ({}) to {}: {}", f.kind, f.to, f.summary),
+        Send::Finding(f) => {
+            let mut s = format!("Finding ({}) to {}: {}", f.kind, f.to, f.summary);
+            if let Some(r) = &f.recommendation {
+                s.push_str(&format!("\nRecommendation: {r}"));
+            }
+            if let Some(u) = &f.urgency {
+                s.push_str(&format!("\nUrgency: {u}"));
+            }
+            listed(&mut s, "About", &f.about);
+            s
+        }
         Send::Receipt(r) => format!("Receipt ({}) to {} for {}", r.status, r.to, r.in_reply_to),
         Send::Ask(a) => format!(
             "Ask to {}: {}",
             a.to.as_deref().unwrap_or("the mesh"),
             a.question
         ),
+    }
+}
+
+/// How much of a plan the approval question shows.
+const PLAN_SHOWN: usize = 600;
+
+fn listed(s: &mut String, label: &str, items: &[String]) {
+    if !items.is_empty() {
+        s.push_str(&format!("\n{label}: {}", items.join(", ")));
     }
 }
 

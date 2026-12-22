@@ -43,7 +43,7 @@ Built and tested with each framework's run loop and a scripted model
 ## A2A endpoint (`/a2a` on `noosphere-mcp --listen`)
 
 Built and tested with the A2A Python SDK against a scratch node, and
-across two machines in field test 13 (DESIGN.md, Pattern 6; `docs/a2a.md`).
+across two machines in field test 13 (DESIGN.md, Pattern 6; `docs/guides/connect/a2a.md`).
 Left:
 
 - [ ] A peer built on a framework's own A2A support (Google ADK, Microsoft

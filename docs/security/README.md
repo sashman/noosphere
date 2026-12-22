@@ -1,7 +1,8 @@
 # Security at a glance
 
-This section says what Noosphere protects, how, and where it stops. Every
-claim in it was checked against the code of release 0.4.0. Where something
+This section says what Noosphere protects, how, and where it stops. Its
+claims were checked line by line against the code when it was written, at
+0.4.0, and are changed with the code since, as every page is. Where something
 is not built, or is built but weaker than you might assume, the page says
 so with <strong class="st">Not built.</strong> or
 <strong class="st">Limit.</strong>, and [Known limits](limits.md) collects

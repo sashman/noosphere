@@ -94,6 +94,8 @@ pub struct ProxyLogin {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Allow {
+    /// Email addresses. Matched only against an email the provider has not
+    /// marked unverified, never against a user name or subject.
     #[serde(default)]
     pub emails: Vec<String>,
     /// Email domains, such as `acme.example`. Only verified emails count.
@@ -130,7 +132,9 @@ pub struct Who {
 impl Who {
     fn from_claims(claims: &serde_json::Value, groups_claim: &str) -> (Self, Option<String>) {
         let email = claims["email"].as_str().map(str::to_lowercase);
-        // A domain is taken only from an email the provider vouches for.
+        // `allow` takes an email or a domain only from an email the provider
+        // has not marked unverified (a missing `email_verified` counts as
+        // verified: some providers leave it out for addresses they checked).
         let verified = email
             .clone()
             .filter(|_| claims["email_verified"].as_bool() != Some(false));
@@ -148,9 +152,7 @@ impl Who {
 
 impl Allow {
     fn admits(&self, who: &Who, verified_email: Option<&str>) -> bool {
-        self.emails
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case(&who.name))
+        verified_email.is_some_and(|e| self.emails.iter().any(|a| a.eq_ignore_ascii_case(e)))
             || verified_email.is_some_and(|e| {
                 self.domains.iter().any(|d| {
                     e.rsplit_once('@')
@@ -594,4 +596,39 @@ pub fn query_value(query: &str, key: &str) -> Option<String> {
         .split('&')
         .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
         .map(decode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn admitted(allow: serde_json::Value, claims: serde_json::Value) -> bool {
+        let allow: Allow = serde_json::from_value(allow).unwrap();
+        let (who, verified) = Who::from_claims(&claims, "groups");
+        allow.admits(&who, verified.as_deref())
+    }
+
+    #[test]
+    fn allowed_emails_must_be_verified() {
+        let allow = json!({"emails": ["alice@example.com"]});
+        assert!(admitted(
+            allow.clone(),
+            json!({"email": "Alice@example.com", "email_verified": true})
+        ));
+        assert!(admitted(
+            allow.clone(),
+            json!({"email": "alice@example.com"})
+        ));
+        assert!(!admitted(
+            allow.clone(),
+            json!({"email": "alice@example.com", "email_verified": false})
+        ));
+        // A user name or subject that looks like the address is not an email.
+        assert!(!admitted(
+            allow.clone(),
+            json!({"preferred_username": "alice@example.com"})
+        ));
+        assert!(!admitted(allow, json!({"sub": "alice@example.com"})));
+    }
 }

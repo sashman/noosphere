@@ -11,6 +11,10 @@ use serde_json::Value;
 /// The A2A extension Noosphere declares on a participant's card. Its
 /// `params` name the participant (`person/node/id`) and the key of the node
 /// that signs for it.
+///
+/// The URI is an identifier, compared exactly between nodes, so it stays as
+/// first published although the page moved: the extension is described in
+/// `docs/guides/connect/a2a.md`.
 pub const A2A_EXTENSION: &str =
     "https://github.com/sashman/noosphere/blob/main/docs/a2a.md#extension-v1";
 

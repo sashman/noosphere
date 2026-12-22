@@ -180,7 +180,9 @@ from the node.
 ## Extension v1
 
 The URI `https://github.com/sashman/noosphere/blob/main/docs/a2a.md#extension-v1`
-marks a Noosphere participant's card. Its `params`:
+marks a Noosphere participant's card. It is an identifier, compared exactly,
+so it keeps the address it was first published at, although this page is
+where the extension is described. Its `params`:
 
 | Field | Meaning |
 |---|---|

@@ -729,6 +729,35 @@ async fn observed_work_feeds_the_relevance_check() {
     .await;
     assert_eq!(n, 0);
 
+    // A body that is not an object is refused, and the node goes on.
+    for body in [
+        serde_json::json!("hello"),
+        serde_json::json!([]),
+        serde_json::json!(7),
+    ] {
+        let r = fac
+            .request(Request::Observe {
+                participant: pid("fac"),
+                body: body.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                r,
+                Response::Error {
+                    code: ErrorCode::BadRequest,
+                    ..
+                }
+            ),
+            "{body}: {r:?}"
+        );
+    }
+    assert!(matches!(
+        fac.request(Request::Ping).await.unwrap(),
+        Response::Pong { .. }
+    ));
+
     // Someone who has not joined cannot be observed.
     let r = fac
         .request(Request::Observe {

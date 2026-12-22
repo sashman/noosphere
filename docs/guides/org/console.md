@@ -71,8 +71,12 @@ not in the issuer's discovery document; the built-in sign-in also takes
 ## Who may look
 
 `allow` admits anyone matching one entry: an email, an email
-domain (an email counts unless the provider marks it unverified) or a group. With
-nothing in it, nobody gets in.
+domain or a group. Emails and domains are matched only against the token's
+`email` claim, never a user name or subject, and only when the provider has not
+marked it unverified. A token with no `email_verified` claim counts as
+verified, because some providers leave it out for addresses they checked; if
+yours lets people set an email it has not checked and omits the claim, allow
+by group instead. With nothing in it, nobody gets in.
 
 ## Run it
 

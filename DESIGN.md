@@ -1,6 +1,6 @@
 # Noosphere design record
 
-Status: started 16 December 2026; a working prototype since, at version 0.4, tested in seventeen field tests.
+Status: started 16 December 2026; a working prototype since, released as it grows (the version is in [Cargo.toml](Cargo.toml)), tested in the field tests of [FIELD-TESTS.md](FIELD-TESTS.md).
 
 This file records what was decided, when, why, which alternatives were turned down, and the evidence. It does not say how Noosphere works: the [Concepts](docs/concepts/README.md) pages do (also at https://sashman.github.io/noosphere/docs/concepts/), and they are the source of truth for it. Security is in [docs/security/](docs/security/README.md), the evidence in [FIELD-TESTS.md](FIELD-TESTS.md), deferred work in [TODO.md](TODO.md) and [docs/project/roadmap.md](docs/project/roadmap.md). Where the code and this record disagree, the code wins and the record is fixed.
 
@@ -65,7 +65,7 @@ How it works: [Inside a session](docs/concepts/sessions.md), [One conversation](
 - **A stalled node never blocks a session:** hooks print nothing and exit 0 when anything is missing.
 - **An idle session is woken when something worth showing arrives** (`wake-idle-session`, on by default). Evidence: field test 4 stalled every time a reply needed someone to type.
 - **A turn the mesh started is report-only in every permission mode** until the human's next prompt (`woken-turn: full` lifts it). Why: a peer must not be able to make a session edit or run commands.
-- **The MCP server asks approval of each send itself**, in a dialog tied to the exact message (`input_required` on MCP 2026-07-28, elicitation before); `session-sends: allow` turns it off. Why: a permission mode is not approval. Evidence: field tests 4 and 5; in 4 a session in auto mode sent an ask without its human.
+- **The MCP server asks approval of each send itself**, in a dialog tied to the exact message (`input_required` on MCP 2026-07-28, elicitation before); `session-sends: allow` turns it off. The approval is keyed on a SHA-256 of every parameter sent, not on the dialog's text, and the dialog shows every field (issue #7). Why: a permission mode is not approval. Evidence: field tests 4 and 5; in 4 a session in auto mode sent an ask without its human.
 - **Four receipts: `nothing`, `accepted`, `declined`, `waiting`.** Why: they end holds early, let a person say "waiting on you", and close findings.
 - **The node and protocol are harness-independent; each harness gets an adapter described as data, with a fallback for each job it cannot do natively.** Evidence: Claude Code (all native); Codex (no plan hook: announces with the tool, woken with `codex queue`); opencode (no MCP dialog, so approval is its permission prompt, which a person can auto-approve, so the guard also refuses sends in a woken turn). Cursor, pi and ACP were researched, not tried.
 
@@ -144,7 +144,7 @@ How it works: [Across machines](docs/concepts/machines.md), [Trust and identity]
 - **Revocations are separate signed records kept as a set; certificates live at most 90 days.** Why: concurrent admins never overwrite each other, re-enrolling needs no undo, and old revocations can be let go.
 - **SCIM 2.0 revokes leavers; `noosphere cert revoke` covers the rest. The signing key can stay off the org node, behind a signing command whose output is checked.** Why: a KMS or hardware key's own tool, or `ssh` to an admin's machine, with no client per cloud.
 - **A separate audit journal.** Why: the node's journal is pruned and holds traffic; a company keeps audit records as long as its rules say, with its own log agent. Evidence: field test 17 put every access decision in one `audit.jsonl`.
-- **The org console leaves loopback only behind the organisation's sign-in; an identity header alone is never trusted, and a person's console refuses it** since it shows message text.
+- **The org console leaves loopback only behind the organisation's sign-in; an identity header alone is never trusted, and a person's console refuses it** since it shows message text. `allow.emails` and `allow.domains` match only an email the provider has not marked unverified, never a user name (issue #6).
 - Evidence: a stand-in provider with keys made at run time (`crates/noosphere-cli/src/enroll.rs`), certificate-only links in `link.rs`, and field test 17 (22 December 2026) with Dex on two machines and no trust list: a revoked person's link closed within two seconds, a SCIM deactivation cut them off within a second, and the provider needed its own settings and one release hung on a refresh grant. Not built: [roadmap](docs/project/roadmap.md#sign-in).
 
 ## Observability and the console

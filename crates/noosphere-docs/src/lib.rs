@@ -13,6 +13,9 @@
 //! - **Copies:** the categories table on the overview page matches the one in
 //!   `docs/concepts/protocol.md`; the Compose file's image tag is the
 //!   release's.
+//! - **Versions:** a sentence that says what the current release does or is
+//!   checked against ("at version 0.4", "what Noosphere 0.4.0 does not
+//!   protect") names the crates' version, so it cannot fall behind.
 //! - **Changes:** code changed since the base without any of the pages
 //!   `docs/doc-map.json` names for it (a reminder, not a rule).
 //!
@@ -61,6 +64,7 @@ pub fn check(root: &Path) -> Result<Vec<Problem>> {
     out.extend(check_chart(root)?);
     out.extend(check_status_words(root)?);
     out.extend(check_overview_categories(root)?);
+    out.extend(check_version_claims(root)?);
     out.sort();
     out.dedup();
     Ok(out)
@@ -448,19 +452,56 @@ pub const CHART: &str = "deploy/helm/noosphere";
 /// version is the crates' version, and every `NOOSPHERE_*` variable the
 /// chart or the Dockerfile sets is one the binaries read, as the generated
 /// command-line reference lists them.
+/// The version under `[workspace.package]` in `Cargo.toml`.
+fn crate_version(root: &Path) -> Result<String> {
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).context("Cargo.toml")?;
+    Ok(cargo
+        .split("[workspace.package]")
+        .nth(1)
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("version = ")))
+        .map(|v| v.trim().trim_matches('"').to_owned())
+        .unwrap_or_default())
+}
+
+/// Wording that states the current release, as against an example or a
+/// piece of history.
+const VERSION_CLAIM: &str =
+    r"(?i)\b(?:at version|checked against (?:the code of )?release|what noosphere) v?(\d+\.\d+)";
+
+/// Sentences that state the current release name the crates' version.
+pub fn check_version_claims(root: &Path) -> Result<Vec<Problem>> {
+    let version = crate_version(root)?;
+    let current: String = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    let claim = Regex::new(VERSION_CLAIM).expect("pattern");
+    let mut files = doc_pages(root);
+    files.extend(["DESIGN.md", "README.md"].map(|f| root.join(f)));
+    let mut out = Vec::new();
+    for p in files {
+        let Ok(text) = fs::read_to_string(&p) else {
+            continue;
+        };
+        for c in claim.captures_iter(&text) {
+            if c[1] != current {
+                out.push(problem(
+                    rel(root, &p),
+                    format!(
+                        "{:?} names release {}, but this is {version}; say which release without naming one, or name this one",
+                        &c[0], &c[1]
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn check_chart(root: &Path) -> Result<Vec<Problem>> {
     let mut out = Vec::new();
     let chart_file = format!("{CHART}/Chart.yaml");
     let Ok(chart) = fs::read_to_string(root.join(&chart_file)) else {
         return Ok(out);
     };
-    let cargo = fs::read_to_string(root.join("Cargo.toml")).context("Cargo.toml")?;
-    let crate_version = cargo
-        .split("[workspace.package]")
-        .nth(1)
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("version = ")))
-        .map(|v| v.trim().trim_matches('"').to_owned())
-        .unwrap_or_default();
+    let crate_version = crate_version(root)?;
     let compose_file = "deploy/compose/compose.yaml";
     if let Ok(compose) = fs::read_to_string(root.join(compose_file)) {
         let tag = Regex::new(r"NOOSPHERE_TAG:-([^}]*)\}").expect("pattern");
@@ -762,6 +803,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_claim_about_the_current_release_must_name_it() {
+        let claim = Regex::new(VERSION_CLAIM).unwrap();
+        let named = |t: &str| claim.captures(t).map(|c| c[1].to_owned());
+        assert_eq!(
+            named("what Noosphere 0.4.0 does not protect").as_deref(),
+            Some("0.4")
+        );
+        assert_eq!(
+            named("a prototype, at version 0.4, tested").as_deref(),
+            Some("0.4")
+        );
+        assert_eq!(
+            named("checked against the code of release 0.4.0").as_deref(),
+            Some("0.4")
+        );
+        // Examples and history are not claims.
+        assert_eq!(named("noosphere upgrade --version 0.6.0"), None);
+        assert_eq!(named("Files from 0.4.0 and earlier"), None);
     }
 
     #[test]

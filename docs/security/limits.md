@@ -1,6 +1,7 @@
 # Known limits
 
-This page lists, in one place, what Noosphere 0.4.0 does not protect. Each
+This page lists, in one place, what the release it ships with does not
+protect. Each
 item is one line, linked to where it is explained in full. It is marked
 <strong class="st">Limit.</strong> when it is how the shipped code behaves
 and where it stops, or <strong class="st">Not built.</strong> when the

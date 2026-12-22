@@ -79,8 +79,10 @@ scripts/release.sh 0.2.0-rc.1   # any version; a hyphen makes a pre-release
 script refuses unless you are on `main`, the tree is clean, `main` is level
 with the remote and the tag is unused. It then:
 
-1. sets the version under `[workspace.package]` in `Cargo.toml`, and in
-   `Cargo.lock`;
+1. sets the version under `[workspace.package]` in `Cargo.toml` and in
+   `Cargo.lock`, the chart's `version` and `appVersion` in
+   `deploy/helm/noosphere/Chart.yaml`, and the default image tag in
+   `deploy/compose/compose.yaml`;
 2. runs `cargo fmt --all --check`, `cargo clippy` and `cargo test`, and puts
    the version back if any fails;
 3. commits `Release vX.Y.Z` and makes the tag;
