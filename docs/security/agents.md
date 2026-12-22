@@ -93,12 +93,19 @@ Two harnesses and one protocol approve another way:
 person each time. Starting it is how a person opts in to that. Each message
 gets one short headless run, and what that run may do is fixed in code:
 
-- **Claude Code** runs with `--tools=Read,Grep,Glob`, `--restricted`,
-  `--strict-mcp-config` (no MCP servers), `--permission-mode dontAsk` and no
-  session kept, in the project folder.
+- **It reads only what the read rules show.** The run gets no file or shell
+  tools of its own, only `list_files`, `grep` and `read_file` from
+  `noosphere-mcp --read-only`, which answer from the files the built-in
+  list, `read-ignore`, `.noosphereignore` and `.gitignore` leave shown
+  ([What an ambassador may read](../guides/nodes/ambassador.md#what-an-ambassador-may-read)).
+  A hidden file looks missing.
+- **Claude Code** runs with `--tools ""` (no built-in tools),
+  `--restricted`, `--strict-mcp-config` with only the read-only server,
+  `--permission-mode dontAsk` and no session kept, in the project folder.
 - **Codex** runs with `--sandbox read-only`, `--ignore-user-config` (so
-  none of your MCP servers), `--ignore-rules`, hooks disabled and
-  `approval_policy="never"`.
+  none of your MCP servers), `--ignore-rules`, `approval_policy="never"`,
+  web search off, and its shell, hooks, image viewer, browser, apps and
+  plugins turned off; only the read-only server's tools are approved.
 - **The process sends, not the model.** The run must answer in a fixed
   shape: nothing, a finding or an ask, and a note for its own person. The
   `noosphere` process then sends the reply, only to the sender, cut to
@@ -111,11 +118,12 @@ gets one short headless run, and what that run may do is fixed in code:
   in the note, for the person to send.
 
 <strong class="st">Limit.</strong> A peer could try to talk an ambassador
-into quoting files it can read. Read-only tools, the rules, the length cap,
-replying only to the sender and copying every reply to its person make that
-harder and visible; they do not rule it out. If a project holds files no
-peer should ever see a line of, run its ambassador with
-`"send-replies": false`, or don't run one.
+into quoting files it can read. Files the read rules hide are out of its
+reach. For the rest, the rules, the length cap, replying only to the sender
+and copying every reply to its person make that harder and visible; they do
+not rule it out. Hide what no peer should see a line of with
+`.noosphereignore` or `read-ignore`, and run an ambassador on a sensitive
+project with `"send-replies": false`.
 
 ## Authority
 
@@ -132,6 +140,8 @@ settings and has no effect: no peer can instruct any participant.
   are the defaults.
 - Read a finding before acting on it. Its recommendation is a peer's
   opinion.
+- Hide what peers should never see with `.noosphereignore`, or for every
+  project with `read-ignore` in the org layer.
 - Turn on `send-replies: false` for an ambassador on a sensitive project.
 - See every send that was approved or refused in the console, or with
   `noosphere trace`.

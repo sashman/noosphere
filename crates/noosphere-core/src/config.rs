@@ -118,6 +118,8 @@ pub struct PartialConfig {
     pub wake_idle_session: Option<bool>,
     pub woken_turn: Option<WokenTurn>,
     pub share_plans: Option<SharePlans>,
+    pub read_ignore: Option<Vec<String>>,
+    pub read_gitignore: Option<bool>,
 }
 
 /// Fully resolved settings, with nothing left unset.
@@ -148,6 +150,14 @@ pub struct Config {
     pub woken_turn: WokenTurn,
     /// How much of this participant's plans leaves its machine.
     pub share_plans: SharePlans,
+    /// Paths, in `.gitignore` syntax, that the runs Noosphere starts to read
+    /// a project (the headless ambassador, a hosted factory's judge) may not
+    /// read. Every layer's patterns apply together: a layer can hide more,
+    /// never show what another hides. Patterns that show (`!`) belong in the
+    /// project's `.noosphereignore`.
+    pub read_ignore: Vec<String>,
+    /// Whether those runs also skip what git ignores.
+    pub read_gitignore: bool,
 }
 
 impl Default for Config {
@@ -171,6 +181,8 @@ impl Default for Config {
             wake_idle_session: true,
             woken_turn: WokenTurn::ReportOnly,
             share_plans: SharePlans::OnMatch,
+            read_ignore: Vec::new(),
+            read_gitignore: true,
         }
     }
 }
@@ -182,6 +194,10 @@ pub enum ConfigError {
     ThresholdOutOfRange { layer: Layer, value: f32 },
     #[error("{layer:?} layer: wait-window-secs {value} is over the limit of {max}")]
     WaitTooLong { layer: Layer, value: u32, max: u32 },
+    #[error(
+        "{layer:?} layer: read-ignore pattern {pattern:?} shows a path; settings only hide, so put it in the project's .noosphereignore"
+    )]
+    ReadIgnoreShows { layer: Layer, pattern: String },
 }
 
 /// Longest wait window accepted. Claude Code hooks time out after 600 s by
@@ -236,6 +252,17 @@ impl Layers {
                 return Err(ConfigError::ThresholdOutOfRange {
                     layer: *layer,
                     value: t,
+                });
+            }
+            if let Some(bad) = p
+                .read_ignore
+                .iter()
+                .flatten()
+                .find(|pat| pat.trim_start().starts_with('!'))
+            {
+                return Err(ConfigError::ReadIgnoreShows {
+                    layer: *layer,
+                    pattern: bad.clone(),
                 });
             }
             if let Some(w) = p.wait_window_secs
@@ -305,6 +332,17 @@ impl Layers {
         pick!(relevance_stages, "relevance-stages");
         pick!(relevance_threshold, "relevance-threshold");
         pick_opt!(relevance_hourly_budget, "relevance-hourly-budget");
+        pick!(read_gitignore, "read-gitignore");
+        // Every layer's patterns, the org's first: a layer adds to what is
+        // hidden. The origin is the most specific layer that added any.
+        let mut ignore_origin = Layer::Default;
+        for l in Layer::SUPPLIED.iter().rev() {
+            if let Some(pats) = self.supplied.get(l).and_then(|p| p.read_ignore.as_ref()) {
+                config.read_ignore.extend(pats.iter().cloned());
+                ignore_origin = *l;
+            }
+        }
+        origins.insert("read-ignore".to_owned(), ignore_origin);
 
         config.inward_channels.sort();
         config.inward_channels.dedup();
@@ -320,6 +358,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn read_ignore_adds_up_across_layers_and_never_shows() {
+        let org = PartialConfig {
+            read_ignore: Some(vec!["secrets/".into()]),
+            ..Default::default()
+        };
+        let mine = PartialConfig {
+            read_ignore: Some(vec!["notes/*.md".into()]),
+            read_gitignore: Some(false),
+            ..Default::default()
+        };
+        let r = Layers::new()
+            .with(Layer::Org, org.clone())
+            .with(Layer::Instance, mine)
+            .resolve()
+            .unwrap();
+        assert_eq!(r.config.read_ignore, vec!["secrets/", "notes/*.md"]);
+        assert!(!r.config.read_gitignore);
+        assert_eq!(r.origins["read-ignore"], Layer::Instance);
+
+        let shows = PartialConfig {
+            read_ignore: Some(vec!["!secrets/".into()]),
+            ..Default::default()
+        };
+        let err = Layers::new()
+            .with(Layer::Org, org)
+            .with(Layer::User, shows)
+            .resolve()
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::ReadIgnoreShows {
+                layer: Layer::User,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn nothing_supplied_gives_defaults() {
         let r = Layers::new().resolve().unwrap();
         assert_eq!(r.config, Config::default());
@@ -330,7 +406,7 @@ mod tests {
         assert_eq!(r.config.session_sends, SessionSends::Ask);
         assert_eq!(r.config.woken_turn, WokenTurn::ReportOnly);
         assert_eq!(r.config.share_plans, SharePlans::OnMatch);
-        assert_eq!(r.origins.len(), 13, "every setting has an origin");
+        assert_eq!(r.origins.len(), 15, "every setting has an origin");
     }
 
     #[test]

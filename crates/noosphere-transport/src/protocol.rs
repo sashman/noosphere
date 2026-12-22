@@ -450,7 +450,7 @@ pub enum Response {
         release: String,
     },
     Joined {
-        resolved: Resolved,
+        resolved: Box<Resolved>,
     },
     Left,
     Published {

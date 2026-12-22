@@ -32,10 +32,15 @@ the plan for them is in [Not built yet and open questions](../project/roadmap.md
 ## Agents and approval
 
 - <strong class="st">Limit.</strong> **An ambassador could be talked into
-  quoting files it can read.** Read-only tools, its rules, a 1,000-character
-  cap, replying only to the sender and copying every reply to its person
-  make that harder and visible, not impossible
+  quoting files it can read.** What `.noosphereignore`, `read-ignore` and the
+  built-in list hide it cannot read at all. For what they show, its rules, a
+  1,000-character cap, replying only to the sender and copying every reply
+  to its person make that harder and visible, not impossible
   ([Agents and untrusted text](agents.md#the-headless-ambassador)).
+- <strong class="st">Limit.</strong> **The read rules cover only the runs
+  Noosphere starts:** the headless ambassador and a hosted factory's judge.
+  A person's session and an OpenRig ambassador seat read with their own
+  tools.
 - <strong class="st">Limit.</strong> **The woken-turn guard fails open.**
   It is a hook; if it is removed or cannot run, the harness goes ahead.
 - <strong class="st">Limit.</strong> **opencode's approval is its own

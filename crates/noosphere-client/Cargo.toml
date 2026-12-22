@@ -19,6 +19,8 @@ sha2.workspace = true
 hex.workspace = true
 jsonwebtoken.workspace = true
 regex-lite.workspace = true
+ignore.workspace = true
+globset.workspace = true
 opentelemetry-proto.workspace = true
 prost.workspace = true
 

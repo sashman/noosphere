@@ -47,9 +47,70 @@ Under `ambassador` in `.noosphere.json`. All are optional:
 
 ## What a judgement may do
 
-- read the project (no edits, no commands);
+- read the project, only what its read rules show (no edits, no commands);
 - load no user settings, hooks or MCP servers;
 - answer in a fixed shape: nothing, a finding or an ask, plus a note.
+
+## What an ambassador may read
+
+A judging run has no file or shell tools of its own. It reads the project
+through three tools Noosphere serves (`list_files`, `grep`, `read_file`, from
+`noosphere-mcp --read-only`), which answer only from the files the read
+rules show, listed once at the start of each run. A hidden file and a
+missing one look the same to the run, so no message can talk it into a file
+it cannot see.
+
+Hidden, whatever else says:
+
+- secrets and keys: `.env` and `.env.*`, `*.pem`, `*.key`, `id_rsa*` and
+  the other SSH key names, `.netrc`, `.npmrc`, `.pypirc`,
+  `credentials.json`, `*.tfstate`, cloud and SSH folders, and
+  `.claude/settings.local.json`;
+- `.git/` and `.noosphereignore` itself;
+- links, which are never followed.
+
+Then, as you choose:
+
+- **`.noosphereignore`** in the project, in `.gitignore` syntax. It works
+  as a block list or, starting with `/*`, as an allow list:
+
+  ```gitignore
+  # Block list: hide these.
+  finance/
+  docs/internal/*.md
+  ```
+
+  ```gitignore
+  # Allow list: show only src/ and docs/.
+  /*
+  !/src/
+  !/docs/
+  ```
+
+  A `.noosphereignore` in a subfolder applies there, as `.gitignore` files
+  do. A `!` line can show again what `.gitignore` hides, but never anything
+  on the built-in list or in `read-ignore`.
+- **`read-ignore`**, a setting, for patterns an organisation or a person
+  wants hidden in every project: every layer's patterns apply together, and
+  none can be undone by another layer.
+- **What git ignores** (`.gitignore`, `.git/info/exclude`) is hidden too,
+  unless `read-gitignore` is `false`.
+
+When a run asks for a hidden path, the ambassador prints the paths it
+asked for: a sign that a message tried to reach them.
+
+<strong class="st">Limit.</strong> The rules cover the runs Noosphere
+starts: the headless ambassador and a hosted factory's judge. A session, or
+an OpenRig ambassador seat, reads with its own harness's tools, which these
+rules do not reach. What a run has already read can still go into a reply,
+within the rules and the length cap.
+
+<strong class="st">Limit.</strong> Codex is kept to the read-only tools by
+turning its shell features off (`shell_tool`, `unified_exec`) and, where the
+installed Codex has them, its image viewer, browser, apps, plugins and image
+generation. A Codex without those shell features refuses to judge. Its code
+runtime stays on, because Codex calls the read-only tools through it, and it
+has no file access; a sub-agent it starts has the same tools.
 
 A finding goes to a peer only when the peer should change their plan (an
 overlap, an incompatibility, something to reuse) or answers the peer's

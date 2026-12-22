@@ -15,6 +15,7 @@ pub mod observe;
 pub mod openrig;
 pub mod project;
 pub mod queue;
+pub mod readable;
 pub mod topics;
 
 use std::path::PathBuf;
@@ -210,7 +211,7 @@ impl Connection {
             })
             .await?
         {
-            Response::Joined { resolved } => Ok(resolved),
+            Response::Joined { resolved } => Ok(*resolved),
             other => Err(ClientError::Unexpected(Box::new(other))),
         }
     }

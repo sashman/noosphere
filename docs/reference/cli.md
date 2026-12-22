@@ -431,6 +431,10 @@ noosphere-mcp [OPTIONS]
 - `--listen <LISTEN>`: Serve Streamable HTTP on this address (path /mcp) instead of stdio. Every client that connects speaks as this project's participant.
 - `--token-file <TOKEN_FILE>`: File holding the bearer token clients must send. Required unless `--listen` is a loopback address.
 - `--allow-host <ALLOW_HOST>`: Host name clients use to reach a non-loopback `--listen`, checked against the Host header. Repeat for several.
+- `--read-only <ROOT>`: Serve only read-only file tools for this folder, answering from what its rules show: the file tools of a run Noosphere starts to read a project. Not a mesh server.
+- `--read-ignore <READ_IGNORE>`: With --read-only: a path to hide, in .gitignore syntax, besides the built-in list and the project's .noosphereignore. Repeat for several.
+- `--no-read-gitignore`: With --read-only: show what git ignores too.
+- `--hidden-log <HIDDEN_LOG>`: With --read-only: append each ask for a hidden path to this file.
 <!-- end generated: noosphere-mcp -->
 
 `noosphere-mcp` is the MCP server a session or a whole factory uses. See

@@ -29,6 +29,8 @@ use rmcp::{
 };
 use serde::Deserialize;
 
+mod read_only;
+
 #[derive(Parser)]
 #[command(name = "noosphere-mcp", version)]
 struct Args {
@@ -48,6 +50,21 @@ struct Args {
     /// against the Host header. Repeat for several.
     #[arg(long)]
     allow_host: Vec<String>,
+    /// Serve only read-only file tools for this folder, answering from what
+    /// its rules show: the file tools of a run Noosphere starts to read a
+    /// project. Not a mesh server.
+    #[arg(long, value_name = "ROOT")]
+    read_only: Option<PathBuf>,
+    /// With --read-only: a path to hide, in .gitignore syntax, besides the
+    /// built-in list and the project's .noosphereignore. Repeat for several.
+    #[arg(long, requires = "read_only")]
+    read_ignore: Vec<String>,
+    /// With --read-only: show what git ignores too.
+    #[arg(long, requires = "read_only")]
+    no_read_gitignore: bool,
+    /// With --read-only: append each ask for a hidden path to this file.
+    #[arg(long, requires = "read_only")]
+    hidden_log: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -966,6 +983,13 @@ async fn main() -> anyhow::Result<()> {
         noosphere_client::set_harness(&h);
     }
     let args = Args::parse();
+    if let Some(root) = args.read_only {
+        let rules = noosphere_client::readable::ReadRules {
+            patterns: args.read_ignore,
+            gitignore: !args.no_read_gitignore,
+        };
+        return read_only::serve(root, rules, args.hidden_log).await;
+    }
     let dir = args
         .project
         .or_else(|| std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from))

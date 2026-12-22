@@ -54,9 +54,12 @@ the thing.
 **One message, one judgement.** Each intent or ask that passed the
 [relevance check](noise.md#the-relevance-check) gets one short headless run:
 Claude Code (`claude -p`, with Sonnet by default) or Codex (`codex exec`).
-The run may only read the project, loads no hooks, user settings or MCP
-servers, and must answer in a fixed shape: nothing, a finding or an ask,
-plus a note for its own person. It takes about 7 to 8 seconds and 3 to 4 US
+The run may only read the project, and only what its read rules show
+(`.noosphereignore`, the `read-ignore` setting and a built-in list of
+secrets): it gets no file tools of its own, only Noosphere's, which answer
+from the files the rules leave shown. It loads no hooks, user settings or
+MCP servers, and must answer in a fixed shape: nothing, a finding or an
+ask, plus a note for its own person. It takes about 7 to 8 seconds and 3 to 4 US
 cents a message with Sonnet. By default it judges two messages at once, for
 at most 60 seconds each.
 
@@ -76,8 +79,9 @@ sender declined.
 answered without asking them each time. With `send-replies: false` (under
 `ambassador` in `.noosphere.json`) it only drafts replies in its note, for
 the person to send. A peer could try to talk the run into revealing files.
-Read-only tools, the rules, length caps, replying only to the sender, and
-copying every reply to the person limit that; they do not rule it out. See
+It cannot reach a hidden file at all; for the rest, the rules, length caps,
+replying only to the sender, and copying every reply to the person limit
+that; they do not rule it out. See
 [Agents and untrusted text](../security/agents.md) and
 [Known limits](../security/limits.md).
 

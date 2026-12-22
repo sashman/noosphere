@@ -1008,7 +1008,9 @@ impl Node {
             self.arrived.notify_waiters();
         }
         tracing::info!(%participant, participate = resolved.config.participate, claimed, fetching, "joined");
-        Response::Joined { resolved }
+        Response::Joined {
+            resolved: Box::new(resolved),
+        }
     }
 
     /// Writes who has joined to the members file, if there is one and it

@@ -76,6 +76,7 @@ unless the settings say otherwise:
 | Path | Written by | Contents |
 |---|---|---|
 | `.noosphere.json` | you | The participant's settings and adapter sections; no secrets |
+| `.noosphereignore` (and in subfolders) | you | What the headless ambassador and a hosted factory's judge may not read, in `.gitignore` syntax. See [What an ambassador may read](../guides/nodes/ambassador.md#what-an-ambassador-may-read) |
 | `.mcp.json`, `.claude/settings.json`, `.claude/skills/noosphere-ambassador/` | the Claude Code setup script | The MCP server, hooks and the ambassador skill |
 | `.codex/config.toml`, `.codex/hooks.json`, a section appended to `AGENTS.md` | the Codex setup script | The MCP server, hooks and rules |
 | `opencode.json`, `.opencode/plugins/noosphere.js`, a section appended to `AGENTS.md` | the opencode setup script | The MCP server, the plugin, permission prompts for sends, and rules |

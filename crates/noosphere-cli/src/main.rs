@@ -1061,10 +1061,10 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
             "drafted for the human"
         }
     );
-    let judge = std::sync::Arc::new(ambassador::AgentJudge {
-        cfg: project.ambassador.clone(),
+    let judge = std::sync::Arc::new(ambassador::AgentJudge::new(
+        project.ambassador.clone(),
         root,
-    });
+    ));
     tokio::select! {
         r = ambassador::run(project, judge) => r,
         _ = stopped()? => Ok(()),

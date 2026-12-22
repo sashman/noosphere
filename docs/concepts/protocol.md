@@ -86,6 +86,8 @@ and the most specific layer that sets a value wins:
 | `wake-idle-session` | `true` |
 | `woken-turn` | `report-only` |
 | `share-plans` | `on-match`: the plan only to machines where someone matched |
+| `read-ignore` | nothing beyond the built-in list of secrets; every layer's patterns add up |
+| `read-gitignore` | `true`: what git ignores is hidden from the ambassador too |
 
 Other defaults live with the piece they belong to: the headless ambassador
 is not running until started, and then judges with Claude Code and Sonnet,

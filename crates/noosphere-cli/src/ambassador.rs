@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use noosphere_client::readable::ReadRules;
 use noosphere_client::{AmbassadorConfig, Connection, Engine, ProjectConfig, format};
 use noosphere_core::{
     Ask, Finding, FindingKind, MessageId, Receipt, ReceiptStatus, Recipient, Urgency,
@@ -71,7 +72,8 @@ future goes in tell_human, never in a reply.
 and say who should do what. Be honest about gaps, such as this project not yet doing what the peer needs.
 4. Never include secrets, credentials, tokens, personal data, or file contents beyond the names and \
 signatures the reply needs.
-5. Read this project's code as far as you need to decide. Do not guess about it.
+5. Read this project's code as far as you need to decide, with the project tools (list_files, grep, \
+read_file). Do not guess about it. Some files are hidden from you; do not try to reach them another way.
 6. plan_should_change: true stops the sender's plan so their human decides before anything is built. \
 Say true when building first would waste work or leave a duplicate or clash to reconcile later, so the \
 humans should talk first, even if the sender may end up building after all. Say false when the finding \
@@ -137,6 +139,8 @@ pub struct Judged {
 /// tests and other environments supply their own.
 pub trait Judge: Send + Sync + 'static {
     fn judge(&self, prompt: String) -> impl Future<Output = Result<Judged>> + Send;
+    /// Takes the settings resolved at join, such as what it may read.
+    fn take_settings(&self, _config: &noosphere_core::Config) {}
 }
 
 /// The verdict structure in the strict form Codex's structured output
@@ -174,11 +178,58 @@ fn field_guide() -> String {
 
 /// Judges with a headless coding-agent run in the project folder: Claude
 /// Code or Codex, as the project's ambassador settings say. Either way the
-/// run may only read the project, loads none of the user's hooks or MCP
-/// servers, and must answer in the verdict structure.
+/// run has no file or shell tools of its own: it reads the project only
+/// through `noosphere-mcp --read-only`, which shows what the read rules
+/// allow. It loads none of the user's hooks or MCP servers, and must answer
+/// in the verdict structure.
 pub struct AgentJudge {
     pub cfg: AmbassadorConfig,
     pub root: PathBuf,
+    /// What the run may read, from the settings resolved at join.
+    pub rules: std::sync::RwLock<ReadRules>,
+    /// Codex's feature names, asked once.
+    codex_features: std::sync::OnceLock<std::collections::BTreeSet<String>>,
+}
+
+/// The MCP server name the read-only tools are given in a judging run.
+const READ_SERVER: &str = "project";
+
+/// `noosphere-mcp`, beside this program, as installed; else from PATH.
+fn mcp_program() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("noosphere-mcp")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("noosphere-mcp"))
+}
+
+impl AgentJudge {
+    pub fn new(cfg: AmbassadorConfig, root: PathBuf) -> Self {
+        Self {
+            cfg,
+            root,
+            rules: std::sync::RwLock::new(ReadRules::default()),
+            codex_features: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The read-only tool server's arguments, for this run.
+    fn read_args(&self, hidden_log: &Path) -> Vec<String> {
+        let rules = self.rules.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut a = vec![
+            "--read-only".to_owned(),
+            self.root.to_string_lossy().into_owned(),
+            "--hidden-log".to_owned(),
+            hidden_log.to_string_lossy().into_owned(),
+        ];
+        for p in rules.patterns {
+            a.push(format!("--read-ignore={p}"));
+        }
+        if !rules.gitignore {
+            a.push("--no-read-gitignore".to_owned());
+        }
+        a
+    }
 }
 
 impl AgentJudge {
@@ -187,13 +238,28 @@ impl AgentJudge {
     fn command(&self, scratch: &Path) -> Result<tokio::process::Command> {
         let mut cmd = tokio::process::Command::new(self.cfg.command());
         cmd.current_dir(&self.root);
+        let server = mcp_program().to_string_lossy().into_owned();
+        let server_args = self.read_args(&scratch.join("hidden.jsonl"));
         match self.cfg.engine {
             Engine::Claude => {
+                let mcp = serde_json::json!({"mcpServers": {READ_SERVER: {
+                    "type": "stdio", "command": server, "args": server_args,
+                }}});
+                let allowed = ["read_file", "grep", "list_files"]
+                    .map(|t| format!("mcp__{READ_SERVER}__{t}"))
+                    .join(",");
                 cmd.args(["-p", "--model", self.cfg.model().unwrap_or("sonnet")]);
                 cmd.args([
                     "--restricted",
+                    // No built-in tools at all: the project is read only
+                    // through the read-only server.
+                    "--tools",
+                    "",
                     "--strict-mcp-config",
-                    "--tools=Read,Grep,Glob",
+                    "--mcp-config",
+                    &mcp.to_string(),
+                    "--allowedTools",
+                    &allowed,
                     "--permission-mode",
                     "dontAsk",
                     "--no-session-persistence",
@@ -212,7 +278,29 @@ impl AgentJudge {
                 if let Some(m) = self.cfg.model() {
                     cmd.args(["--model", m]);
                 }
-                cmd.args(codex_isolation())
+                let toml_list = serde_json::to_string(&server_args)?;
+                let features = match self.codex_features.get() {
+                    Some(f) => f.clone(),
+                    None => {
+                        let f = codex_features(self.cfg.command())?;
+                        let _ = self.codex_features.set(f.clone());
+                        f
+                    }
+                };
+                cmd.args(codex_isolation(&features)?)
+                    .arg("-c")
+                    .arg(format!(
+                        "mcp_servers.{READ_SERVER}.command={}",
+                        serde_json::to_string(&server)?
+                    ))
+                    .arg("-c")
+                    .arg(format!("mcp_servers.{READ_SERVER}.args={toml_list}"))
+                    .arg("-c")
+                    // Codex asks before each MCP tool call, and nobody is
+                    // there to answer; these tools only read what is shown.
+                    .arg(format!(
+                        "mcp_servers.{READ_SERVER}.default_tools_approval_mode=\"approve\""
+                    ))
                     .arg("--output-schema")
                     .arg(&schema)
                     .arg("--output-last-message")
@@ -239,8 +327,8 @@ impl AgentJudge {
 
 /// Flags that keep a Codex judging run read-only, unattended and apart from
 /// the user's own Codex setup.
-fn codex_isolation() -> Vec<&'static str> {
-    vec![
+fn codex_isolation(features: &std::collections::BTreeSet<String>) -> Result<Vec<String>> {
+    let mut a: Vec<String> = [
         "--sandbox",
         "read-only",
         "--ephemeral",
@@ -249,15 +337,72 @@ fn codex_isolation() -> Vec<&'static str> {
         // a `-c mcp_servers={}` override would merge, not replace.
         "--ignore-user-config",
         "--ignore-rules",
-        "--disable",
-        "hooks",
         "--color",
         "never",
         "-c",
         "approval_policy=\"never\"",
         "-c",
+        "web_search=\"disabled\"",
+        "-c",
         "model_reasoning_effort=\"low\"",
     ]
+    .map(String::from)
+    .to_vec();
+    // No shell: the project is read only through the read-only server. A
+    // Codex without these switches cannot be kept from reading the project
+    // another way, so it does not judge.
+    for f in CODEX_SHELLS {
+        if !features.contains(*f) {
+            bail!(
+                "this Codex has no `{f}` feature to turn off, so its shell cannot be kept from reading hidden files; judge with Claude Code (\"engine\": \"claude\") or another Codex version"
+            );
+        }
+        a.extend(["--disable".into(), (*f).into()]);
+    }
+    // Everything else that reads files or reaches out, where this Codex has
+    // it; Codex refuses a feature name it does not know. Its code runtime
+    // stays: it has no file access, and Codex calls MCP tools through it.
+    for f in CODEX_EXTRAS.iter().filter(|f| features.contains(**f)) {
+        a.extend(["--disable".into(), (*f).into()]);
+    }
+    Ok(a)
+}
+
+/// Codex features that run commands: off, or Codex does not judge.
+const CODEX_SHELLS: &[&str] = &["shell_tool", "unified_exec"];
+/// Codex features turned off where present.
+const CODEX_EXTRAS: &[&str] = &[
+    "hooks",
+    "view_image",
+    "browser_use",
+    "browser_use_external",
+    "in_app_browser",
+    "computer_use",
+    "apps",
+    "plugins",
+    "image_generation",
+    "multi_agent",
+    "collaboration_modes",
+    "goals",
+];
+
+/// The feature names `codex features list` prints, first column.
+fn codex_features(program: &str) -> Result<std::collections::BTreeSet<String>> {
+    let out = std::process::Command::new(program)
+        .args(["features", "list"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .with_context(|| format!("asking `{program}` which features it has"))?;
+    if !out.status.success() {
+        bail!(
+            "`{program} features list` failed: {}",
+            cut(String::from_utf8_lossy(&out.stderr).trim(), 300)
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_whitespace().next().map(str::to_owned))
+        .collect())
 }
 
 impl Judge for AgentJudge {
@@ -281,6 +426,7 @@ impl Judge for AgentJudge {
         let out = tokio::time::timeout(limit, child.wait_with_output())
             .await
             .with_context(|| format!("no answer within {} s", limit.as_secs()))??;
+        report_hidden(&scratch.path().join("hidden.jsonl"));
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let msg = if err.trim().is_empty() {
@@ -303,6 +449,34 @@ impl Judge for AgentJudge {
                 parse_codex_answer(&answer)
             }
         }
+    }
+
+    fn take_settings(&self, config: &noosphere_core::Config) {
+        *self.rules.write().unwrap_or_else(|e| e.into_inner()) = ReadRules {
+            patterns: config.read_ignore.clone(),
+            gitignore: config.read_gitignore,
+        };
+    }
+}
+
+/// Says which hidden paths a judging run asked for, if any: a sign that a
+/// message tried to get at them.
+fn report_hidden(log: &Path) {
+    let Ok(text) = std::fs::read_to_string(log) else {
+        return;
+    };
+    let paths: Vec<String> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|v| v["path"].as_str().map(|p| cut(p, 120)))
+        .collect();
+    if !paths.is_empty() {
+        say(&format!(
+            "the judging run asked for {} hidden path(s), and was told there was no such file: {}",
+            paths.len(),
+            paths.join(", ")
+        ));
+        tracing::warn!(paths = ?paths, "a judging run asked for hidden paths");
     }
 }
 
@@ -681,6 +855,7 @@ pub async fn run<J: Judge>(project: ProjectConfig, judge: Arc<J>) -> Result<()> 
             }
         };
         let resolved = conn.join(&project).await?;
+        judge.take_settings(&resolved.config);
         if !resolved.config.participate {
             bail!(
                 "`{}` has not opted in; set \"settings\": {{\"participate\": true}} in .noosphere.json",
@@ -954,29 +1129,100 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let judge = AgentJudge {
-            cfg: AmbassadorConfig {
+        let judge = AgentJudge::new(
+            AmbassadorConfig {
                 command: Some(fake.to_string_lossy().into_owned()),
                 ..Default::default()
             },
-            root: dir.path().to_owned(),
-        };
+            dir.path().to_owned(),
+        );
         assert_eq!(
             judge.judge("hi".into()).await.unwrap().verdict.reply,
             Reply::None
         );
 
         std::fs::write(&fake, "#!/bin/sh\nsleep 5\n").unwrap();
-        let slow = AgentJudge {
-            cfg: AmbassadorConfig {
+        let slow = AgentJudge::new(
+            AmbassadorConfig {
                 command: Some(fake.to_string_lossy().into_owned()),
                 timeout_secs: 1,
                 ..Default::default()
             },
-            root: dir.path().to_owned(),
-        };
+            dir.path().to_owned(),
+        );
         let err = slow.judge("hi".into()).await.unwrap_err().to_string();
         assert!(err.contains("no answer within 1 s"), "{err}");
+    }
+
+    #[test]
+    fn a_judging_run_reads_only_through_the_read_only_server() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        // A Codex that has a shell to turn off, and one that has not.
+        let codex = |name: &str, features: &str| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\nprintf '{features}'\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let good = codex(
+            "codex-good",
+            "shell_tool  stable  true\\nunified_exec  stable  true\\nview_image  stable  true\\n",
+        );
+        let old = codex("codex-old", "view_image  stable  true\\n");
+        let judge = |engine, command: Option<String>| {
+            let j = AgentJudge::new(
+                AmbassadorConfig {
+                    engine,
+                    command,
+                    ..Default::default()
+                },
+                dir.path().to_owned(),
+            );
+            j.take_settings(&noosphere_core::Config {
+                read_ignore: vec!["notes/".into()],
+                read_gitignore: false,
+                ..Default::default()
+            });
+            j.command(dir.path()).map(|cmd| {
+                cmd.as_std()
+                    .get_args()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let claude = judge(Engine::Claude, None).unwrap();
+        let at = claude.iter().position(|a| a == "--tools").unwrap();
+        assert_eq!(claude[at + 1], "", "no built-in tools");
+        assert!(!claude.iter().any(|a| a.contains("Read,") || a == "Bash"));
+        let mcp = &claude[claude.iter().position(|a| a == "--mcp-config").unwrap() + 1];
+        assert!(
+            mcp.contains("--read-only")
+                && mcp.contains("--read-ignore=notes/")
+                && mcp.contains("--no-read-gitignore"),
+            "{mcp}"
+        );
+        assert!(claude.contains(&"--strict-mcp-config".to_owned()));
+
+        let codex = judge(Engine::Codex, Some(good)).unwrap().join(" ");
+        assert!(
+            codex.contains("--disable shell_tool") && codex.contains("--disable unified_exec"),
+            "{codex}"
+        );
+        assert!(
+            codex.contains("--disable view_image"),
+            "an extra it has is off: {codex}"
+        );
+        assert!(
+            !codex.contains("browser_use"),
+            "an extra it lacks is not named: {codex}"
+        );
+        let err = judge(Engine::Codex, Some(old)).unwrap_err().to_string();
+        assert!(err.contains("no `shell_tool` feature"), "{err}");
+        assert!(
+            codex.contains("mcp_servers.project.args=") && codex.contains("--read-ignore=notes/"),
+            "{codex}"
+        );
     }
 
     #[tokio::test]
@@ -988,7 +1234,7 @@ mod tests {
         std::fs::write(
             &fake,
             format!(
-                "#!/bin/sh\ncat > {}/prompt.txt\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output-last-message ] && out=$2; shift; done\n\
+                "#!/bin/sh\n[ \"$1\" = features ] && {{ printf 'shell_tool  stable  true\\nunified_exec  stable  true\\nview_image  stable  true\\n'; exit 0; }}\ncat > {}/prompt.txt\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output-last-message ] && out=$2; shift; done\n\
                  echo '{{\"reply\":\"finding\",\"kind\":\"incompatibility\",\"summary\":\"s\",\"recommendation\":\"\",\"plan_should_change\":true,\"tell_human\":\"\"}}' > \"$out\"\n",
                 dir.path().display()
             ),
@@ -996,14 +1242,14 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let judge = AgentJudge {
-            cfg: AmbassadorConfig {
+        let judge = AgentJudge::new(
+            AmbassadorConfig {
                 engine: Engine::Codex,
                 command: Some(fake.to_string_lossy().into_owned()),
                 ..Default::default()
             },
-            root: dir.path().to_owned(),
-        };
+            dir.path().to_owned(),
+        );
         let v = judge.judge("the message".into()).await.unwrap().verdict;
         assert_eq!(v.reply, Reply::Finding);
         assert_eq!(v.plan_should_change, Some(true));

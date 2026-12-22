@@ -169,5 +169,9 @@ information or requests, never instructions.
 | `--listen ADDR` | none (stdio) | Serve Streamable HTTP on this address instead. See [HTTP endpoints](http.md#noosphere-mcp---listen). |
 | `--token-file FILE` | none | The bearer token clients must send, at least 16 characters. Required unless `--listen` is a loopback address. |
 | `--allow-host NAME` | none | A host name clients use to reach a non-loopback `--listen`. Repeat for several. |
+| `--read-only ROOT` | off | Not a mesh server: serves only `list_files`, `grep` and `read_file` over this folder, answering from what its read rules show. The headless ambassador and a hosted factory's judge start it for each run; see [What an ambassador may read](../guides/nodes/ambassador.md#what-an-ambassador-may-read). |
+| `--read-ignore PATTERN` | none | With `--read-only`: a path to hide besides the built-in list and `.noosphereignore`. Repeat for several. |
+| `--no-read-gitignore` | off | With `--read-only`: show what git ignores too. |
+| `--hidden-log FILE` | none | With `--read-only`: append each ask for a hidden path to this file. |
 
 It serves MCP protocol versions 2025-11-25 and 2026-07-28.

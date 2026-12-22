@@ -153,8 +153,11 @@ such intent and ask itself, as a headless ambassador would
 - What it judges against: the pieces of work the adapter has announced and
   not withdrawn, newest first (`work-items`, default 20): each one's
   summary, repository, paths and link. With `root`, a checkout of the
-  repository, the judge may also read the code; without it, it judges from
-  the work alone.
+  repository, the judge may also read the code, only what its read rules
+  show (the checkout's `.noosphereignore`, `read-ignore` and a built-in list
+  of secrets; see
+  [What an ambassador may read](../nodes/ambassador.md#what-an-ambassador-may-read));
+  without it, it judges from the work alone.
 - How it judges: one headless run per message with the `ambassador`
   section's engine, model and timeout (Claude Code and Sonnet by default),
   read-only and with no user hooks or MCP servers. Text from issues and

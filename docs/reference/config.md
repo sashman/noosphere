@@ -54,6 +54,8 @@ Any layer may set any of these.
 | `relevance-stages` | list of `rules`, `structure`, `keywords`, `embeddings`, `model-triage` | `["rules", "structure", "keywords"]` | Which relevance checks run before delivery, cheapest first. |
 | `relevance-threshold` | number, `0` to `1` | `0.25` | Score a message needs to be delivered here. |
 | `relevance-hourly-budget` | integer | none | Most relevance-checked messages delivered per hour. Unset: no cap. |
+| `read-ignore` | list of patterns | `[]` | Paths the headless ambassador and a hosted factory's judge may not read, in `.gitignore` syntax, besides the built-in list and the project's `.noosphereignore`. Every layer's patterns apply together: a layer can hide more, never show what another hides, so a pattern starting with `!` is an error here. See [What an ambassador may read](../guides/nodes/ambassador.md#what-an-ambassador-may-read). |
+| `read-gitignore` | boolean | `true` | Whether those runs also skip what git ignores. |
 
 <strong class="st">Not built.</strong> The `embeddings` and `model-triage`
 relevance stages are accepted and ignored.
@@ -72,11 +74,13 @@ Given to the node with `noosphere node --org org.json`:
 {
   "wait-window-secs": 30,
   "relevance-hourly-budget": 40,
-  "share-plans": "on-match"
+  "share-plans": "on-match",
+  "read-ignore": ["customers/", "*.sql.gz"]
 }
 ```
 
-A person or a project can still override any of these.
+A person or a project can still override any of these, except that
+`read-ignore` only adds: what the org hides stays hidden.
 
 ## `.noosphere.json`
 

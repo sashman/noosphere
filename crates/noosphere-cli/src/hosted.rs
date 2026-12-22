@@ -181,10 +181,10 @@ fn judge_for(system: &str, project: &ProjectConfig, dir: &Path) -> Option<Arc<Ag
             .map(|r| format!(", reading {}", r.display()))
             .unwrap_or_default()
     );
-    Some(Arc::new(AgentJudge {
+    Some(Arc::new(AgentJudge::new(
         cfg,
-        root: j.root.clone().unwrap_or_else(|| dir.to_path_buf()),
-    }))
+        j.root.clone().unwrap_or_else(|| dir.to_path_buf()),
+    )))
 }
 
 /// Judges at the front door if there is a judge; otherwise never returns.

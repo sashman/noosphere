@@ -333,10 +333,13 @@ impl<Q: WorkQueue> Factory<Q> {
                     continue;
                 }
             };
-            if let Err(e) = conn.join(&project).await {
-                self.log(format!("judge: could not join: {e}"));
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                continue;
+            match conn.join(&project).await {
+                Ok(resolved) => judge.take_settings(&resolved.config),
+                Err(e) => {
+                    self.log(format!("judge: could not join: {e}"));
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    continue;
+                }
             }
             loop {
                 let items = match conn.inbox_at(Seat::Ambassador, 30_000, None).await {
