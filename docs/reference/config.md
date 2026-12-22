@@ -327,7 +327,7 @@ file's folder. See [Sign-in and enrollment](../guides/org/sign-in.md).
 | `jwks-uri` | URL | from the provider's discovery document | Where the provider publishes its keys. |
 | `services` | list of objects | `[]` | Rules for service nodes that enroll with a workload token. See below. |
 | `scim` | object | none | A SCIM 2.0 endpoint the provider pushes users and groups to. See below. |
-| `audit` | path or `off` | `audit.jsonl` | The audit journal. `off` keeps none. |
+| `audit` | path or `off` | `audit.jsonl` | The audit journal, relative to the node's `--state-dir` if given, else to this file's folder. `off` keeps none. |
 
 ### `signer`
 
@@ -362,7 +362,7 @@ See [Revoke access](../guides/org/revoke.md).
 |---|---|---|---|
 | `listen` | host:port | required | Where to listen. Put it behind the organisation's TLS proxy; the provider needs HTTPS. |
 | `token-file` | path | required | A file holding the bearer token the provider sends. |
-| `state-file` | path | `scim-state.json` next to the settings | Where users and groups are kept between restarts. |
+| `state-file` | path | `scim-state.json` in `--state-dir`, else next to the settings | Where users and groups are kept between restarts; a relative path is taken from the same folder. |
 
 ## Console sign-in settings
 

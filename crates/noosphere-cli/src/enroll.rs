@@ -70,8 +70,8 @@ pub struct EnrollConfig {
     #[serde(default)]
     pub scim: Option<crate::scim::ScimConfig>,
     /// The audit journal: every enrollment, renewal and revocation, one
-    /// JSON line each, never pruned. Relative to the settings file's
-    /// folder; `off` keeps none.
+    /// JSON line each, never pruned. Relative to the node's `--state-dir`
+    /// if given, else to the settings file's folder; `off` keeps none.
     #[serde(default = "default_audit")]
     pub audit: String,
 }
@@ -81,8 +81,9 @@ fn default_audit() -> String {
 }
 
 impl EnrollConfig {
-    /// Where the audit journal goes, if anywhere: `dir` is the settings
-    /// file's folder.
+    /// Where the audit journal goes, if anywhere: `dir` is the node's state
+    /// folder, which is the settings file's folder unless `--state-dir`
+    /// says otherwise.
     pub fn audit_path(&self, dir: &Path) -> Option<PathBuf> {
         (self.audit != "off").then(|| dir.join(&self.audit))
     }

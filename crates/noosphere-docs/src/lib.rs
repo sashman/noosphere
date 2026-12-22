@@ -55,6 +55,7 @@ pub fn check(root: &Path) -> Result<Vec<Problem>> {
     out.extend(check_links(root)?);
     out.extend(check_config(root)?);
     out.extend(check_tokens(root)?);
+    out.extend(check_chart(root)?);
     out.extend(check_status_words(root)?);
     out.sort();
     out.dedup();
@@ -431,6 +432,69 @@ pub fn check_tokens(root: &Path) -> Result<Vec<Problem>> {
                         .join("; ")
                 ),
             ));
+        }
+    }
+    Ok(out)
+}
+
+/// The Helm chart.
+pub const CHART: &str = "deploy/helm/noosphere";
+
+/// The Helm chart and the image are released with the binaries: the chart's
+/// version is the crates' version, and every `NOOSPHERE_*` variable the
+/// chart or the Dockerfile sets is one the binaries read, as the generated
+/// command-line reference lists them.
+pub fn check_chart(root: &Path) -> Result<Vec<Problem>> {
+    let mut out = Vec::new();
+    let chart_file = format!("{CHART}/Chart.yaml");
+    let Ok(chart) = fs::read_to_string(root.join(&chart_file)) else {
+        return Ok(out);
+    };
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).context("Cargo.toml")?;
+    let crate_version = cargo
+        .split("[workspace.package]")
+        .nth(1)
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("version = ")))
+        .map(|v| v.trim().trim_matches('"').to_owned())
+        .unwrap_or_default();
+    for key in ["version: ", "appVersion: "] {
+        let have = chart
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(|v| v.trim().trim_matches('"'))
+            .unwrap_or_default();
+        if have != crate_version {
+            out.push(problem(
+                &chart_file,
+                format!(
+                    "{}{have} differs from the crates' version {crate_version}; scripts/release.sh sets both",
+                    key.trim_end_matches(' ')
+                ),
+            ));
+        }
+    }
+    let reference = fs::read_to_string(root.join("docs/reference/cli.md")).unwrap_or_default();
+    let env = regex_lite::Regex::new(r"\bNOOSPHERE_[A-Z_]+\b").expect("pattern");
+    let known: BTreeSet<&str> = env.find_iter(&reference).map(|m| m.as_str()).collect();
+    let mut sources = vec![root.join("deploy/container/Dockerfile")];
+    if let Ok(dir) = fs::read_dir(root.join(CHART).join("templates")) {
+        let mut files: Vec<_> = dir.flatten().map(|e| e.path()).collect();
+        files.sort();
+        sources.extend(files);
+    }
+    for file in sources {
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let mut seen = BTreeSet::new();
+        for m in env.find_iter(&text) {
+            let name = m.as_str();
+            if seen.insert(name) && !known.contains(name) {
+                out.push(problem(
+                    rel(root, &file),
+                    format!("sets {name}, which no flag of noosphere or noosphere-mcp reads (docs/reference/cli.md)"),
+                ));
+            }
         }
     }
     Ok(out)

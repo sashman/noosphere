@@ -1,0 +1,5 @@
+# Only the binaries the release workflow unpacks, and the empty state
+# folder, go into the image.
+*
+!bin/
+!deploy/container/state/

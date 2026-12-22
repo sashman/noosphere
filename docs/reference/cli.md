@@ -58,29 +58,32 @@ Runs the node in the foreground.
 noosphere node [OPTIONS]
 ```
 
-- `--org <ORG>`: JSON file with the organisation layer of settings.
-- `--name <NAME>`: This node's name among linked nodes. Defaults to the host name.
-- `--listen <LISTEN>`: Where to listen for links from other nodes, as host:port. Use an address only trusted machines reach, such as a Tailscale address.
-- `--advertise <ADVERTISE>`: Where other nodes can reach the link listener, if not --listen. Shown in their logs and journals; they do not dial it.
-- `--peer <PEERS>`: A node to link to, as host:port. Repeat for more. Links are encrypted and carry requests both ways, so a node that cannot be reached (no --listen) is still a full member through its --peer.
-- `--person <PERSON>`: The person this node belongs to. Its participants are known on other machines as person/node/participant. Defaults to $USER.
-- `--key-file <KEY_FILE>`: This node's key pair, made on first use. Defaults to ~/.config/noosphere/node-key.
-- `--trust <TRUST>`: The trusted nodes: one `<public key> <person> <node name>` per line, as `noosphere identity` prints them. Required with --listen or --peer. Defaults to ~/.config/noosphere/trusted-nodes.
-- `--reload-trust-every <RELOAD_TRUST_EVERY>`: How often to read the trust list again, in seconds, so adding, replacing or removing a node's line takes effect without a restart: links whose key is no longer listed close at once. 0 reads it only at start. Default `5`.
-- `--take-key-changes <TAKE_KEY_CHANGES>`: Take another node's new key when it is signed by the key trusted for it now (`noosphere identity --rotate` on that node). Kept next to the trust list, in `<trust list>.changes`. Off, a new key must be put in the trust list by hand. One of `on`, `off`. Default `on`.
-- `--trust-source <TRUST_SOURCE>`: Where trust comes from. `file`: the trust list names every trusted key. `idp`: a node is trusted while it holds a certificate signed by the organisation's key (`--org-ca`), issued at sign-in (`noosphere enroll`) or by `noosphere cert issue`; a trust list, if present, still counts and comes first. One of `file`, `idp`. Default `file`.
-- `--org-ca <ORG_CA>`: The organisation's signing keys, one public key per line, for `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca.
-- `--cert <CERT>`: This node's certificate, for `--trust-source idp`. Defaults to next to the key, as node-key.cert.
-- `--revocations <REVOCATIONS>`: Revocations to take and pass on, as `noosphere cert revoke` writes them, read again at each trust reload. For the org node.
-- `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only.
-- `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here.
-- `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`.
-- `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`.
-- `--journal <JOURNAL>`: Keep a journal of what happens around each message: who was checked and how they scored, what was passed on, fetched and collected. No message text goes in it. Kept next to the node key. One of `on`, `off`. Default `on`.
-- `--journal-days <JOURNAL_DAYS>`: How many days the journal keeps. Default `7`.
-- `--report <REPORT>`: What this node tells an org node it is linked to, from its journal: `counts` (no message ids, no text), `conversations` (and a line per plan with its id and how it ended) or `off`. One of `off`, `counts`, `conversations`. Default `counts`.
-- `--report-every <REPORT_EVERY>`: Seconds between reports. Default `900`.
-- `--remember-participants <REMEMBER_PARTICIPANTS>`: Remember who has joined, next to the node key, so after a restart they are on the mesh again without each running `noosphere join`. `noosphere leave` takes a project off. One of `on`, `off`. Default `on`.
+- `--org <ORG>`: JSON file with the organisation layer of settings. Also `$NOOSPHERE_ORG`.
+- `--health <HEALTH>`: Serve health checks over HTTP on this address, as host:port: `/livez` answers while the process runs, `/readyz` once the node listens. For Kubernetes probes. Off unless given. Also `$NOOSPHERE_HEALTH`.
+- `--log-format <LOG_FORMAT>`: How the node logs, to stderr: `text`, or `json` (one object a line) for a log collector. One of `text`, `json`. Default `text`. Also `$NOOSPHERE_LOG_FORMAT`.
+- `--name <NAME>`: This node's name among linked nodes. Defaults to the host name. Also `$NOOSPHERE_NAME`.
+- `--listen <LISTEN>`: Where to listen for links from other nodes, as host:port. Use an address only trusted machines reach, such as a Tailscale address. Also `$NOOSPHERE_LISTEN`.
+- `--advertise <ADVERTISE>`: Where other nodes can reach the link listener, if not --listen. Shown in their logs and journals; they do not dial it. Also `$NOOSPHERE_ADVERTISE`.
+- `--peer <PEERS>`: A node to link to, as host:port. Repeat for more. Links are encrypted and carry requests both ways, so a node that cannot be reached (no --listen) is still a full member through its --peer. Also `$NOOSPHERE_PEERS`.
+- `--person <PERSON>`: The person this node belongs to. Its participants are known on other machines as person/node/participant. Defaults to $USER. Also `$NOOSPHERE_PERSON`.
+- `--key-file <KEY_FILE>`: This node's key pair, made on first use. Defaults to ~/.config/noosphere/node-key. Also `$NOOSPHERE_KEY_FILE`.
+- `--state-dir <STATE_DIR>`: Where the node keeps what it writes: the message store, journal, relay log, cursors, certificates, key changes, remembered participants, and on an org node the audit journal and SCIM state. Defaults to next to the key, so the key can be read-only (a Kubernetes Secret) and this a volume. Also `$NOOSPHERE_STATE_DIR`.
+- `--trust <TRUST>`: The trusted nodes: one `<public key> <person> <node name>` per line, as `noosphere identity` prints them. Required with --listen or --peer. Defaults to ~/.config/noosphere/trusted-nodes. Also `$NOOSPHERE_TRUST`.
+- `--reload-trust-every <RELOAD_TRUST_EVERY>`: How often to read the trust list again, in seconds, so adding, replacing or removing a node's line takes effect without a restart: links whose key is no longer listed close at once. 0 reads it only at start. Default `5`. Also `$NOOSPHERE_RELOAD_TRUST_EVERY`.
+- `--take-key-changes <TAKE_KEY_CHANGES>`: Take another node's new key when it is signed by the key trusted for it now (`noosphere identity --rotate` on that node). Kept next to the trust list, in `<trust list>.changes`. Off, a new key must be put in the trust list by hand. One of `on`, `off`. Default `on`. Also `$NOOSPHERE_TAKE_KEY_CHANGES`.
+- `--trust-source <TRUST_SOURCE>`: Where trust comes from. `file`: the trust list names every trusted key. `idp`: a node is trusted while it holds a certificate signed by the organisation's key (`--org-ca`), issued at sign-in (`noosphere enroll`) or by `noosphere cert issue`; a trust list, if present, still counts and comes first. One of `file`, `idp`. Default `file`. Also `$NOOSPHERE_TRUST_SOURCE`.
+- `--org-ca <ORG_CA>`: The organisation's signing keys, one public key per line, for `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca. Also `$NOOSPHERE_ORG_CA`.
+- `--cert <CERT>`: This node's certificate, for `--trust-source idp`. Defaults to next to the key, as node-key.cert. Also `$NOOSPHERE_CERT`.
+- `--revocations <REVOCATIONS>`: Revocations to take and pass on, as `noosphere cert revoke` writes them, read again at each trust reload. For the org node. Also `$NOOSPHERE_REVOCATIONS`.
+- `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only. Also `$NOOSPHERE_ENROLL`.
+- `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here. Also `$NOOSPHERE_HUB`.
+- `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`. Also `$NOOSPHERE_HOLD_HOURS`.
+- `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`. Also `$NOOSPHERE_LOG_MAX`.
+- `--journal <JOURNAL>`: Keep a journal of what happens around each message: who was checked and how they scored, what was passed on, fetched and collected. No message text goes in it. Kept next to the node key. One of `on`, `off`. Default `on`. Also `$NOOSPHERE_JOURNAL`.
+- `--journal-days <JOURNAL_DAYS>`: How many days the journal keeps. Default `7`. Also `$NOOSPHERE_JOURNAL_DAYS`.
+- `--report <REPORT>`: What this node tells an org node it is linked to, from its journal: `counts` (no message ids, no text), `conversations` (and a line per plan with its id and how it ended) or `off`. One of `off`, `counts`, `conversations`. Default `counts`. Also `$NOOSPHERE_REPORT`.
+- `--report-every <REPORT_EVERY>`: Seconds between reports. Default `900`. Also `$NOOSPHERE_REPORT_EVERY`.
+- `--remember-participants <REMEMBER_PARTICIPANTS>`: Remember who has joined, next to the node key, so after a restart they are on the mesh again without each running `noosphere join`. `noosphere leave` takes a project off. One of `on`, `off`. Default `on`. Also `$NOOSPHERE_REMEMBER_PARTICIPANTS`.
 
 ## `noosphere identity`
 
@@ -90,23 +93,24 @@ Prints this node's line for other nodes' trust lists, making its key pair if it 
 noosphere identity [OPTIONS]
 ```
 
-- `--name <NAME>`: This node's name among linked nodes. Defaults to the host name.
-- `--listen <LISTEN>`: Where to listen for links from other nodes, as host:port. Use an address only trusted machines reach, such as a Tailscale address.
-- `--advertise <ADVERTISE>`: Where other nodes can reach the link listener, if not --listen. Shown in their logs and journals; they do not dial it.
-- `--peer <PEERS>`: A node to link to, as host:port. Repeat for more. Links are encrypted and carry requests both ways, so a node that cannot be reached (no --listen) is still a full member through its --peer.
-- `--person <PERSON>`: The person this node belongs to. Its participants are known on other machines as person/node/participant. Defaults to $USER.
-- `--key-file <KEY_FILE>`: This node's key pair, made on first use. Defaults to ~/.config/noosphere/node-key.
-- `--trust <TRUST>`: The trusted nodes: one `<public key> <person> <node name>` per line, as `noosphere identity` prints them. Required with --listen or --peer. Defaults to ~/.config/noosphere/trusted-nodes.
-- `--reload-trust-every <RELOAD_TRUST_EVERY>`: How often to read the trust list again, in seconds, so adding, replacing or removing a node's line takes effect without a restart: links whose key is no longer listed close at once. 0 reads it only at start. Default `5`.
-- `--take-key-changes <TAKE_KEY_CHANGES>`: Take another node's new key when it is signed by the key trusted for it now (`noosphere identity --rotate` on that node). Kept next to the trust list, in `<trust list>.changes`. Off, a new key must be put in the trust list by hand. One of `on`, `off`. Default `on`.
-- `--trust-source <TRUST_SOURCE>`: Where trust comes from. `file`: the trust list names every trusted key. `idp`: a node is trusted while it holds a certificate signed by the organisation's key (`--org-ca`), issued at sign-in (`noosphere enroll`) or by `noosphere cert issue`; a trust list, if present, still counts and comes first. One of `file`, `idp`. Default `file`.
-- `--org-ca <ORG_CA>`: The organisation's signing keys, one public key per line, for `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca.
-- `--cert <CERT>`: This node's certificate, for `--trust-source idp`. Defaults to next to the key, as node-key.cert.
-- `--revocations <REVOCATIONS>`: Revocations to take and pass on, as `noosphere cert revoke` writes them, read again at each trust reload. For the org node.
-- `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only.
-- `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here.
-- `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`.
-- `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`.
+- `--name <NAME>`: This node's name among linked nodes. Defaults to the host name. Also `$NOOSPHERE_NAME`.
+- `--listen <LISTEN>`: Where to listen for links from other nodes, as host:port. Use an address only trusted machines reach, such as a Tailscale address. Also `$NOOSPHERE_LISTEN`.
+- `--advertise <ADVERTISE>`: Where other nodes can reach the link listener, if not --listen. Shown in their logs and journals; they do not dial it. Also `$NOOSPHERE_ADVERTISE`.
+- `--peer <PEERS>`: A node to link to, as host:port. Repeat for more. Links are encrypted and carry requests both ways, so a node that cannot be reached (no --listen) is still a full member through its --peer. Also `$NOOSPHERE_PEERS`.
+- `--person <PERSON>`: The person this node belongs to. Its participants are known on other machines as person/node/participant. Defaults to $USER. Also `$NOOSPHERE_PERSON`.
+- `--key-file <KEY_FILE>`: This node's key pair, made on first use. Defaults to ~/.config/noosphere/node-key. Also `$NOOSPHERE_KEY_FILE`.
+- `--state-dir <STATE_DIR>`: Where the node keeps what it writes: the message store, journal, relay log, cursors, certificates, key changes, remembered participants, and on an org node the audit journal and SCIM state. Defaults to next to the key, so the key can be read-only (a Kubernetes Secret) and this a volume. Also `$NOOSPHERE_STATE_DIR`.
+- `--trust <TRUST>`: The trusted nodes: one `<public key> <person> <node name>` per line, as `noosphere identity` prints them. Required with --listen or --peer. Defaults to ~/.config/noosphere/trusted-nodes. Also `$NOOSPHERE_TRUST`.
+- `--reload-trust-every <RELOAD_TRUST_EVERY>`: How often to read the trust list again, in seconds, so adding, replacing or removing a node's line takes effect without a restart: links whose key is no longer listed close at once. 0 reads it only at start. Default `5`. Also `$NOOSPHERE_RELOAD_TRUST_EVERY`.
+- `--take-key-changes <TAKE_KEY_CHANGES>`: Take another node's new key when it is signed by the key trusted for it now (`noosphere identity --rotate` on that node). Kept next to the trust list, in `<trust list>.changes`. Off, a new key must be put in the trust list by hand. One of `on`, `off`. Default `on`. Also `$NOOSPHERE_TAKE_KEY_CHANGES`.
+- `--trust-source <TRUST_SOURCE>`: Where trust comes from. `file`: the trust list names every trusted key. `idp`: a node is trusted while it holds a certificate signed by the organisation's key (`--org-ca`), issued at sign-in (`noosphere enroll`) or by `noosphere cert issue`; a trust list, if present, still counts and comes first. One of `file`, `idp`. Default `file`. Also `$NOOSPHERE_TRUST_SOURCE`.
+- `--org-ca <ORG_CA>`: The organisation's signing keys, one public key per line, for `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca. Also `$NOOSPHERE_ORG_CA`.
+- `--cert <CERT>`: This node's certificate, for `--trust-source idp`. Defaults to next to the key, as node-key.cert. Also `$NOOSPHERE_CERT`.
+- `--revocations <REVOCATIONS>`: Revocations to take and pass on, as `noosphere cert revoke` writes them, read again at each trust reload. For the org node. Also `$NOOSPHERE_REVOCATIONS`.
+- `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only. Also `$NOOSPHERE_ENROLL`.
+- `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here. Also `$NOOSPHERE_HUB`.
+- `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`. Also `$NOOSPHERE_HOLD_HOURS`.
+- `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`. Also `$NOOSPHERE_LOG_MAX`.
 - `--rotate`: Replace this node's key pair with a new one, and sign a record with the old key saying so. Nodes that trust the old key take the new one when this node next links to them, or to an org node that took it. Restart the node afterwards.
 
 ## `noosphere enroll`
@@ -117,23 +121,24 @@ Gets this node a certificate from its org node, by its person signing in with th
 noosphere enroll [OPTIONS]
 ```
 
-- `--name <NAME>`: This node's name among linked nodes. Defaults to the host name.
-- `--listen <LISTEN>`: Where to listen for links from other nodes, as host:port. Use an address only trusted machines reach, such as a Tailscale address.
-- `--advertise <ADVERTISE>`: Where other nodes can reach the link listener, if not --listen. Shown in their logs and journals; they do not dial it.
-- `--peer <PEERS>`: A node to link to, as host:port. Repeat for more. Links are encrypted and carry requests both ways, so a node that cannot be reached (no --listen) is still a full member through its --peer.
-- `--person <PERSON>`: The person this node belongs to. Its participants are known on other machines as person/node/participant. Defaults to $USER.
-- `--key-file <KEY_FILE>`: This node's key pair, made on first use. Defaults to ~/.config/noosphere/node-key.
-- `--trust <TRUST>`: The trusted nodes: one `<public key> <person> <node name>` per line, as `noosphere identity` prints them. Required with --listen or --peer. Defaults to ~/.config/noosphere/trusted-nodes.
-- `--reload-trust-every <RELOAD_TRUST_EVERY>`: How often to read the trust list again, in seconds, so adding, replacing or removing a node's line takes effect without a restart: links whose key is no longer listed close at once. 0 reads it only at start. Default `5`.
-- `--take-key-changes <TAKE_KEY_CHANGES>`: Take another node's new key when it is signed by the key trusted for it now (`noosphere identity --rotate` on that node). Kept next to the trust list, in `<trust list>.changes`. Off, a new key must be put in the trust list by hand. One of `on`, `off`. Default `on`.
-- `--trust-source <TRUST_SOURCE>`: Where trust comes from. `file`: the trust list names every trusted key. `idp`: a node is trusted while it holds a certificate signed by the organisation's key (`--org-ca`), issued at sign-in (`noosphere enroll`) or by `noosphere cert issue`; a trust list, if present, still counts and comes first. One of `file`, `idp`. Default `file`.
-- `--org-ca <ORG_CA>`: The organisation's signing keys, one public key per line, for `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca.
-- `--cert <CERT>`: This node's certificate, for `--trust-source idp`. Defaults to next to the key, as node-key.cert.
-- `--revocations <REVOCATIONS>`: Revocations to take and pass on, as `noosphere cert revoke` writes them, read again at each trust reload. For the org node.
-- `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only.
-- `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here.
-- `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`.
-- `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`.
+- `--name <NAME>`: This node's name among linked nodes. Defaults to the host name. Also `$NOOSPHERE_NAME`.
+- `--listen <LISTEN>`: Where to listen for links from other nodes, as host:port. Use an address only trusted machines reach, such as a Tailscale address. Also `$NOOSPHERE_LISTEN`.
+- `--advertise <ADVERTISE>`: Where other nodes can reach the link listener, if not --listen. Shown in their logs and journals; they do not dial it. Also `$NOOSPHERE_ADVERTISE`.
+- `--peer <PEERS>`: A node to link to, as host:port. Repeat for more. Links are encrypted and carry requests both ways, so a node that cannot be reached (no --listen) is still a full member through its --peer. Also `$NOOSPHERE_PEERS`.
+- `--person <PERSON>`: The person this node belongs to. Its participants are known on other machines as person/node/participant. Defaults to $USER. Also `$NOOSPHERE_PERSON`.
+- `--key-file <KEY_FILE>`: This node's key pair, made on first use. Defaults to ~/.config/noosphere/node-key. Also `$NOOSPHERE_KEY_FILE`.
+- `--state-dir <STATE_DIR>`: Where the node keeps what it writes: the message store, journal, relay log, cursors, certificates, key changes, remembered participants, and on an org node the audit journal and SCIM state. Defaults to next to the key, so the key can be read-only (a Kubernetes Secret) and this a volume. Also `$NOOSPHERE_STATE_DIR`.
+- `--trust <TRUST>`: The trusted nodes: one `<public key> <person> <node name>` per line, as `noosphere identity` prints them. Required with --listen or --peer. Defaults to ~/.config/noosphere/trusted-nodes. Also `$NOOSPHERE_TRUST`.
+- `--reload-trust-every <RELOAD_TRUST_EVERY>`: How often to read the trust list again, in seconds, so adding, replacing or removing a node's line takes effect without a restart: links whose key is no longer listed close at once. 0 reads it only at start. Default `5`. Also `$NOOSPHERE_RELOAD_TRUST_EVERY`.
+- `--take-key-changes <TAKE_KEY_CHANGES>`: Take another node's new key when it is signed by the key trusted for it now (`noosphere identity --rotate` on that node). Kept next to the trust list, in `<trust list>.changes`. Off, a new key must be put in the trust list by hand. One of `on`, `off`. Default `on`. Also `$NOOSPHERE_TAKE_KEY_CHANGES`.
+- `--trust-source <TRUST_SOURCE>`: Where trust comes from. `file`: the trust list names every trusted key. `idp`: a node is trusted while it holds a certificate signed by the organisation's key (`--org-ca`), issued at sign-in (`noosphere enroll`) or by `noosphere cert issue`; a trust list, if present, still counts and comes first. One of `file`, `idp`. Default `file`. Also `$NOOSPHERE_TRUST_SOURCE`.
+- `--org-ca <ORG_CA>`: The organisation's signing keys, one public key per line, for `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca. Also `$NOOSPHERE_ORG_CA`.
+- `--cert <CERT>`: This node's certificate, for `--trust-source idp`. Defaults to next to the key, as node-key.cert. Also `$NOOSPHERE_CERT`.
+- `--revocations <REVOCATIONS>`: Revocations to take and pass on, as `noosphere cert revoke` writes them, read again at each trust reload. For the org node. Also `$NOOSPHERE_REVOCATIONS`.
+- `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only. Also `$NOOSPHERE_ENROLL`.
+- `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here. Also `$NOOSPHERE_HUB`.
+- `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`. Also `$NOOSPHERE_HOLD_HOURS`.
+- `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`. Also `$NOOSPHERE_LOG_MAX`.
 - `--org <ORG>`: The org node's link address, host:port.
 - `--renew`: Renew this node's certificate now, the way it enrolled (refresh token, token file or workload token), without signing in. A running node does this by itself two thirds of the way through.
 - `--token-file <TOKEN_FILE>`: Use this ID token instead of signing in: a file, or `-` for stdin.
@@ -249,6 +254,7 @@ noosphere upgrade [OPTIONS]
 - `--share-dir <SHARE_DIR>`: Where to put the setup scripts. Defaults to $XDG_DATA_HOME/noosphere (~/.local/share/noosphere)
 - `--from <FROM>`: The releases page to download from. Default `https://github.com/sashman/noosphere/releases`.
 - `--check`: Only say which release is installed, which is the latest, and which the node runs.
+- `--in-container`: Upgrade even inside a container (Kubernetes, Docker, Podman), where the files are replaced when the container next starts from its image: there, change the image's tag instead.
 
 ## `noosphere leave`
 

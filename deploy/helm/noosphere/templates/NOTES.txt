@@ -1,0 +1,29 @@
+{{- $fullname := include "noosphere.fullname" . -}}
+The org node `{{ .Values.node.name }}` ({{ .Values.node.person }}) is starting.
+
+1. Its line for trust lists (the key{{ if not .Values.key.existingSecret }}, made on first start{{ end }}):
+
+     kubectl -n {{ .Release.Namespace }} exec {{ $fullname }}-0 -c node -- noosphere identity
+
+2. Where people's nodes link to:
+
+     kubectl -n {{ .Release.Namespace }} get service {{ $fullname }}-links
+{{- if not .Values.node.advertise }}
+
+   Then set node.advertise to that address and port, so linked nodes show it.
+{{- end }}
+
+   On each person's machine:
+
+     noosphere node --name <their node> --person <them> --peer <address>:{{ .Values.links.port }}
+
+3. Who is on the mesh:
+
+     kubectl -n {{ .Release.Namespace }} exec {{ $fullname }}-0 -c node -- noosphere participants
+{{- if .Values.console.enabled }}
+
+4. The console: {{ get .Values.console.settings "public-url" }}
+{{- end }}
+
+Upgrading is a new image tag: helm upgrade ... --set image.tag=<version>.
+The guide: https://sashman.github.io/noosphere/docs/guides/org/kubernetes.html

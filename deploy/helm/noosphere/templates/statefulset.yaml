@@ -1,0 +1,251 @@
+{{- if and (eq .Values.trustSource "file") (not (or .Values.trust .Values.trustExistingConfigMap)) }}
+{{- fail "trust: give the trust list (or trustExistingConfigMap), or set trustSource: idp" }}
+{{- end }}
+{{- if and (eq .Values.trustSource "idp") (not .Values.orgCa) }}
+{{- fail "orgCa: trustSource idp needs the organisation's public signing key" }}
+{{- end }}
+{{- if and .Values.console.enabled (not .Values.enroll.enabled) }}
+{{- fail "console.enabled needs enroll.enabled: the organisation's console runs on an org node with sign-in" }}
+{{- end }}
+{{- if and .Values.enroll.scim.enabled (not .Values.enroll.scim.tokenSecret) }}
+{{- fail "enroll.scim.tokenSecret: SCIM needs a Secret with the provider's bearer token" }}
+{{- end }}
+{{- $fullname := include "noosphere.fullname" . }}
+{{- $trustCm := .Values.trustExistingConfigMap | default $fullname }}
+{{- $hasTrust := or .Values.trust .Values.trustExistingConfigMap }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "noosphere.labels" . | nindent 4 }}
+spec:
+  # One org node per mesh: a second replica would be a second node with the
+  # same name. Running more than one is not built.
+  replicas: 1
+  serviceName: {{ $fullname }}-headless
+  selector:
+    matchLabels:
+      {{- include "noosphere.selectorLabels" . | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        {{- include "noosphere.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # Settings change: roll the pod. (The trust list needs no restart.)
+        checksum/settings: {{ include "noosphere.enrollSettings" . | cat (include "noosphere.consoleSettings" .) (toJson .Values.node.orgSettings) | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "noosphere.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      # Let the node close its links and write what it holds.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: node
+          image: {{ include "noosphere.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - node
+            {{- range .Values.node.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - {name: NOOSPHERE_NAME, value: {{ .Values.node.name | quote }}}
+            - {name: NOOSPHERE_PERSON, value: {{ .Values.node.person | quote }}}
+            # As variables, not flags, so `kubectl exec ... noosphere identity`
+            # prints the same line the node runs with.
+            - {name: NOOSPHERE_HUB, value: {{ .Values.node.hub | quote }}}
+            - {name: NOOSPHERE_LISTEN, value: "0.0.0.0:{{ .Values.links.port }}"}
+            {{- with .Values.node.advertise }}
+            - {name: NOOSPHERE_ADVERTISE, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.node.peers }}
+            - {name: NOOSPHERE_PEERS, value: {{ join "," . | quote }}}
+            {{- end }}
+            - {name: NOOSPHERE_STATE_DIR, value: /var/lib/noosphere}
+            - {name: NOOSPHERE_SOCKET, value: /var/lib/noosphere/node.sock}
+            {{- if .Values.key.existingSecret }}
+            - {name: NOOSPHERE_KEY_FILE, value: /etc/noosphere/key/{{ .Values.key.secretKey }}}
+            {{- else }}
+            - {name: NOOSPHERE_KEY_FILE, value: /var/lib/noosphere/node-key}
+            {{- end }}
+            - {name: NOOSPHERE_TRUST_SOURCE, value: {{ .Values.trustSource | quote }}}
+            - {name: NOOSPHERE_TRUST, value: /etc/noosphere/trust/trusted-nodes}
+            - {name: NOOSPHERE_RELOAD_TRUST_EVERY, value: {{ .Values.node.reloadTrustEvery | quote }}}
+            {{- if .Values.orgCa }}
+            - {name: NOOSPHERE_ORG_CA, value: /etc/noosphere/config/org-ca}
+            {{- end }}
+            {{- if .Values.node.orgSettings }}
+            - {name: NOOSPHERE_ORG, value: /etc/noosphere/config/org.json}
+            {{- end }}
+            {{- if .Values.enroll.enabled }}
+            - {name: NOOSPHERE_ENROLL, value: /etc/noosphere/config/enroll.json}
+            {{- end }}
+            - {name: NOOSPHERE_HOLD_HOURS, value: {{ .Values.node.holdHours | quote }}}
+            - {name: NOOSPHERE_JOURNAL, value: {{ .Values.node.journal | quote }}}
+            - {name: NOOSPHERE_JOURNAL_DAYS, value: {{ .Values.node.journalDays | quote }}}
+            - {name: NOOSPHERE_LOG_FORMAT, value: {{ .Values.node.logFormat | quote }}}
+            - {name: NOOSPHERE_HEALTH, value: "0.0.0.0:{{ .Values.health.port }}"}
+            - {name: HOME, value: /var/lib/noosphere}
+            {{- with .Values.node.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - {name: links, containerPort: {{ .Values.links.port }}, protocol: TCP}
+            - {name: health, containerPort: {{ .Values.health.port }}, protocol: TCP}
+            {{- if .Values.enroll.scim.enabled }}
+            - {name: scim, containerPort: {{ .Values.enroll.scim.port }}, protocol: TCP}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /livez, port: health}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: state, mountPath: /var/lib/noosphere}
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /etc/noosphere/config, readOnly: true}
+            {{- if $hasTrust }}
+            - {name: trust, mountPath: /etc/noosphere/trust, readOnly: true}
+            {{- end }}
+            {{- if .Values.key.existingSecret }}
+            - {name: key, mountPath: /etc/noosphere/key, readOnly: true}
+            {{- end }}
+            {{- if and .Values.enroll.enabled .Values.enroll.signingKey.existingSecret }}
+            - {name: signing, mountPath: /etc/noosphere/signing, readOnly: true}
+            {{- end }}
+            {{- if .Values.enroll.scim.enabled }}
+            - {name: scim, mountPath: /etc/noosphere/scim, readOnly: true}
+            {{- end }}
+        {{- if .Values.console.enabled }}
+        - name: console
+          image: {{ include "noosphere.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [console, --sign-in, /etc/noosphere/config/console.json]
+          env:
+            - {name: NOOSPHERE_SOCKET, value: /var/lib/noosphere/node.sock}
+            - {name: HOME, value: /var/lib/noosphere}
+          ports:
+            - {name: console, containerPort: {{ .Values.console.port }}, protocol: TCP}
+          readinessProbe:
+            tcpSocket: {port: console}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.console.resources | nindent 12 }}
+          volumeMounts:
+            - {name: state, mountPath: /var/lib/noosphere}
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /etc/noosphere/config, readOnly: true}
+            {{- if .Values.console.clientSecret.existingSecret }}
+            - {name: console-secret, mountPath: /etc/noosphere/console-secret, readOnly: true}
+            {{- end }}
+        {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ $fullname }}
+        {{- if $hasTrust }}
+        - name: trust
+          configMap:
+            name: {{ $trustCm }}
+            items:
+              - {key: trusted-nodes, path: trusted-nodes}
+        {{- end }}
+        {{- if .Values.key.existingSecret }}
+        - name: key
+          secret:
+            secretName: {{ .Values.key.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if and .Values.enroll.enabled .Values.enroll.signingKey.existingSecret }}
+        - name: signing
+          secret:
+            secretName: {{ .Values.enroll.signingKey.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.enroll.scim.enabled }}
+        - name: scim
+          secret:
+            secretName: {{ .Values.enroll.scim.tokenSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if and .Values.console.enabled .Values.console.clientSecret.existingSecret }}
+        - name: console-secret
+          secret:
+            secretName: {{ .Values.console.clientSecret.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.persistence.existingClaim }}
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if not .Values.persistence.existingClaim }}
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+        labels:
+          {{- include "noosphere.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml .Values.persistence.accessModes | nindent 10 }}
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}

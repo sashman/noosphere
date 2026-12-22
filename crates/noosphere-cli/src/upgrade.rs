@@ -54,6 +54,19 @@ pub struct Args {
     /// the node runs.
     #[arg(long)]
     check: bool,
+    /// Upgrade even inside a container (Kubernetes, Docker, Podman), where
+    /// the files are replaced when the container next starts from its image:
+    /// there, change the image's tag instead.
+    #[arg(long)]
+    in_container: bool,
+}
+
+/// Whether this process runs in a container, where an upgrade belongs in
+/// the image.
+fn in_container() -> bool {
+    std::env::var_os("KUBERNETES_SERVICE_HOST").is_some()
+        || std::path::Path::new("/.dockerenv").exists()
+        || std::path::Path::new("/run/.containerenv").exists()
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +84,12 @@ enum Restart {
 
 pub async fn run(args: &Args, socket: PathBuf) -> Result<()> {
     let installed = env!("CARGO_PKG_VERSION");
+    if !args.check && !args.in_container && in_container() {
+        anyhow::bail!(
+            "this runs in a container: change the image's tag to the new release instead \
+             (on Kubernetes, `helm upgrade --set image.tag=...`), or pass --in-container to upgrade the files anyway"
+        );
+    }
     let http = reqwest::Client::builder()
         .user_agent(concat!("noosphere-upgrade/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(120))

@@ -140,6 +140,9 @@ fn arg_line(out: &mut String, a: &clap::Arg) {
     if !defaults.is_empty() && a.get_action().takes_values() {
         extra.push(format!("Default `{}`.", defaults.join(",")));
     }
+    if let Some(env) = a.get_env() {
+        extra.push(format!("Also `${}`.", env.to_string_lossy()));
+    }
     let tail = [help, extra.join(" ")]
         .into_iter()
         .filter(|s| !s.is_empty())

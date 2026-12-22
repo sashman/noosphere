@@ -1,0 +1,7 @@
+# The values the release renders the chart with into noosphere-org-node.yaml,
+# for `kubectl apply` without Helm: namespace `noosphere`, the key in the
+# Secret `noosphere-org-key` and the trust list in the ConfigMap
+# `noosphere-trust`, both made before applying (docs/guides/org/kubernetes.md).
+key:
+  existingSecret: noosphere-org-key
+trustExistingConfigMap: noosphere-trust

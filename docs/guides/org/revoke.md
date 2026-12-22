@@ -38,7 +38,7 @@ settings file's folder). The org node then revokes:
 - every service node of a team whose group is emptied or deleted.
 
 It keeps only what it needs to notice those changes, in `scim-state.json`
-next to the settings (`state-file` for elsewhere): each user's id, name and
+in the node's `--state-dir`, else next to the settings (`state-file` for elsewhere): each user's id, name and
 whether they are active, and each group's members. Names are matched as
 enrollment names them: `alice@acme.example` is `alice`.
 

@@ -1,0 +1,155 @@
+# Values for the Noosphere org node. Every default here is the one the guide
+# (docs/guides/org/kubernetes.md) assumes; each is safe to leave as it is,
+# except `trust` (or `trustSource: idp`), which you must fill in.
+
+image:
+  repository: ghcr.io/sashman/noosphere
+  # Defaults to the chart's appVersion. Upgrading is changing this.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+node:
+  # The org node's name and person, as other nodes' trust lists name it.
+  name: org
+  person: platform
+  # Pass on what linked nodes send to the other linked nodes.
+  hub: true
+  # Where people's nodes reach the links Service, as host:port. Shown in
+  # their logs and journals; nobody dials it. Set it to the load balancer's
+  # name or address.
+  advertise: ""
+  # Other org nodes to link to, as host:port.
+  peers: []
+  holdHours: 24
+  journal: "on"
+  journalDays: 7
+  # Logs to stderr: json for a log collector, or text.
+  logFormat: json
+  # The organisation layer of settings (docs/reference/config.md), as an
+  # object; written to a ConfigMap and passed with --org. Empty: none.
+  orgSettings: {}
+  # More flags for `noosphere node`, and more environment variables.
+  extraArgs: []
+  extraEnv: []
+  # Read the trust list again this often, in seconds; ConfigMap updates
+  # reach the pod within a minute or two and then take effect.
+  reloadTrustEvery: 5
+
+# The node's key. Recommended: make it before installing with
+#   noosphere identity --key-file ./org/node-key --name org --person platform
+# and `kubectl create secret generic noosphere-org-key --from-file=node-key=./org/node-key`.
+# Empty: the node makes one on its volume on first start, and
+# `kubectl exec ... -- noosphere identity` prints its line.
+key:
+  existingSecret: ""
+  secretKey: node-key
+
+# Where trust comes from: `file` (the trust list below names every key) or
+# `idp` (certificates signed by the organisation's key, from sign-in).
+trustSource: file
+# The trust list, one `<public key> <person> <node name> [org]` per line,
+# including this node's own line marked `org`. Or name a ConfigMap holding
+# it under `trusted-nodes`.
+trust: ""
+trustExistingConfigMap: ""
+# For trustSource idp: the organisation's public signing keys, one per line
+# (`noosphere cert init` prints it).
+orgCa: ""
+
+# Sign-in: people enroll their nodes through the organisation's identity
+# provider (docs/guides/org/sign-in.md).
+enroll:
+  enabled: false
+  # The enrollment settings as an object, without the paths the chart
+  # fills in (signing-key, scim, audit): issuer, client-id, required-group,
+  # person-hours, services, ...
+  settings: {}
+  # The organisation's signing key, from `noosphere cert init`, in a Secret.
+  # Leave empty when settings name a `signer` instead.
+  signingKey:
+    existingSecret: ""
+    secretKey: signing-key
+  # Keep an audit journal of enrollments, renewals and revocations on the
+  # node's volume.
+  audit: true
+  # SCIM, so the provider revokes people who leave at once.
+  scim:
+    enabled: false
+    port: 7721
+    # A Secret holding the bearer token the provider sends (32+ characters).
+    tokenSecret: ""
+    tokenSecretKey: token
+
+# The organisation's console, signed in through the provider or a sign-in
+# proxy (docs/guides/org/console.md). Runs beside the node in its pod.
+console:
+  enabled: false
+  port: 7720
+  # The console's settings as an object, without `listen` and `audit`:
+  # public-url, oidc or proxy, allow, session-hours.
+  settings: {}
+  # A Secret with the OIDC client's secret, if the provider gave one.
+  clientSecret:
+    existingSecret: ""
+    secretKey: client-secret
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+# Links from other nodes: encrypted TCP (Noise), not HTTP, so a load
+# balancer rather than an Ingress.
+links:
+  port: 7477
+  service:
+    type: LoadBalancer
+    annotations: {}
+    # Only these CIDRs may open links, where the platform supports it.
+    loadBalancerSourceRanges: []
+    # Keep the client's address visible to the node's logs.
+    externalTrafficPolicy: Local
+    nodePort: null
+
+health:
+  port: 7478
+
+# The console and SCIM over HTTPS, through the cluster's ingress controller.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  # e.g. [{secretName: noosphere-tls, hosts: [noosphere.example.com]}]
+  tls: []
+
+persistence:
+  # The volume for the node's key (if made here), message store, journal,
+  # relay log, certificates and audit journal.
+  size: 1Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  existingClaim: ""
+
+networkPolicy:
+  enabled: true
+  # Who may open links; empty: anyone the Service lets through.
+  linksFrom: []
+  # Who may reach the console and SCIM ports: the ingress controller's
+  # namespace, by label. Empty: any pod in the cluster.
+  webFromNamespaceLabels: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""

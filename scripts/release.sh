@@ -68,7 +68,7 @@ git fetch -q "$remote" main --tags
 
 echo "$current -> $new ($kind, tag $tag)"
 if [ $dry = 1 ]; then
-  echo "Dry run: would set the version in Cargo.toml and Cargo.lock,"
+  echo "Dry run: would set the version in Cargo.toml, Cargo.lock and the Helm chart,"
   [ $checks = 1 ] && echo "  run cargo fmt, clippy and test,"
   echo "  commit \"Release $tag\", tag $tag,"
   [ $push = 1 ] && echo "  and push main and $tag to $remote."
@@ -78,8 +78,11 @@ fi
 # Only the [workspace.package] version; dependency versions stay as they are.
 sed -i.bak '/^\[workspace.package\]/,/^\[/s/^version = ".*"$/version = "'"$new"'"/' Cargo.toml
 rm -f Cargo.toml.bak
+# The Helm chart is released with the binaries, at the same version.
+sed -i.bak -e 's/^version: .*/version: '"$new"'/' -e 's/^appVersion: .*/appVersion: "'"$new"'"/' deploy/helm/noosphere/Chart.yaml
+rm -f deploy/helm/noosphere/Chart.yaml.bak
 cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
-restore() { git checkout -q -- Cargo.toml Cargo.lock; }
+restore() { git checkout -q -- Cargo.toml Cargo.lock deploy/helm/noosphere/Chart.yaml; }
 
 if [ $checks = 1 ]; then
   echo "Running cargo fmt, clippy and test"
@@ -89,7 +92,7 @@ if [ $checks = 1 ]; then
     || { restore; die "checks failed; the version is back at $current"; }
 fi
 
-git add Cargo.toml Cargo.lock
+git add Cargo.toml Cargo.lock deploy/helm/noosphere/Chart.yaml
 git commit -q -m "Release $tag"
 git tag -a "$tag" -m "Noosphere $new"
 echo "Committed and tagged $tag"

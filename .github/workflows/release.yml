@@ -112,3 +112,99 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
             --title "$GITHUB_REF_NAME" $pre
+
+  # The container image, for running a node (usually the org node) on
+  # Kubernetes or Docker: the Linux archives above, on distroless, for amd64
+  # and arm64. Pushed to ghcr.io with an SBOM and provenance, then signed.
+  image:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: noosphere-*-unknown-linux-musl
+          path: dist
+          merge-multiple: true
+      - name: Unpack the binaries
+        run: |
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%%:*} target=${pair#*:}-unknown-linux-musl
+            mkdir -p "bin/$arch"
+            tar -xzf "dist/noosphere-$target.tar.gz" -C "bin/$arch" --strip-components=1 \
+              "noosphere-$target/noosphere" "noosphere-$target/noosphere-mcp"
+          done
+          ls -l bin/*
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
+          flavor: |
+            latest=auto
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/container/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+      - uses: actions/attest-build-provenance@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: sigstore/cosign-installer@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Sign the image
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cosign sign --yes "ghcr.io/${{ github.repository }}@${{ steps.push.outputs.digest }}"
+
+  # The Helm chart, pushed to ghcr.io as an OCI chart, and the same chart
+  # rendered into one file for `kubectl apply`, attached to the release.
+  chart:
+    needs: [release, image]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - name: Chart version matches the tag
+        run: |
+          v=$(sed -n 's/^version: //p' deploy/helm/noosphere/Chart.yaml)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "chart version $v does not match $GITHUB_REF_NAME" >&2; exit 1; }
+      - name: Push the chart
+        run: |
+          echo "${{ github.token }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package deploy/helm/noosphere -d dist
+          helm push dist/noosphere-*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts"
+      - name: Attach the rendered manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          helm template noosphere deploy/helm/noosphere -n noosphere \
+            -f deploy/kubernetes/values.yaml > dist/noosphere-org-node.yaml
+          gh release upload "$GITHUB_REF_NAME" dist/noosphere-org-node.yaml dist/noosphere-*.tgz

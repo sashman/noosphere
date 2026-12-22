@@ -9,6 +9,7 @@ mod console;
 mod docs;
 mod enroll;
 mod factory;
+mod health;
 mod hook;
 mod hosted;
 mod observe;
@@ -52,82 +53,99 @@ struct Cli {
 #[derive(clap::Args, Clone, Debug)]
 struct LinkArgs {
     /// This node's name among linked nodes. Defaults to the host name.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_NAME")]
     name: Option<String>,
     /// Where to listen for links from other nodes, as host:port. Use an
     /// address only trusted machines reach, such as a Tailscale address.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_LISTEN")]
     listen: Option<String>,
     /// Where other nodes can reach the link listener, if not --listen.
     /// Shown in their logs and journals; they do not dial it.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_ADVERTISE")]
     advertise: Option<String>,
     /// A node to link to, as host:port. Repeat for more. Links are
     /// encrypted and carry requests both ways, so a node that cannot be
     /// reached (no --listen) is still a full member through its --peer.
-    #[arg(long = "peer")]
+    #[arg(long = "peer", env = "NOOSPHERE_PEERS", value_delimiter = ',')]
     peers: Vec<String>,
     /// The person this node belongs to. Its participants are known on
     /// other machines as person/node/participant. Defaults to $USER.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_PERSON")]
     person: Option<String>,
     /// This node's key pair, made on first use. Defaults to
     /// ~/.config/noosphere/node-key.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_KEY_FILE")]
     key_file: Option<PathBuf>,
+    /// Where the node keeps what it writes: the message store, journal,
+    /// relay log, cursors, certificates, key changes, remembered
+    /// participants, and on an org node the audit journal and SCIM state.
+    /// Defaults to next to the key, so the key can be read-only (a
+    /// Kubernetes Secret) and this a volume.
+    #[arg(long, env = "NOOSPHERE_STATE_DIR")]
+    state_dir: Option<PathBuf>,
     /// The trusted nodes: one `<public key> <person> <node name>` per line,
     /// as `noosphere identity` prints them. Required with --listen or
     /// --peer. Defaults to ~/.config/noosphere/trusted-nodes.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_TRUST")]
     trust: Option<PathBuf>,
     /// How often to read the trust list again, in seconds, so adding,
     /// replacing or removing a node's line takes effect without a restart:
     /// links whose key is no longer listed close at once. 0 reads it only
     /// at start.
-    #[arg(long, default_value_t = 5)]
+    #[arg(long, default_value_t = 5, env = "NOOSPHERE_RELOAD_TRUST_EVERY")]
     reload_trust_every: u64,
     /// Take another node's new key when it is signed by the key trusted for
     /// it now (`noosphere identity --rotate` on that node). Kept next to the
     /// trust list, in `<trust list>.changes`. Off, a new key must be put in
     /// the trust list by hand.
-    #[arg(long, value_enum, default_value = "on")]
+    #[arg(
+        long,
+        value_enum,
+        default_value = "on",
+        env = "NOOSPHERE_TAKE_KEY_CHANGES"
+    )]
     take_key_changes: Switch,
     /// Where trust comes from. `file`: the trust list names every trusted
     /// key. `idp`: a node is trusted while it holds a certificate signed by
     /// the organisation's key (`--org-ca`), issued at sign-in
     /// (`noosphere enroll`) or by `noosphere cert issue`; a trust list,
     /// if present, still counts and comes first.
-    #[arg(long, value_enum, default_value = "file")]
+    #[arg(
+        long,
+        value_enum,
+        default_value = "file",
+        env = "NOOSPHERE_TRUST_SOURCE"
+    )]
     trust_source: TrustSource,
     /// The organisation's signing keys, one public key per line, for
     /// `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_ORG_CA")]
     org_ca: Option<PathBuf>,
     /// This node's certificate, for `--trust-source idp`. Defaults to next
     /// to the key, as node-key.cert.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_CERT")]
     cert: Option<PathBuf>,
     /// Revocations to take and pass on, as `noosphere cert revoke` writes
     /// them, read again at each trust reload. For the org node.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_REVOCATIONS")]
     revocations: Option<PathBuf>,
     /// Enroll nodes whose person signs in with the organisation's identity
     /// provider: a JSON file naming the provider, the client, the group
     /// that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes
     /// only.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_ENROLL")]
     enroll: Option<PathBuf>,
     /// Run as an org node: pass on what linked nodes send to the other
     /// linked nodes, so each person's node need only link here.
-    #[arg(long)]
+    #[arg(long, env = "NOOSPHERE_HUB")]
     hub: bool,
     /// How long to keep what this node passes on, in hours, so linked
     /// nodes that were away get it when they link again.
-    #[arg(long, default_value_t = 24)]
+    #[arg(long, default_value_t = 24, env = "NOOSPHERE_HOLD_HOURS")]
     hold_hours: u64,
     /// The most entries to keep of what this node passes on, however
     /// recent. Kept on disk next to the node key.
-    #[arg(long, default_value_t = noosphere_node::DEFAULT_LOG_MAX)]
+    #[arg(long, default_value_t = noosphere_node::DEFAULT_LOG_MAX, env = "NOOSPHERE_LOG_MAX")]
     log_max: usize,
 }
 
@@ -137,23 +155,28 @@ struct JournalArgs {
     /// Keep a journal of what happens around each message: who was checked
     /// and how they scored, what was passed on, fetched and collected. No
     /// message text goes in it. Kept next to the node key.
-    #[arg(long, value_enum, default_value = "on")]
+    #[arg(long, value_enum, default_value = "on", env = "NOOSPHERE_JOURNAL")]
     journal: Switch,
     /// How many days the journal keeps.
-    #[arg(long, default_value_t = noosphere_node::DEFAULT_JOURNAL_DAYS)]
+    #[arg(long, default_value_t = noosphere_node::DEFAULT_JOURNAL_DAYS, env = "NOOSPHERE_JOURNAL_DAYS")]
     journal_days: u64,
     /// What this node tells an org node it is linked to, from its journal:
     /// `counts` (no message ids, no text), `conversations` (and a line per
     /// plan with its id and how it ended) or `off`.
-    #[arg(long, value_enum, default_value = "counts")]
+    #[arg(long, value_enum, default_value = "counts", env = "NOOSPHERE_REPORT")]
     report: Report,
     /// Seconds between reports.
-    #[arg(long, default_value_t = noosphere_node::DEFAULT_REPORT_EVERY.as_secs())]
+    #[arg(long, default_value_t = noosphere_node::DEFAULT_REPORT_EVERY.as_secs(), env = "NOOSPHERE_REPORT_EVERY")]
     report_every: u64,
     /// Remember who has joined, next to the node key, so after a restart
     /// they are on the mesh again without each running `noosphere join`.
     /// `noosphere leave` takes a project off.
-    #[arg(long, value_enum, default_value = "on")]
+    #[arg(
+        long,
+        value_enum,
+        default_value = "on",
+        env = "NOOSPHERE_REMEMBER_PARTICIPANTS"
+    )]
     remember_participants: Switch,
 }
 
@@ -162,6 +185,19 @@ enum Report {
     Off,
     Counts,
     Conversations,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum LogFormat {
+    Text,
+    Json,
+}
+
+/// How `noosphere node` runs, apart from its links and journal.
+struct NodeRun<'a> {
+    org: Option<&'a std::path::Path>,
+    health: Option<&'a str>,
+    log_format: LogFormat,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,9 +240,32 @@ impl LinkArgs {
             .unwrap_or_else(|| config_dir().join("org-ca"))
     }
     fn cert_path(&self) -> PathBuf {
-        self.cert
-            .clone()
-            .unwrap_or_else(|| self.key_path().with_extension("cert"))
+        self.cert.clone().unwrap_or_else(|| self.state_path("cert"))
+    }
+    /// A file the node writes, named after its key: next to the key, or in
+    /// --state-dir.
+    fn state_path(&self, extension: &str) -> PathBuf {
+        let key = self.key_path();
+        match &self.state_dir {
+            Some(dir) => dir
+                .join(key.file_name().unwrap_or("node-key".as_ref()))
+                .with_extension(extension),
+            None => key.with_extension(extension),
+        }
+    }
+    /// Where key changes taken from other nodes are kept: next to the
+    /// trust list, or in --state-dir.
+    fn trust_changes_path(&self) -> PathBuf {
+        let trust = self.trust_path();
+        let mut name = trust
+            .file_name()
+            .unwrap_or("trusted-nodes".as_ref())
+            .to_owned();
+        name.push(".changes");
+        match &self.state_dir {
+            Some(dir) => dir.join(name),
+            None => trust.with_file_name(name),
+        }
     }
     fn trust_path(&self) -> PathBuf {
         self.trust
@@ -215,7 +274,7 @@ impl LinkArgs {
     }
     /// Where `noosphere identity --rotate` records this node's key changes.
     fn key_changes_path(&self) -> PathBuf {
-        self.key_path().with_extension("key-changes.jsonl")
+        self.state_path("key-changes.jsonl")
     }
 }
 
@@ -224,8 +283,17 @@ enum Command {
     /// Runs the node in the foreground.
     Node {
         /// JSON file with the organisation layer of settings.
-        #[arg(long)]
+        #[arg(long, env = "NOOSPHERE_ORG")]
         org: Option<PathBuf>,
+        /// Serve health checks over HTTP on this address, as host:port:
+        /// `/livez` answers while the process runs, `/readyz` once the
+        /// node listens. For Kubernetes probes. Off unless given.
+        #[arg(long, env = "NOOSPHERE_HEALTH")]
+        health: Option<String>,
+        /// How the node logs, to stderr: `text`, or `json` (one object a
+        /// line) for a log collector.
+        #[arg(long, value_enum, default_value = "text", env = "NOOSPHERE_LOG_FORMAT")]
+        log_format: LogFormat,
         #[command(flatten)]
         links: LinkArgs,
         #[command(flatten)]
@@ -466,10 +534,22 @@ async fn main() -> Result<()> {
         Command::Hook { event, agent } => return hook::run(*event, *agent).await,
         Command::Node {
             org,
+            health,
+            log_format,
             links,
             journal,
         } => {
-            return run_node(cli.socket(), org.as_deref(), links.clone(), journal.clone()).await;
+            return run_node(
+                cli.socket(),
+                NodeRun {
+                    org: org.as_deref(),
+                    health: health.as_deref(),
+                    log_format: *log_format,
+                },
+                links.clone(),
+                journal.clone(),
+            )
+            .await;
         }
         Command::Trace { id, json } => return trace::run(cli.socket(), id, *json).await,
         Command::Console {
@@ -509,8 +589,8 @@ async fn main() -> Result<()> {
                     node: links.node_name(),
                     org_ca: links.org_ca_path(),
                     cert_path: cert_path.clone(),
-                    refresh_path: key_path.with_extension("refresh-token"),
-                    record_path: key_path.with_extension("enroll.json"),
+                    refresh_path: links.state_path("refresh-token"),
+                    record_path: links.state_path("enroll.json"),
                 },
             )
             .await?;
@@ -985,17 +1065,29 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
 
 async fn run_node(
     socket: PathBuf,
-    org: Option<&std::path::Path>,
+    run: NodeRun<'_>,
     links: LinkArgs,
     journal: JournalArgs,
 ) -> Result<()> {
-    tracing_subscriber::fmt()
+    let org = run.org;
+    let logs = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "noosphere_node=info".into()),
-        )
-        .init();
+                .unwrap_or_else(|_| "noosphere=info,noosphere_node=info".into()),
+        );
+    match run.log_format {
+        LogFormat::Text => logs.init(),
+        LogFormat::Json => logs.json().flatten_event(true).init(),
+    }
+    let health = match run.health {
+        Some(addr) => Some(health::Health::serve(addr).await?),
+        None => None,
+    };
+    if let Some(dir) = &links.state_dir {
+        std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
     // Read now: once `noosphere upgrade` replaces the file, this process's
     // own path names the old one, which is gone.
     let program = std::env::current_exe().context("finding this program's path")?;
@@ -1023,7 +1115,8 @@ async fn run_node(
         let mut own_cert = None;
         let trust: std::sync::Arc<dyn IdentitySource> = match links.trust_source {
             TrustSource::File => {
-                let trust = TrustFile::open(&trust_path).map_err(anyhow::Error::msg)?;
+                let trust = TrustFile::open_with_changes(&trust_path, links.trust_changes_path())
+                    .map_err(anyhow::Error::msg)?;
                 if trust.is_empty() {
                     bail!("{} lists no trusted nodes", trust_path.display());
                 }
@@ -1031,13 +1124,16 @@ async fn run_node(
             }
             TrustSource::Idp => {
                 let overrides = if trust_path.exists() {
-                    Some(TrustFile::open(&trust_path).map_err(anyhow::Error::msg)?)
+                    Some(
+                        TrustFile::open_with_changes(&trust_path, links.trust_changes_path())
+                            .map_err(anyhow::Error::msg)?,
+                    )
                 } else {
                     None
                 };
                 let mut source = noosphere_node::cert::CertTrust::open(
                     &links.org_ca_path(),
-                    Some(key_path.with_extension("certs.jsonl")),
+                    Some(links.state_path("certs.jsonl")),
                     overrides,
                 )
                 .map_err(anyhow::Error::msg)?;
@@ -1067,8 +1163,8 @@ async fn run_node(
             }
             builder = builder.person(person);
         }
-        // Next to the key: how far this node got in each linked node's log.
-        let cursors = key_path.with_extension("cursors.json");
+        // Next to the key, or in --state-dir: how far this node got in each linked node's log.
+        let cursors = links.state_path("cursors.json");
         if let Some(path) = &links.enroll {
             let enroller = std::sync::Arc::new(enroll::OidcEnroller::from_file(path)?);
             if !links.hub {
@@ -1076,7 +1172,8 @@ async fn run_node(
             }
             builder = builder.enroller(enroller.clone());
             let dir = path.parent().unwrap_or(std::path::Path::new("."));
-            if let Some(audit) = enroller.config().audit_path(dir) {
+            let written = links.state_dir.as_deref().unwrap_or(dir);
+            if let Some(audit) = enroller.config().audit_path(written) {
                 builder = builder.audit(
                     noosphere_node::audit::Audit::open(&audit)
                         .with_context(|| format!("opening {}", audit.display()))?,
@@ -1094,11 +1191,11 @@ async fn run_node(
             ))
             .take_key_changes(links.take_key_changes == Switch::On)
             .cursor_file(cursors)
-            .log_file(key_path.with_extension("relay-log.jsonl"))
+            .log_file(links.state_path("relay-log.jsonl"))
             // What passed through and who collected it, so a restart
             // neither takes a message in again nor delivers it twice.
             .store(Box::new(noosphere_node::store::FileStore::open(
-                key_path.with_extension("messages.jsonl"),
+                links.state_path("messages.jsonl"),
                 noosphere_node::store::DEFAULT_STORE_MAX,
             )));
     } else if links.key_path().exists() {
@@ -1115,13 +1212,13 @@ async fn run_node(
     builder = builder.journal(match journal.journal {
         Switch::Off => noosphere_node::Journal::off(),
         Switch::On => noosphere_node::Journal::open(
-            &links.key_path().with_extension("journal.jsonl"),
+            &links.state_path("journal.jsonl"),
             journal.journal_days.max(1),
             noosphere_client::now_ms(),
         ),
     });
     if journal.remember_participants == Switch::On {
-        builder = builder.members_file(links.key_path().with_extension("members.json"));
+        builder = builder.members_file(links.state_path("members.json"));
     }
     let node = builder.build();
     node.rejoin_saved().await;
@@ -1131,12 +1228,20 @@ async fn run_node(
             .parent()
             .map(std::path::Path::to_path_buf)
             .unwrap_or_default();
-        scim::serve(node.clone(), enroller.signer(), enroller.config(), &dir).await?;
+        let written = links.state_dir.clone().unwrap_or_else(|| dir.clone());
+        scim::serve(
+            node.clone(),
+            enroller.signer(),
+            enroller.config(),
+            &dir,
+            &written,
+        )
+        .await?;
     }
     // A node that enrolled renews its certificate before it runs out.
     if linking && links.trust_source == TrustSource::Idp && node.own_cert().is_some() {
         let key_path = links.key_path();
-        let record_path = key_path.with_extension("enroll.json");
+        let record_path = links.state_path("enroll.json");
         match std::fs::read_to_string(&record_path)
             .ok()
             .and_then(|t| serde_json::from_str::<enroll::Record>(&t).ok())
@@ -1148,7 +1253,7 @@ async fn run_node(
                     node: links.node_name(),
                     org_ca: links.org_ca_path(),
                     cert_path: links.cert_path(),
-                    refresh_path: key_path.with_extension("refresh-token"),
+                    refresh_path: links.state_path("refresh-token"),
                     record_path,
                     key_path,
                 },
@@ -1178,6 +1283,9 @@ async fn run_node(
     };
     for peer in &links.peers {
         node.link(peer);
+    }
+    if let Some(h) = &health {
+        h.ready();
     }
     node.start_reports(
         match journal.report {
@@ -1226,6 +1334,81 @@ mod tests {
         );
     }
     use super::*;
+
+    fn link_args(args: &[&str]) -> LinkArgs {
+        let mut all = vec!["noosphere", "node"];
+        all.extend_from_slice(args);
+        match Cli::try_parse_from(all).unwrap().command {
+            Command::Node { links, .. } => links,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn written_files_go_in_the_state_folder_and_the_key_stays_put() {
+        let next_to_key = link_args(&["--key-file", "/keys/node-key", "--trust", "/etc/n/trusted"]);
+        assert_eq!(
+            next_to_key.state_path("journal.jsonl"),
+            PathBuf::from("/keys/node-key.journal.jsonl")
+        );
+        assert_eq!(
+            next_to_key.trust_changes_path(),
+            PathBuf::from("/etc/n/trusted.changes")
+        );
+        assert_eq!(
+            next_to_key.cert_path(),
+            PathBuf::from("/keys/node-key.cert")
+        );
+
+        let split = link_args(&[
+            "--key-file",
+            "/keys/node-key",
+            "--trust",
+            "/etc/n/trusted",
+            "--state-dir",
+            "/var/lib/n",
+        ]);
+        assert_eq!(split.key_path(), PathBuf::from("/keys/node-key"));
+        for (ext, want) in [
+            ("messages.jsonl", "/var/lib/n/node-key.messages.jsonl"),
+            ("journal.jsonl", "/var/lib/n/node-key.journal.jsonl"),
+            ("relay-log.jsonl", "/var/lib/n/node-key.relay-log.jsonl"),
+            ("enroll.json", "/var/lib/n/node-key.enroll.json"),
+        ] {
+            assert_eq!(split.state_path(ext), PathBuf::from(want));
+        }
+        assert_eq!(split.cert_path(), PathBuf::from("/var/lib/n/node-key.cert"));
+        assert_eq!(
+            split.key_changes_path(),
+            PathBuf::from("/var/lib/n/node-key.key-changes.jsonl")
+        );
+        assert_eq!(
+            split.trust_changes_path(),
+            PathBuf::from("/var/lib/n/trusted.changes")
+        );
+    }
+
+    #[test]
+    fn node_flags_have_environment_variables() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let node = cmd.find_subcommand("node").unwrap();
+        for arg in node
+            .get_arguments()
+            .filter(|a| a.get_long().is_some_and(|l| l != "help"))
+        {
+            if arg.is_global_set() {
+                continue;
+            }
+            let want = format!("NOOSPHERE_{}", arg.get_id().as_str().to_uppercase());
+            assert_eq!(
+                arg.get_env().map(|e| e.to_string_lossy().into_owned()),
+                Some(want),
+                "--{} has no environment variable",
+                arg.get_long().unwrap()
+            );
+        }
+    }
 
     #[test]
     fn a_card_is_trusted_only_when_a_listed_node_signed_it_for_its_own_participant() {

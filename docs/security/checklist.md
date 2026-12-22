@@ -82,6 +82,18 @@ For an organisation using sign-in:
   the project, and nobody added Noosphere to a user-level harness config.
 - [ ] Token files kept in a project are left out of version control.
 
+## On Kubernetes
+
+- [ ] The org node's key is a Secret, and only the people who run the org
+  node can read Secrets or `kubectl exec` in its namespace: exec reaches the
+  message store and the node's socket.
+- [ ] The links port is reachable only from your people's networks, and the
+  chart's NetworkPolicy is on.
+- [ ] The volume is encrypted at rest; it holds message text.
+- [ ] The image is verified before it runs, where your cluster can enforce it.
+
+The rest is in [Run the org node on Kubernetes](../guides/org/kubernetes.md#7-check-before-you-go-wider).
+
 ## What to monitor
 
 - [ ] **The audit journal:** `enroll` entries with `"state": "refused"`

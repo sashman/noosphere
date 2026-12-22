@@ -44,8 +44,9 @@ writing code.
   evidence, and TODO.md deferred work.
 - Rust only. The exceptions are a thin shim in a framework's own language,
   where the framework's hook can only be written in that language
-  (`integrations/gate/`), and the single-file pages in `design/` (the console
-  and the overview) with the docs' theme in `docs/theme/`.
+  (`integrations/gate/`), the single-file pages in `design/` (the console
+  and the overview) with the docs' theme in `docs/theme/`, and the container
+  image and Helm chart in `deploy/`.
 - New behaviour gets a default and a config point, layered org → user →
   instance. Don't make the person choose between behaviours.
 - Run before committing:

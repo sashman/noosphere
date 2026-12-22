@@ -22,11 +22,24 @@ every archive and of `install.sh`. Each file also has a GitHub
 build-provenance attestation, which says which workflow run built it from
 which commit.
 
+Each release also publishes, for running a node in a container:
+
+- the image `ghcr.io/sashman/noosphere:<version>` (and `:<major>.<minor>`,
+  and `:latest` for a release that is not a pre-release), for amd64 and
+  arm64: the same static binaries on distroless, as a non-root user, with an
+  SBOM, a build-provenance attestation and a keyless cosign signature;
+- the Helm chart `oci://ghcr.io/sashman/charts/noosphere` at the same
+  version, whose image tag defaults to it;
+- `noosphere-org-node.yaml`, the chart rendered for `kubectl apply`, and the
+  packaged chart, attached to the release.
+
+See [Run the org node on Kubernetes](../guides/org/kubernetes.md).
+
 A tag with a hyphen, such as `v0.3.0-rc.1`, makes a pre-release.
 `install.sh` skips pre-releases unless you ask for one by version.
 
-Every node in an organisation should run the same tagged version, so they
-speak the same protocol.
+Releases from 0.2 on speak the same protocol and link to each other, so nodes
+need not move together; one release everywhere is still simplest.
 
 <strong class="st">Limit.</strong> The macOS binaries are not signed or
 notarised, and have been run on macOS no further than `--version`.

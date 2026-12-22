@@ -1,0 +1,44 @@
+{{- if and .Values.ingress.enabled (or .Values.console.enabled .Values.enroll.scim.enabled) }}
+{{- if not .Values.ingress.host }}
+{{- fail "ingress.host: the console's and SCIM's public host name" }}
+{{- end }}
+{{- $fullname := include "noosphere.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "noosphere.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          {{- if .Values.enroll.scim.enabled }}
+          - path: /scim/v2
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-web
+                port: {name: scim}
+          {{- end }}
+          {{- if .Values.console.enabled }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-web
+                port: {name: console}
+          {{- end }}
+{{- end }}

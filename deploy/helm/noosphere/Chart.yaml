@@ -1,0 +1,15 @@
+apiVersion: v2
+name: noosphere
+description: >-
+  A Noosphere org node on Kubernetes: the node people's and teams' nodes link
+  to, with optional sign-in (enrollment), SCIM and the organisation's console.
+type: application
+# The chart's own version follows the release, as appVersion does.
+version: 0.4.1
+appVersion: "0.4.1"
+home: https://sashman.github.io/noosphere/
+sources:
+  - https://github.com/sashman/noosphere
+annotations:
+  licenses: MIT OR Apache-2.0
+keywords: [noosphere, agents, mesh]

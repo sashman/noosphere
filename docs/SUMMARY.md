@@ -63,6 +63,7 @@
   - [Revoke access](guides/org/revoke.md)
   - [Keep the signing key off the org node](guides/org/signer.md)
   - [The org console](guides/org/console.md)
+  - [Run the org node on Kubernetes](guides/org/kubernetes.md)
 - [Watch the mesh](guides/watch/console.md)
   - [Trace a conversation](guides/watch/trace.md)
   - [Read the audit journal](guides/watch/audit.md)

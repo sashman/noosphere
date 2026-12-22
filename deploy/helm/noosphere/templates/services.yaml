@@ -1,0 +1,66 @@
+{{- $fullname := include "noosphere.fullname" . }}
+# The StatefulSet's governing Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-headless
+  labels:
+    {{- include "noosphere.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "noosphere.selectorLabels" . | nindent 4 }}
+  ports:
+    - {name: links, port: {{ .Values.links.port }}, targetPort: links}
+---
+# Links from people's and teams' nodes: encrypted TCP, authenticated by key.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-links
+  labels:
+    {{- include "noosphere.labels" . | nindent 4 }}
+  {{- with .Values.links.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.links.service.type }}
+  {{- if and (ne .Values.links.service.type "ClusterIP") .Values.links.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ .Values.links.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- with .Values.links.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    {{- include "noosphere.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: links
+      port: {{ .Values.links.port }}
+      targetPort: links
+      protocol: TCP
+      {{- if and .Values.links.service.nodePort (ne .Values.links.service.type "ClusterIP") }}
+      nodePort: {{ .Values.links.service.nodePort }}
+      {{- end }}
+{{- if or .Values.console.enabled .Values.enroll.scim.enabled }}
+---
+# The console and SCIM, for the ingress controller to reach.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-web
+  labels:
+    {{- include "noosphere.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "noosphere.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- if .Values.console.enabled }}
+    - {name: console, port: {{ .Values.console.port }}, targetPort: console}
+    {{- end }}
+    {{- if .Values.enroll.scim.enabled }}
+    - {name: scim, port: {{ .Values.enroll.scim.port }}, targetPort: scim}
+    {{- end }}
+{{- end }}

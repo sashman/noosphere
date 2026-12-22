@@ -40,7 +40,8 @@ pub struct ScimConfig {
     /// are read from the settings file's folder.
     pub token_file: PathBuf,
     /// Where to keep users and groups between restarts. Defaults to
-    /// `scim-state.json` next to the settings.
+    /// `scim-state.json` in the node's `--state-dir`, else next to the
+    /// settings; a relative path is taken from the same folder.
     #[serde(default)]
     pub state_file: Option<PathBuf>,
 }
@@ -92,6 +93,7 @@ pub async fn serve(
     signer: Arc<dyn Signer>,
     settings: &crate::enroll::EnrollConfig,
     settings_dir: &std::path::Path,
+    state_dir: &std::path::Path,
 ) -> Result<()> {
     let Some(config) = &settings.scim else {
         return Ok(());
@@ -113,11 +115,13 @@ pub async fn serve(
         "the SCIM token in {} is shorter than 32 characters",
         token_path.display()
     );
-    let state_file = config
-        .state_file
-        .as_ref()
-        .map(resolve)
-        .unwrap_or_else(|| settings_dir.join("scim-state.json"));
+    // Written, so relative to the state folder (--state-dir), which is the
+    // settings folder unless that is given.
+    let state_file = match &config.state_file {
+        Some(p) if p.is_absolute() => p.clone(),
+        Some(p) => state_dir.join(p),
+        None => state_dir.join("scim-state.json"),
+    };
     let store = std::fs::read_to_string(&state_file)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -724,9 +728,15 @@ mod tests {
             "scim": {"listen": addr, "token-file": "scim-token"},
         }))
         .unwrap();
-        serve(org.clone(), Arc::new(signing), &settings, dir.path())
-            .await
-            .unwrap();
+        serve(
+            org.clone(),
+            Arc::new(signing),
+            &settings,
+            dir.path(),
+            dir.path(),
+        )
+        .await
+        .unwrap();
         Setup {
             _dir: dir,
             org,

@@ -199,6 +199,7 @@ How it works: [Architecture](docs/concepts/protocol.md#architecture), [Releases]
 - **`scripts/release.sh` asks before pushing, and the workflow refuses a tag that does not match the version.**
 - **`noosphere upgrade` checks like `install.sh` and restarts the node with `exec`,** keeping its process id, arguments and state.
 - **Mixed releases from 0.2 link (protocol 1);** one release everywhere is just simplest.
+- **The org node runs on Kubernetes from the release's own binaries (22 December 2026).** An image of the static musl binaries on distroless, non-root, and a Helm chart released at the same version, so an upgrade is a tag change; every node flag also reads a `NOOSPHERE_*` variable, `--state-dir` separates the key (a Secret) from what the node writes (a volume), and `--health` serves probes. Why: running the org node is the step an organisation repeats, and a cluster is where most would put it. One replica: several org nodes behind one name would need shared state, not built. `noosphere upgrade` refuses in a container, where the image would undo it. Evidence: the chart's smoke test in kind (install, link from outside, restart and upgrade with the store intact), run in CI.
 - Not yet tested: macOS beyond `--version`; laptops beyond field tests 15 and 16 ([Running a field test](docs/project/field-test.md)).
 
 ## What the field tests taught

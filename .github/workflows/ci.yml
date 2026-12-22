@@ -33,3 +33,35 @@ jobs:
         with:
           tool: mdbook@0.5.4
       - run: mdbook build docs
+
+  # The Helm chart and the image: lint, validate the rendered manifests, and
+  # run the chart in a kind cluster against a node on the runner.
+  kube:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - uses: azure/setup-helm@v5
+      - name: Lint and validate the chart
+        run: |
+          helm lint deploy/helm/noosphere --set trust=K
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+          for values in "--set trust=K" "-f deploy/kubernetes/values.yaml"; do
+            helm template t deploy/helm/noosphere $values | ~/go/bin/kubeconform -strict -summary -
+          done
+      - name: Build the image from this commit
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq clang
+          export CC_x86_64_unknown_linux_musl=clang
+          cargo build --release --locked --target x86_64-unknown-linux-musl -p noosphere-cli -p noosphere-mcp
+          mkdir -p bin/amd64
+          cp target/x86_64-unknown-linux-musl/release/noosphere target/x86_64-unknown-linux-musl/release/noosphere-mcp bin/amd64/
+          docker build -f deploy/container/Dockerfile --platform linux/amd64 -t noosphere:smoke .
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: smoke
+      - run: kind load docker-image noosphere:smoke --name smoke
+      - name: Smoke test
+        run: deploy/kubernetes/smoke.sh noosphere:smoke target/x86_64-unknown-linux-musl/release/noosphere

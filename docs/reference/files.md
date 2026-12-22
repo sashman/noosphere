@@ -18,8 +18,10 @@ list, keep the mode you give them.
 
 The node key is `~/.config/noosphere/node-key` unless `--key-file` says
 otherwise (`$XDG_CONFIG_HOME` replaces `~/.config`). The node keeps its other
-files beside it, named after it. The folder itself is created with default
-permissions.
+files beside it, named after it, or in `--state-dir` when given (still named
+after the key), so the key can sit read-only somewhere else, such as a
+Kubernetes Secret. The trust list's `.changes` file then goes in
+`--state-dir` too. Folders Noosphere creates are `0700`.
 
 | File | Mode | Contents | Safe to delete? |
 |---|---|---|---|

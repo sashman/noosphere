@@ -596,12 +596,20 @@ fn apply_key_changes(listed: &TrustList, changes: &[KeyChange]) -> (TrustList, V
 
 impl TrustFile {
     pub fn open(path: &Path) -> Result<Self, String> {
+        let mut changes_path = path.as_os_str().to_owned();
+        changes_path.push(".changes");
+        Self::open_with_changes(path, std::path::PathBuf::from(changes_path))
+    }
+
+    /// The trust list at `path`, keeping the key changes it takes in
+    /// `changes_path` rather than next to it, so the list can be read-only.
+    pub fn open_with_changes(
+        path: &Path,
+        changes_path: std::path::PathBuf,
+    ) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let listed = TrustList::parse(&text, path.display().to_string())?;
-        let mut changes_path = path.as_os_str().to_owned();
-        changes_path.push(".changes");
-        let changes_path = std::path::PathBuf::from(changes_path);
         let mut state = TrustState {
             text,
             listed,
