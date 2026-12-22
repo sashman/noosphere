@@ -1167,7 +1167,7 @@ mod tests {
         let fake = dir.path().join("fake-claude");
         std::fs::write(
             &fake,
-            "#!/bin/sh\ncat >/dev/null\necho '{\"is_error\":false,\"structured_output\":{\"purpose\":\"The payments API, now adding retry budgets\\nto refunds\"}}'\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"is_error\":false,\"structured_output\":{\"purpose\":\"The payments API, now adding retry budgets\\nto refunds\"}}'\n",
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
