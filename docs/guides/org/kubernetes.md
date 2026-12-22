@@ -211,7 +211,7 @@ describes. The rule's `issuer` is the cluster's service account issuer
 Upgrading is a new image tag:
 
 ```sh
-helm upgrade noosphere oci://ghcr.io/sashman/charts/noosphere -n noosphere --reuse-values --version 0.5.0
+helm upgrade noosphere oci://ghcr.io/sashman/charts/noosphere -n noosphere --reuse-values --version 0.5.1
 ```
 
 The chart's version is the release's, and its image tag defaults to it, so
