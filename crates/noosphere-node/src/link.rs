@@ -2624,17 +2624,24 @@ impl Node {
             if failed {
                 return;
             }
-            // A node about to enroll waits while its person signs in: it
-            // gets longer, and stops counting as a link not linked yet.
-            if enroll && enroll_permit.is_none() {
-                let Ok(p) = enrolling.clone().try_acquire_owned() else {
-                    tracing::debug!("too many nodes waiting to enroll: closing one more");
-                    return;
-                };
+            // A node from before 0.6.3 about to enroll holds its connection
+            // while its person signs in: it gets longer, and stops counting
+            // as a link not linked yet. Newer nodes dial again to enroll,
+            // so when every such place is taken (anyone can take one) the
+            // connection keeps the short limits, and a node that has its
+            // token at hand still enrolls.
+            if enroll
+                && enroll_permit.is_none()
+                && let Ok(p) = enrolling.clone().try_acquire_owned()
+            {
                 enroll_permit = Some(p);
                 drop(permit.take());
                 deadline = tokio::time::Instant::now() + limits.enroll_wait;
                 idle = limits.enroll_wait;
+            } else if enroll && enroll_permit.is_none() {
+                tracing::debug!(
+                    "every place for a node waiting to enroll is taken; this one gets the usual limits"
+                );
             }
             if matches!(link, LinkState::Linked { .. }) {
                 break;

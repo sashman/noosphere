@@ -131,7 +131,13 @@ fn stderr(o: &Output) -> String {
 fn plain_http_to_another_host_is_refused() {
     let scratch = tempfile::tempdir().unwrap();
     let share = scratch.path().join("share");
-    for from in ["http://example.com/releases", "ftp://example.com/releases"] {
+    for from in [
+        "http://example.com/releases",
+        "ftp://example.com/releases",
+        "http://127.evil.com/releases",
+        "http://127.0.0.1.nip.io/releases",
+        "http://127.0.0.1@example.com/releases",
+    ] {
         let o = install(scratch.path(), &share, from, &[]);
         assert!(!o.status.success(), "{from} was accepted");
         assert!(stderr(&o).contains("--from"), "{}", stderr(&o));
@@ -139,9 +145,11 @@ fn plain_http_to_another_host_is_refused() {
     // Refused before anything is downloaded or written.
     assert!(!scratch.path().join("bin").exists());
     // On this machine, http is allowed; nothing answers on port 1.
-    let o = install(scratch.path(), &share, "http://127.0.0.1:1", &[]);
-    assert!(!o.status.success());
-    assert!(stderr(&o).contains("could not download"), "{}", stderr(&o));
+    for from in ["http://127.0.0.1:1", "http://127.1.2.3:1/releases"] {
+        let o = install(scratch.path(), &share, from, &[]);
+        assert!(!o.status.success());
+        assert!(stderr(&o).contains("could not download"), "{}", stderr(&o));
+    }
 }
 
 #[test]

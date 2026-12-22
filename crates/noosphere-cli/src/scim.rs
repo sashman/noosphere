@@ -335,11 +335,21 @@ impl Scim {
             return found.into_iter().map(Revoke::Person).collect();
         }
         let guess = crate::enroll::person_name(&user.user_name);
+        let guessed = |guess: String| {
+            // The name may not be the one they enrolled under: say so, so
+            // a miss is found.
+            tracing::warn!(user = %user.user_name, person = %guess, "no record of this SCIM user's enrollment; revoking the name their userName gives");
+            self.node.audit(
+                "scim",
+                json!({"user": user.user_name, "person": guess, "state": "guessed", "reason": "enrolled before the record of enrolled people began; check the person enrolled under this name"}),
+            );
+            vec![Revoke::Person(guess)]
+        };
         match self.people.get(&guess) {
             // Not enrolled since the record began, or recorded with no
             // names to tell its holder by.
-            None if !guess.is_empty() => vec![Revoke::Person(guess)],
-            Some(e) if e.names.is_empty() => vec![Revoke::Person(guess)],
+            None if !guess.is_empty() => guessed(guess),
+            Some(e) if e.names.is_empty() => guessed(guess),
             _ => {
                 tracing::warn!(user = %user.user_name, "no enrolled person matches this SCIM user");
                 self.node.audit(
@@ -938,6 +948,15 @@ mod tests {
         assert_eq!(code, 200);
         assert!(!s.trusted("laptop"), "ann's node is revoked");
         assert!(s.trusted("ci"), "the team's node is not");
+        // Ann enrolled before the record of enrolled people: the name was
+        // guessed from userName, and the journal says so.
+        let audit = noosphere_node::audit::read(&s.dir.path().join("audit.jsonl"));
+        assert!(
+            audit
+                .iter()
+                .any(|e| e["state"] == "guessed" && e["person"] == "ann"),
+            "{audit:?}"
+        );
     }
 
     #[tokio::test]

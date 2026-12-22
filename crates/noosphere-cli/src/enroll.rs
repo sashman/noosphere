@@ -450,8 +450,13 @@ impl OidcEnroller {
         if name.is_empty() {
             return Err("the token names no one Noosphere can use".into());
         }
-        // A name stays the person's who first enrolled under it.
-        let sub = claims["sub"].as_str().unwrap_or_default();
+        // A name stays the person's who first enrolled under it, told
+        // apart by the account's `sub`: without one, every such account
+        // would look alike.
+        let sub = claims["sub"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("the token has no `sub`, so Noosphere cannot tell whose account it is")?;
         self.enrolled
             .bind(&name, sub, provider_names(claims, &self.config.name_claims))?;
         Ok((name, groups))
@@ -633,7 +638,10 @@ impl People {
                 )
             })?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                tracing::info!(path = %path.display(), "no record of enrolled people yet; starting one");
+                tracing::warn!(
+                    path = %path.display(),
+                    "no record of enrolled people yet; starting one. Until each person enrolled before now enrolls again, SCIM revokes them by the name their userName gives, which misses anyone whose provider names them differently"
+                );
                 Default::default()
             }
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
@@ -963,16 +971,24 @@ pub async fn run(args: &Args, me: Enrollee<'_>) -> Result<NodeCert> {
         return renew(&record, &me).await;
     }
     let org = args.org.clone().context("--org is needed")?;
-    let (mut client, info, issuers) = connect(&org, &me).await?;
+    let (client, info, issuers) = connect(&org, &me).await?;
+    let mut client = Some(client);
     let mut refresh = None;
     let token = match (&args.token_file, args.workload) {
         (Some(path), _) => read_token(path)?,
         (None, Some(Workload::GithubActions)) => github_actions_token(&args.audience).await?,
         (None, None) => {
+            // Signing in may take the person minutes: hold no connection
+            // to the org node meanwhile, and dial it again after.
+            drop(client.take());
             let signed_in = device_sign_in(&info, !args.no_browser).await?;
             refresh = signed_in.refresh_token;
             signed_in.id_token
         }
+    };
+    let mut client = match client {
+        Some(c) => c,
+        None => connect(&org, &me).await?.0,
     };
     let cert = request_cert(&mut client, &org, &me, &issuers, token).await?;
     // Kept only for a node that got a certificate, to renew it.
@@ -1440,6 +1456,15 @@ pub(crate) mod tests {
         dir: &Path,
         services: Vec<ServiceRule>,
     ) -> (Arc<noosphere_node::Node>, String, PathBuf) {
+        org_node_limited(idp, dir, services, Default::default()).await
+    }
+
+    async fn org_node_limited(
+        idp: &FakeIdp,
+        dir: &Path,
+        services: Vec<ServiceRule>,
+        limits: noosphere_node::LinkLimits,
+    ) -> (Arc<noosphere_node::Node>, String, PathBuf) {
         let signing = NodeKey::load_or_create(&dir.join("signing-key")).unwrap();
         let org_ca = dir.join("org-ca");
         std::fs::write(&org_ca, format!("{} acme\n", signing.public())).unwrap();
@@ -1478,7 +1503,11 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let addr = links.local_addr().unwrap().to_string();
-        tokio::spawn(noosphere_node::serve_links(node.clone(), links));
+        tokio::spawn(noosphere_node::serve_links_with(
+            node.clone(),
+            links,
+            limits,
+        ));
         (node, addr, org_ca)
     }
 
@@ -1543,6 +1572,67 @@ pub(crate) mod tests {
             assert!(Instant::now() < deadline, "the enrolled node never linked");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn connections_that_ask_and_go_quiet_do_not_keep_others_from_enrolling() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = FakeIdp::start(serde_json::json!({
+            "preferred_username": "ann", "groups": ["noosphere-members"],
+        }))
+        .await;
+        let limits = noosphere_node::LinkLimits {
+            enrolling: 2,
+            ..Default::default()
+        };
+        let (_org, addr, org_ca) = org_node_limited(&idp, dir.path(), vec![], limits).await;
+        // Anyone can ask how to enroll, with any key, and then say nothing.
+        let mut quiet = Vec::new();
+        for _ in 0..2 {
+            let (mut c, _) = noosphere_node::dial_encrypted(&addr, &NodeKey::generate())
+                .await
+                .unwrap();
+            assert!(matches!(
+                c.request(Request::EnrollInfo).await.unwrap(),
+                Response::EnrollInfo { .. }
+            ));
+            quiet.push(c);
+        }
+        // A person signing in in a browser still enrolls: the node dials
+        // again once it has the token.
+        let key = NodeKey::generate();
+        let args = Args {
+            org: Some(addr.clone()),
+            renew: false,
+            token_file: None,
+            no_browser: true,
+            workload: None,
+            audience: default_audience(),
+        };
+        let cert = run(&args, enrollee(&key, dir.path(), &org_ca))
+            .await
+            .unwrap();
+        assert_eq!(cert.subject, "ann");
+        // So does one with its token at hand, on the connection it asked on.
+        let token = dir.path().join("token");
+        std::fs::write(
+            &token,
+            sign(
+                &idp.encoding,
+                &idp.url,
+                serde_json::json!({"preferred_username": "ann", "groups": ["noosphere-members"]}),
+            ),
+        )
+        .unwrap();
+        let key = NodeKey::generate();
+        let mut me = enrollee(&key, dir.path(), &org_ca);
+        me.node = "desk".into();
+        let args = Args {
+            token_file: Some(token),
+            ..args
+        };
+        assert_eq!(run(&args, me).await.unwrap().node, "desk");
+        drop(quiet);
     }
 
     #[tokio::test]
@@ -1965,6 +2055,10 @@ pub(crate) mod tests {
             claims["sub"] = serde_json::json!(claims.to_string());
             assert_eq!(enroller.person(&claims).is_ok(), ok, "{claims}");
         }
+        // An empty `sub` would make every such account look alike.
+        let mut claims = serde_json::json!({"preferred_username": "w", "sub": ""});
+        claims["groups"] = groups.clone();
+        assert!(enroller.person(&claims).is_err());
         // The unverified email is not kept as a name SCIM can find z by.
         assert!(
             enroller

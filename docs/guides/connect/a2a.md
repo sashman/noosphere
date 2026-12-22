@@ -106,7 +106,10 @@ first line is the summary and the rest is the plan. As data:
 ```
 
 Topics are worked out from the text when none are given. The task stays
-working for `task-hours` (default 24), taking answers. Each finding, ask or
+working for `task-hours` (default 24), taking answers. The endpoint reads
+the participant's newest 1,000 messages of each kind; if all 1,000 are inside
+`task-hours`, older ones may be missing, so `GetTask` and `ListTasks` answer
+with an error rather than report a live task as not found. Each finding, ask or
 receipt sent to the participant about the intent becomes one artifact, with
 two parts: text a person can read, and data with the message itself (`type`,
 `id`, `from`, `sentAt`, `inReplyTo`, `body`). When an answer says the work

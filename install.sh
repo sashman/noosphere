@@ -57,6 +57,10 @@ case $releases in
       \[*\]*) host=${host%%]*}]; ;;
       *) host=${host%%:*} ;;
     esac
+    # A loopback address is four numbers, the first 127: 127.evil.com is not.
+    case $host in
+      127.*) printf '%s\n' "$host" | grep -Eq '^127(\.[0-9]{1,3}){3}$' || host=remote ;;
+    esac
     case $host in
       localhost|127.*|\[::1\]) ;;
       *) [ "$insecure" = 1 ] || die "--from $releases is plain http, where the download and its checksum could both be replaced; use https, or pass --insecure if you mean it" ;;

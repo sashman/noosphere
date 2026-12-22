@@ -50,7 +50,11 @@ The person revoked is whoever enrolled with any of the SCIM user's names
 ([How a person is named](sign-in.md#how-a-person-is-named)). A person who
 has not enrolled since that record began is found by the name enrollment
 would give `userName` (`alice@acme.example` is `alice`), unless another
-account holds that name. A change that finds no one, or names a user id
+account holds that name. That is a guess: someone who enrolled as
+`alice.lee` is missed. Each guess is logged and written to the audit journal
+(`"state": "guessed"`, with the name), so check those; the record began when
+the org node first ran 0.6.2, and a person is in it once they enroll or
+renew again. A change that finds no one, or names a user id
 the node does not know, revokes nothing and is logged and written to the
 audit journal (`"state": "no-person"` or `"unknown-user"`).
 

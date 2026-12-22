@@ -107,8 +107,12 @@ token, which is how enrollment works (see
 A connection must be linked within 30 seconds of being accepted, sending
 each request within ten; otherwise it is closed. At most 256 connections
 wait to be linked at once, and one more is closed straight away until one
-of them links or goes. A connection that asked where to sign in waits
-apart, for up to 30 minutes while its person signs in, at most 64 at once.
+of them links or goes. `noosphere enroll` holds no connection while its
+person signs in: it asks where to sign in, closes, and dials again with the
+token, so connections that ask and go quiet keep no one from enrolling. For
+nodes from before 0.6.3, which wait on the connection, one that asked where
+to sign in waits apart, for up to 30 minutes, at most 64 at once; when all
+64 are taken, a new one keeps the 30-second limits.
 The dialling side gives up on an answer after the same 30 seconds, and
 `noosphere enroll` after 30 seconds. A failed `accept`, such as running
 out of file descriptors, is logged and the listener carries on; only a

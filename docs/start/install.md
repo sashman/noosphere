@@ -49,7 +49,7 @@ Pass options after `sh -s --`, or download `install.sh` and run
 | `--bin-dir DIR` | `NOOSPHERE_BIN_DIR` | `~/.local/bin` |
 | `--share-dir DIR` | `NOOSPHERE_SHARE_DIR` | `$XDG_DATA_HOME/noosphere` (`~/.local/share/noosphere`) |
 | `--attestation MODE` | `NOOSPHERE_ATTESTATION` | `auto`; `require` refuses to install without the provenance check, `skip` never runs it |
-| `--from URL` | `NOOSPHERE_RELEASES_URL` | the GitHub releases page; must be https, or http on this machine (`localhost`, `127.0.0.1`, `[::1]`) |
+| `--from URL` | `NOOSPHERE_RELEASES_URL` | the GitHub releases page; must be https, or http on this machine (`localhost`, a 127.x.y.z address, `[::1]`; not a name such as `127.example.com`) |
 | `--insecure` | none | allows `--from` over plain http to another machine, where the archive and its checksum could both be replaced on the way |
 
 With curl, downloads and their redirects stay on https; with wget (used
