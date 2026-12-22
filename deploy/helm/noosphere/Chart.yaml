@@ -5,8 +5,8 @@ description: >-
   to, with optional sign-in (enrollment), SCIM and the organisation's console.
 type: application
 # The chart's own version follows the release, as appVersion does.
-version: 0.6.3
-appVersion: "0.6.3"
+version: 0.6.4
+appVersion: "0.6.4"
 home: https://sashman.github.io/noosphere/
 sources:
   - https://github.com/sashman/noosphere

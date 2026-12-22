@@ -12,7 +12,7 @@
 #   docker compose up -d
 #
 # Variables (in .env or the shell), each with its default:
-#   NOOSPHERE_TAG=0.6.3          the image's version; upgrading is changing it
+#   NOOSPHERE_TAG=0.6.4          the image's version; upgrading is changing it
 #   NOOSPHERE_IMAGE=ghcr.io/sashman/noosphere   or a mirror of it
 #   NOOSPHERE_LINKS_PORT=7477    where links are published: a port, or
 #                                address:port to publish on one address only
@@ -35,7 +35,7 @@ x-hardening: &hardening
 
 services:
   node:
-    image: ${NOOSPHERE_IMAGE:-ghcr.io/sashman/noosphere}:${NOOSPHERE_TAG:-0.6.3}
+    image: ${NOOSPHERE_IMAGE:-ghcr.io/sashman/noosphere}:${NOOSPHERE_TAG:-0.6.4}
     command: [node]
     restart: unless-stopped
     <<: *hardening
@@ -73,7 +73,7 @@ services:
   # path on the volume, /var/lib/noosphere/audit.jsonl. Put a TLS proxy in
   # front of its port.
   console:
-    image: ${NOOSPHERE_IMAGE:-ghcr.io/sashman/noosphere}:${NOOSPHERE_TAG:-0.6.3}
+    image: ${NOOSPHERE_IMAGE:-ghcr.io/sashman/noosphere}:${NOOSPHERE_TAG:-0.6.4}
     command: [console, --sign-in, /etc/noosphere/config/console.json]
     profiles: [console]
     restart: unless-stopped
