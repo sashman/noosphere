@@ -77,6 +77,15 @@ work not yet built.
 - <strong class="st">Limit.</strong> **The org console's sessions live in
   memory,** so a restart signs everyone out
   ([The org console](identity.md#the-org-console)).
+- <strong class="st">Limit.</strong> **The org console holds 1,000 sign-ins
+  under way,** the oldest dropped first, so a flood of starts can make a
+  real sign-in start again; a provider's keys are read at most every 30
+  seconds, so a key it just rotated in may be refused for that long
+  ([The org console](../guides/org/console.md)).
+- <strong class="st">Limit.</strong> **A person name belongs to the first
+  account that enrolled under it,** so two accounts whose names read the
+  same cannot both enroll until `name-claims` tells them apart
+  ([How a person is named](../guides/org/sign-in.md#how-a-person-is-named)).
 - <strong class="st">Not built.</strong> **No org-signed trust list
   without an identity provider,** so such an organisation edits trust lists
   on every machine and takes a key change without an admin's signature

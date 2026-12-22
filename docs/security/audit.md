@@ -33,6 +33,10 @@ line looks like this:
   lines. A write that fails is logged and does not stop enrollment.
 - **Kept.** Appended, never pruned or rewritten by Noosphere. How long to
   keep it is your organisation's rule.
+- **Refusals at the console are coalesced,** since anyone who can reach
+  it can be refused: the same refusal (who and why) is written once a
+  minute, at most 20 a minute are written, and the rest are counted in one
+  `"state": "refusals-not-written"` line after the minute.
 - **Shipping it.** Point the log agent you already run at it (Vector,
   Fluent Bit, the OpenTelemetry Collector's `filelog` receiver) and send it
   to your log store or SIEM as it is written. That is also what makes it

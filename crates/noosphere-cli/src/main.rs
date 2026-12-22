@@ -1281,13 +1281,16 @@ async fn run_node(
         // Next to the key, or in --state-dir: how far this node got in each linked node's log.
         let cursors = links.state_path("cursors.json");
         if let Some(path) = &links.enroll {
-            let enroller = std::sync::Arc::new(enroll::OidcEnroller::from_file(path)?);
+            let dir = path.parent().unwrap_or(std::path::Path::new("."));
+            let written = links.state_dir.as_deref().unwrap_or(dir);
+            let people = enroll::People::open(written.join("people.json"))?;
+            let enroller = std::sync::Arc::new(
+                enroll::OidcEnroller::from_file(path)?.with_people(std::sync::Arc::new(people)),
+            );
             if !links.hub {
                 tracing::warn!("--enroll without --hub: people usually enroll with their org node");
             }
             builder = builder.enroller(enroller.clone());
-            let dir = path.parent().unwrap_or(std::path::Path::new("."));
-            let written = links.state_dir.as_deref().unwrap_or(dir);
             if let Some(audit) = enroller.config().audit_path(written) {
                 builder = builder.audit(
                     noosphere_node::audit::Audit::open(&audit)
@@ -1347,6 +1350,7 @@ async fn run_node(
         scim::serve(
             node.clone(),
             enroller.signer(),
+            enroller.people(),
             enroller.config(),
             &dir,
             &written,

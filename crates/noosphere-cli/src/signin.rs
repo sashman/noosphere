@@ -137,7 +137,7 @@ impl Who {
         // verified: some providers leave it out for addresses they checked).
         let verified = email
             .clone()
-            .filter(|_| claims["email_verified"].as_bool() != Some(false));
+            .filter(|_| !crate::enroll::email_unverified(claims));
         let name = email
             .or_else(|| claims["preferred_username"].as_str().map(str::to_owned))
             .or_else(|| claims["sub"].as_str().map(str::to_owned))
@@ -184,8 +184,20 @@ struct Session {
 
 /// How long a sign-in may take at the provider.
 const PENDING_FOR: Duration = Duration::from_secs(600);
-/// Sign-ins under way kept at most, so a flood cannot fill memory.
-const MAX_PENDING: usize = 1_000;
+/// Sign-ins under way kept at most, so a flood cannot fill memory; past
+/// this the oldest is dropped, so a new one can always start.
+pub(crate) const MAX_PENDING: usize = 1_000;
+/// Refusals are written to the audit journal at most this many to a
+/// minute, each different one once; the rest are counted in one line.
+const REFUSALS_A_MINUTE: usize = 20;
+const REFUSALS_EVERY: Duration = Duration::from_secs(60);
+
+/// Refusals written in the current minute, and how many were not.
+struct Refusals {
+    since: Instant,
+    written: std::collections::HashSet<String>,
+    held: u64,
+}
 
 /// The console's sign-in, either kind.
 pub struct SignIn {
@@ -197,6 +209,7 @@ pub struct SignIn {
     pending: Mutex<HashMap<String, Pending>>,
     sessions: Mutex<HashMap<String, Session>>,
     audit: Audit,
+    refusals: Mutex<Refusals>,
 }
 
 pub enum Outcome {
@@ -290,6 +303,11 @@ impl SignIn {
             pending: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             audit,
+            refusals: Mutex::new(Refusals {
+                since: Instant::now(),
+                written: Default::default(),
+                held: 0,
+            }),
         })
     }
 
@@ -320,7 +338,35 @@ impl SignIn {
         format!("{}/callback", self.config.public_url.trim_end_matches('/'))
     }
 
+    /// Writes to the audit journal. Anyone who can reach the console can
+    /// be refused, so refusals are coalesced: the same refusal (who and
+    /// why, whatever the path) is written once a minute, at most
+    /// [`REFUSALS_A_MINUTE`] are written a minute, and the rest are
+    /// counted in one `refusals-not-written` line after the minute.
     pub fn audit(&self, kind: &str, data: serde_json::Value) {
+        {
+            let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
+            if r.since.elapsed() >= REFUSALS_EVERY {
+                if r.held > 0 {
+                    self.audit.write(
+                        noosphere_client::now_ms(),
+                        "console",
+                        "console",
+                        serde_json::json!({"state": "refusals-not-written", "count": r.held, "seconds": r.since.elapsed().as_secs()}),
+                    );
+                }
+                r.since = Instant::now();
+                r.written.clear();
+                r.held = 0;
+            }
+            if data["state"] == "refused" {
+                let key = format!("{}|{}", data["who"], data["reason"]);
+                if r.written.len() >= REFUSALS_A_MINUTE || !r.written.insert(key) {
+                    r.held += 1;
+                    return;
+                }
+            }
+        }
         self.audit
             .write(noosphere_client::now_ms(), "console", kind, data);
     }
@@ -333,8 +379,17 @@ impl SignIn {
         {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             pending.retain(|_, p| p.at.elapsed() < PENDING_FOR);
-            if pending.len() >= MAX_PENDING {
-                return None;
+            // Anyone can start sign-ins: the oldest makes way, so a flood
+            // cannot shut real people out.
+            while pending.len() >= MAX_PENDING {
+                let Some(oldest) = pending
+                    .iter()
+                    .min_by_key(|(_, p)| p.at)
+                    .map(|(k, _)| k.clone())
+                else {
+                    break;
+                };
+                pending.remove(&oldest);
             }
             pending.insert(
                 state.clone(),
@@ -630,5 +685,51 @@ mod tests {
             json!({"preferred_username": "alice@example.com"})
         ));
         assert!(!admitted(allow, json!({"sub": "alice@example.com"})));
+    }
+
+    #[tokio::test]
+    async fn a_flood_of_refusals_writes_a_bounded_number_of_audit_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let config: SignInConfig = serde_json::from_value(json!({
+            "public-url": "https://console.acme.example",
+            "proxy": {"header": "X-Token", "issuer": "https://idp.invalid", "audience": "app", "jwks-uri": "https://idp.invalid/keys"},
+            "allow": {"domains": ["acme.example"]},
+        }))
+        .unwrap();
+        let si = SignIn::new(config, dir.path(), Audit::open(&path).unwrap())
+            .await
+            .unwrap();
+        for i in 0..10_000 {
+            si.audit(
+                "console",
+                json!({"state": "refused", "reason": "not a signed token", "path": format!("/p{i}")}),
+            );
+            si.audit(
+                "console",
+                json!({"state": "refused", "reason": format!("varied {i}")}),
+            );
+        }
+        // Not refusals: always written.
+        si.audit(
+            "console",
+            json!({"who": "ann@acme.example", "state": "opened"}),
+        );
+        let lines = noosphere_node::audit::read(&path);
+        assert!(lines.len() <= REFUSALS_A_MINUTE + 1, "{}", lines.len());
+        assert_eq!(lines.last().unwrap()["state"], "opened");
+        // The next minute counts what was not written in one line.
+        si.refusals.lock().unwrap().since -= REFUSALS_EVERY;
+        si.audit(
+            "console",
+            json!({"state": "refused", "reason": "not a signed token"}),
+        );
+        let lines = noosphere_node::audit::read(&path);
+        let held = lines
+            .iter()
+            .find(|l| l["state"] == "refusals-not-written")
+            .expect("a count");
+        assert_eq!(held["count"], 20_000 - REFUSALS_A_MINUTE as u64);
+        assert_eq!(lines.last().unwrap()["state"], "refused");
     }
 }

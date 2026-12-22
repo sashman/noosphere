@@ -90,8 +90,8 @@ Write the enrollment settings, for example `/etc/noosphere/enroll.json`:
 `signing-key` is read relative to this file. Set `"required-group": null` to let
 anyone the provider signs in enroll. The `scopes` default to `openid profile
 email offline_access`. Other keys: `groups-claim` (default `groups`),
-`name-claims` (default `preferred_username`, then `email`; an email gives
-its part before the `@`), `jwks-uri` if the provider's discovery document
+`name-claims` (default `preferred_username`, then `email`; see
+[How a person is named](#how-a-person-is-named)), `jwks-uri` if the provider's discovery document
 does not name its keys, `services` ([Service nodes](service-nodes.md)),
 `scim` ([Revoke access](revoke.md)), `signer` ([Keep the signing key off the
 org node](signer.md)) and `audit` ([Read the audit journal](../watch/audit.md)).
@@ -106,6 +106,26 @@ The org node checks each ID token against the provider's published keys:
 issuer, audience (the client id), expiry, signature and group. It then signs a
 certificate, trusts the new node at once and passes the certificate on to the
 other nodes. A node name belongs to one person or team at a time.
+
+### How a person is named
+
+The person's name is the first of `name-claims` the token has, made fit for
+ids: the part before any `@`, in lower case, with every character but
+`a-z`, `0-9`, `-`, `_` and `.` turned into `-`, cut to 48 characters.
+`Ann.Lee@acme.example` is `ann.lee`.
+
+Different accounts can give the same name (`ann@a.example` and
+`ann@b.example`, or `a b` and `a-b`), so a name belongs to the account that
+first enrolled under it: the provider's `sub` for it is recorded in
+`people.json` in the node's `--state-dir`, else next to the settings, and
+another account asking for that name is refused, with the reason in the
+audit journal. Deleting the account over [SCIM](revoke.md) frees its name.
+If your provider has several domains with the same local parts, name people
+by a claim that tells them apart. A name taken from `email` is refused when
+the provider marks the email unverified (`email_verified: false`). The
+record also keeps the names the provider gave each person, so SCIM finds
+who to revoke. A damaged `people.json` stops the node from starting; a
+missing one starts empty.
 
 ## 4. Enroll each node
 

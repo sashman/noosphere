@@ -602,7 +602,7 @@ impl Node {
     }
 
     /// Writes an entry to the journal and to the audit journal.
-    pub(crate) fn audit(&self, kind: &str, data: serde_json::Value) {
+    pub fn audit(&self, kind: &str, data: serde_json::Value) {
         self.audit
             .write(self.clock.now_ms(), &self.name, kind, data.clone());
         self.note_node(kind, data);

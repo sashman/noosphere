@@ -67,7 +67,11 @@ node by default, and never more than 90 days; the settings are in
    EdDSA signatures only, never `none` or a shared secret.
 6. It requires the group in `required-group` (`noosphere-members` by
    default; `null` lets anyone the provider signs in enroll), names you
-   from `preferred_username` or `email`, and signs a certificate.
+   from `preferred_username` or `email` (not from an email the provider
+   marks unverified), and signs a certificate. A name belongs to the
+   provider account (`sub`) that first enrolled under it, so two accounts
+   whose names read the same are never one person
+   ([How a person is named](../guides/org/sign-in.md#how-a-person-is-named)).
 7. A node name belongs to one person or team at a time: enrolling a name
    someone else holds is refused.
 
@@ -101,8 +105,10 @@ it in every rule, so a service node cannot take a name a person might use.
   provider pushes users and groups to the org node over SCIM 2.0, behind a
   bearer token. A user deactivated or deleted, a user removed from the
   enrolling group, or a service team's group emptied or deleted, is revoked
-  at once. The org node keeps only each user's id, name and whether they
-  are active, and each group's members.
+  at once. The person revoked is whoever enrolled under the user's
+  `userName` or emails, as enrollment recorded them. The org node keeps
+  only each user's id, names and whether they are active, and each
+  group's members, and will not start on a damaged record.
 - **Kept as a set.** Revocations are separate records, never one list that
   is rewritten, so two admins revoking at once never overwrite each other.
 - **How fast.** A revocation spreads like a certificate, ahead of

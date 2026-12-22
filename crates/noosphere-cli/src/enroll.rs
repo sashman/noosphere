@@ -134,6 +134,16 @@ const ALGORITHMS: &[Algorithm] = &[
 
 /// How long the provider's keys are kept before they are read again.
 const JWKS_FOR: Duration = Duration::from_secs(600);
+/// The provider's keys are read at most this often, however many tokens
+/// name a key not among them: anyone can send such a token.
+const JWKS_RETRY: Duration = Duration::from_secs(30);
+
+/// An issuer's keys as last read, and when they were last asked for.
+#[derive(Default)]
+struct Keys {
+    set: Option<(JwkSet, Instant)>,
+    tried: Option<Instant>,
+}
 
 /// Checks ID tokens from one OIDC provider and signs certificates.
 /// One token issuer: where its keys are, and the keys last read.
@@ -141,7 +151,7 @@ pub(crate) struct Issuer {
     issuer: String,
     audience: String,
     jwks_uri: Mutex<Option<String>>,
-    jwks: tokio::sync::Mutex<Option<(JwkSet, Instant)>>,
+    jwks: tokio::sync::Mutex<Keys>,
 }
 
 impl Issuer {
@@ -150,7 +160,7 @@ impl Issuer {
             issuer: issuer.to_owned(),
             audience: audience.to_owned(),
             jwks_uri: Mutex::new(jwks_uri),
-            jwks: tokio::sync::Mutex::new(None),
+            jwks: tokio::sync::Mutex::new(Keys::default()),
         }
     }
 
@@ -171,35 +181,59 @@ impl Issuer {
         Ok(uri)
     }
 
+    /// Reads the issuer's keys into `keys`.
+    async fn fetch(&self, http: &reqwest::Client, keys: &mut Keys) -> Result<(), String> {
+        keys.tried = Some(Instant::now());
+        let uri = self.jwks_uri(http).await?;
+        let set: JwkSet = get_json(http, &uri).await?;
+        keys.set = Some((set, Instant::now()));
+        Ok(())
+    }
+
     /// The issuer's keys, read again when stale or when a token names a
-    /// key not among them (the issuer rotated its keys).
+    /// key not among them (the issuer rotated its keys), but not more
+    /// often than every [`JWKS_RETRY`].
     async fn key_for(
         &self,
         http: &reqwest::Client,
         kid: Option<&str>,
     ) -> Result<jsonwebtoken::jwk::Jwk, String> {
-        let mut cached = self.jwks.lock().await;
-        for fresh in [false, true] {
-            let stale = cached
-                .as_ref()
-                .is_none_or(|(_, at)| at.elapsed() > JWKS_FOR);
-            if fresh || stale {
-                let uri = self.jwks_uri(http).await?;
-                let set: JwkSet = get_json(http, &uri).await?;
-                *cached = Some((set, Instant::now()));
-            }
-            let (set, _) = cached.as_ref().expect("just read");
-            let found = match kid {
+        let mut keys = self.jwks.lock().await;
+        let find = |keys: &Keys| {
+            let (set, _) = keys.set.as_ref()?;
+            match kid {
                 Some(kid) => set.find(kid).cloned(),
                 None if set.keys.len() == 1 => set.keys.first().cloned(),
                 None => None,
-            };
-            if let Some(jwk) = found {
+            }
+        };
+        let may_fetch = |keys: &Keys| keys.tried.is_none_or(|t| t.elapsed() >= JWKS_RETRY);
+        let stale = keys
+            .set
+            .as_ref()
+            .is_none_or(|(_, at)| at.elapsed() > JWKS_FOR);
+        let mut fetched = false;
+        if stale && may_fetch(&keys) {
+            fetched = true;
+            if let Err(e) = self.fetch(http, &mut keys).await {
+                // Stale keys are better than none.
+                if keys.set.is_none() {
+                    return Err(e);
+                }
+                tracing::warn!(issuer = %self.issuer, error = %e, "reading the issuer's keys");
+            }
+        }
+        if let Some(jwk) = find(&keys) {
+            return Ok(jwk);
+        }
+        if !fetched && may_fetch(&keys) {
+            self.fetch(http, &mut keys).await?;
+            if let Some(jwk) = find(&keys) {
                 return Ok(jwk);
             }
-            if fresh || stale {
-                break;
-            }
+        }
+        if keys.set.is_none() {
+            return Err("the issuer's keys could not be read; try again shortly".into());
         }
         Err("the token is signed with a key its issuer does not publish".into())
     }
@@ -296,6 +330,7 @@ pub struct OidcEnroller {
     http: reqwest::Client,
     people: Issuer,
     services: Vec<(ServiceRule, Issuer)>,
+    enrolled: std::sync::Arc<People>,
 }
 
 impl OidcEnroller {
@@ -317,7 +352,20 @@ impl OidcEnroller {
             http: http_client(),
             people,
             services,
+            enrolled: std::sync::Arc::new(People::in_memory()),
         }
+    }
+
+    /// Keeps who enrolled under which name in `people` (`people.json` in
+    /// the node's state folder) instead of in memory only.
+    pub fn with_people(mut self, people: std::sync::Arc<People>) -> Self {
+        self.enrolled = people;
+        self
+    }
+
+    /// Who enrolled under which name.
+    pub fn people(&self) -> std::sync::Arc<People> {
+        self.enrolled.clone()
     }
 
     /// Reads the settings at `path`, and the signing key they name.
@@ -382,14 +430,26 @@ impl OidcEnroller {
         {
             return Err(format!("not in group {required}"));
         }
-        let name = self
+        let (claim, value) = self
             .config
             .name_claims
             .iter()
-            .find_map(|c| claims[c].as_str())
-            .map(person_name)
-            .filter(|n| !n.is_empty())
+            .find_map(|c| claims[c].as_str().map(|v| (c, v)))
             .ok_or("the token names no one Noosphere can use")?;
+        // Anyone may type an email the provider has not checked.
+        if claim == "email" && email_unverified(claims) {
+            return Err(
+                "the name would come from an email the identity provider marks unverified".into(),
+            );
+        }
+        let name = person_name(value);
+        if name.is_empty() {
+            return Err("the token names no one Noosphere can use".into());
+        }
+        // A name stays the person's who first enrolled under it.
+        let sub = claims["sub"].as_str().unwrap_or_default();
+        self.enrolled
+            .bind(&name, sub, provider_names(claims, &self.config.name_claims))?;
         Ok((name, groups))
     }
 
@@ -495,6 +555,159 @@ pub(crate) fn string_list(v: &serde_json::Value) -> Vec<String> {
             .collect(),
         serde_json::Value::String(s) => vec![s.clone()],
         _ => Vec::new(),
+    }
+}
+
+/// Whether the provider marks the token's email unverified: `false`, or
+/// `"false"` from providers that send it as a string. A missing
+/// `email_verified` counts as verified: some providers leave it out for
+/// addresses they checked.
+pub(crate) fn email_unverified(claims: &serde_json::Value) -> bool {
+    match &claims["email_verified"] {
+        serde_json::Value::Bool(b) => !b,
+        serde_json::Value::String(s) => s.eq_ignore_ascii_case("false"),
+        _ => false,
+    }
+}
+
+/// The names a provider gives a person in a token, lowercased, as SCIM
+/// may name them later: those in `name_claims`, the user name, the email
+/// (if not marked unverified) and the UPN.
+fn provider_names(claims: &serde_json::Value, name_claims: &[String]) -> Vec<String> {
+    let usual = ["preferred_username", "email", "upn", "unique_name"];
+    name_claims
+        .iter()
+        .map(String::as_str)
+        .chain(usual)
+        .filter(|c| *c != "email" || !email_unverified(claims))
+        .filter_map(|c| claims[c].as_str())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Who enrolled under a person name: the provider's subject for them
+/// (`sub`), and the names the provider gave them.
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize)]
+pub struct Enrolled {
+    pub sub: String,
+    #[serde(default)]
+    pub names: std::collections::BTreeSet<String>,
+}
+
+/// Names a person kept, at most, for SCIM to find them by.
+const NAMES_KEPT: usize = 16;
+
+/// Who enrolled under each person name, kept in `people.json` in the org
+/// node's state folder. A person name is the subject of certificates and
+/// revocations, and different accounts at the provider can give the same
+/// one (`ann@a.example` and `ann@b.example` both give `ann`), so a name
+/// belongs to the account (`sub`) that first enrolled under it, and SCIM
+/// finds the name a user enrolled under here.
+pub struct People {
+    path: Option<PathBuf>,
+    map: Mutex<std::collections::BTreeMap<String, Enrolled>>,
+}
+
+impl People {
+    /// Kept in memory only.
+    pub fn in_memory() -> Self {
+        Self {
+            path: None,
+            map: Mutex::new(Default::default()),
+        }
+    }
+
+    /// Kept in `path`. A file that is missing starts empty; one that does
+    /// not read is an error, so a damaged file never silently forgets who
+    /// holds which name.
+    pub fn open(path: PathBuf) -> Result<Self> {
+        let map = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).with_context(|| {
+                format!(
+                    "{} is damaged: fix it, or move it away to start again",
+                    path.display()
+                )
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tracing::info!(path = %path.display(), "no record of enrolled people yet; starting one");
+                Default::default()
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        Ok(Self {
+            path: Some(path),
+            map: Mutex::new(map),
+        })
+    }
+
+    fn save(&self, map: &std::collections::BTreeMap<String, Enrolled>) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let tmp = path.with_extension("tmp");
+        let text = serde_json::to_string_pretty(map).expect("people serialise");
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+            tracing::warn!(error = %e, path = %path.display(), "record of enrolled people not saved");
+        }
+    }
+
+    /// Records that account `sub` enrolls as `person`, known also by
+    /// `names`; refused if another account holds the name.
+    pub fn bind(&self, person: &str, sub: &str, names: Vec<String>) -> Result<(), String> {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let new = !map.contains_key(person);
+        let entry = map.entry(person.to_owned()).or_insert_with(|| Enrolled {
+            sub: sub.to_owned(),
+            names: Default::default(),
+        });
+        if entry.sub != sub {
+            return Err(format!(
+                "the name {person} belongs to another account at the identity provider; \
+                 ask the organisation to set `name-claims` to a claim that tells you apart"
+            ));
+        }
+        let before = entry.names.len();
+        for n in names {
+            if entry.names.len() >= NAMES_KEPT {
+                break;
+            }
+            entry.names.insert(n);
+        }
+        if new || before != entry.names.len() {
+            self.save(&map);
+        }
+        Ok(())
+    }
+
+    /// The person names enrolled by someone the provider knows by any of
+    /// `names` (matched without regard to case).
+    pub fn find(&self, names: &[String]) -> Vec<String> {
+        let names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        self.map
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, e)| names.iter().any(|n| e.names.contains(n)))
+            .map(|(p, _)| p.clone())
+            .collect()
+    }
+
+    /// Who holds `person`, if anyone enrolled under it.
+    pub fn get(&self, person: &str) -> Option<Enrolled> {
+        self.map
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(person)
+            .cloned()
+    }
+
+    /// Frees `person` for another account: the one holding it was deleted
+    /// at the provider.
+    pub fn forget(&self, person: &str) {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if map.remove(person).is_some() {
+            self.save(&map);
+        }
     }
 }
 
@@ -1676,5 +1889,125 @@ pub(crate) mod tests {
         assert_eq!(person_name("Ann.Lee@acme.example"), "ann.lee");
         assert_eq!(person_name("o'brien"), "o-brien");
         assert_eq!(person_name("ann"), "ann");
+    }
+
+    #[test]
+    fn a_name_stays_with_the_account_that_first_enrolled_under_it() {
+        // Inputs person_name gives the same name.
+        for (first, second) in [
+            ("alice@a.example", "alice@b.example"),
+            ("a b", "a-b"),
+            (&"x".repeat(60), &("x".repeat(48) + "y")),
+        ] {
+            assert_eq!(person_name(first), person_name(second));
+            let people = People::in_memory();
+            let name = person_name(first);
+            people.bind(&name, "sub-1", vec![first.into()]).unwrap();
+            // The same account again (a renewal) keeps it.
+            people.bind(&name, "sub-1", vec![first.into()]).unwrap();
+            let err = people
+                .bind(&name, "sub-2", vec![second.into()])
+                .unwrap_err();
+            assert!(err.contains("another account"), "{err}");
+            assert_eq!(people.find(&[first.to_uppercase()]), vec![name.clone()]);
+            assert!(people.find(&[second.into()]).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_record_of_people_survives_a_restart_and_a_damaged_one_stops_the_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("people.json");
+        let people = People::open(path.clone()).unwrap();
+        people
+            .bind("ann", "s", vec!["ann@acme.example".into()])
+            .unwrap();
+        let again = People::open(path.clone()).unwrap();
+        assert_eq!(again.get("ann").unwrap().sub, "s");
+        assert!(again.bind("ann", "other", vec![]).is_err());
+        std::fs::write(&path, "{").unwrap();
+        assert!(People::open(path).is_err());
+    }
+
+    #[test]
+    fn a_name_from_an_unverified_email_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let enroller = OidcEnroller::new(
+            config("https://idp.invalid", dir.path()),
+            Arc::new(NodeKey::generate()),
+        );
+        let groups = serde_json::json!(["noosphere-members"]);
+        for (claims, ok) in [
+            (
+                serde_json::json!({"email": "x@acme.example", "email_verified": false}),
+                false,
+            ),
+            (
+                serde_json::json!({"email": "x@acme.example", "email_verified": "false"}),
+                false,
+            ),
+            (
+                serde_json::json!({"email": "x@acme.example", "email_verified": true}),
+                true,
+            ),
+            (serde_json::json!({"email": "y@acme.example"}), true),
+            // The name comes from preferred_username: the email is not used.
+            (
+                serde_json::json!({"preferred_username": "z", "email": "z@acme.example", "email_verified": false}),
+                true,
+            ),
+        ] {
+            let mut claims = claims;
+            claims["groups"] = groups.clone();
+            claims["sub"] = serde_json::json!(claims.to_string());
+            assert_eq!(enroller.person(&claims).is_ok(), ok, "{claims}");
+        }
+        // The unverified email is not kept as a name SCIM can find z by.
+        assert!(
+            enroller
+                .people()
+                .find(&["z@acme.example".into()])
+                .is_empty()
+        );
+        assert_eq!(enroller.people().find(&["Z".into()]), vec!["z".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn tokens_naming_unknown_keys_do_not_make_the_issuer_read_its_keys_each_time() {
+        let (encoding, jwks) = token_key();
+        let reads = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let counted = reads.clone();
+        let app = axum::Router::new().route(
+            "/keys",
+            axum::routing::get(move || {
+                let (j, c) = (jwks.clone(), counted.clone());
+                async move {
+                    c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    axum::Json(j)
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let issuer = Issuer::new(&url, "noosphere", Some(format!("{url}/keys")));
+        let http = http_client();
+        let now = cert::now_secs();
+        let claims =
+            serde_json::json!({"iss": url, "aud": "noosphere", "sub": "u", "exp": now + 300});
+        for i in 0..100 {
+            let mut header = jsonwebtoken::Header::new(Algorithm::EdDSA);
+            header.kid = Some(format!("unknown-{i}"));
+            let token = jsonwebtoken::encode(&header, &claims, &encoding).unwrap();
+            assert!(issuer.check(&http, &token).await.is_err());
+        }
+        assert!(
+            reads.load(std::sync::atomic::Ordering::SeqCst) <= 2,
+            "{} reads",
+            reads.load(std::sync::atomic::Ordering::SeqCst)
+        );
+        // A real token still checks out, from the keys already read.
+        let good = sign(&encoding, &url, serde_json::json!({}));
+        issuer.check(&http, &good).await.unwrap();
     }
 }

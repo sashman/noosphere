@@ -13,6 +13,11 @@
 //!   `team:<team>`.
 //!
 //! Enrolling again later gets a new certificate, which is not covered.
+//!
+//! The person revoked is the one who enrolled under any of the user's names
+//! (`userName`, `emails`), as the enroller recorded them
+//! ([`crate::enroll::People`]); only someone who has not enrolled since
+//! that record began is found by the name enrollment would give `userName`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -50,13 +55,24 @@ pub struct ScimConfig {
 struct Store {
     users: BTreeMap<String, User>,
     groups: BTreeMap<String, Group>,
-    next: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct User {
     user_name: String,
+    #[serde(default)]
+    emails: Vec<String>,
     active: bool,
+}
+
+impl User {
+    /// Every name the provider knows this user by.
+    fn names(&self) -> Vec<String> {
+        std::iter::once(&self.user_name)
+            .chain(&self.emails)
+            .map(|n| n.to_lowercase())
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +96,7 @@ struct Scim {
     teams: BTreeSet<String>,
     state_file: PathBuf,
     store: Mutex<Store>,
+    people: Arc<crate::enroll::People>,
 }
 
 const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
@@ -87,10 +104,12 @@ const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
 const LIST_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
 const ERROR_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:Error";
 
-/// Starts the endpoint for `node`, revoking with `signer`.
+/// Starts the endpoint for `node`, revoking with `signer` the people
+/// `people` says enrolled.
 pub async fn serve(
     node: Arc<Node>,
     signer: Arc<dyn Signer>,
+    people: Arc<crate::enroll::People>,
     settings: &crate::enroll::EnrollConfig,
     settings_dir: &std::path::Path,
     state_dir: &std::path::Path,
@@ -122,10 +141,21 @@ pub async fn serve(
         Some(p) => state_dir.join(p),
         None => state_dir.join("scim-state.json"),
     };
-    let store = std::fs::read_to_string(&state_file)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    // Lost state would leave the provider's ids pointing at no one, so a
+    // file that does not read stops the node rather than starting empty.
+    let store: Store = match std::fs::read_to_string(&state_file) {
+        Ok(text) => serde_json::from_str(&text).with_context(|| {
+            format!(
+                "{} is damaged: fix it, or move it away and have the identity provider provision again",
+                state_file.display()
+            )
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::warn!(path = %state_file.display(), "no SCIM state yet: starting empty");
+            Store::default()
+        }
+        Err(e) => return Err(e).with_context(|| format!("reading {}", state_file.display())),
+    };
     let scim = Arc::new(Scim {
         node,
         signer,
@@ -134,6 +164,7 @@ pub async fn serve(
         teams: settings.services.iter().map(|r| r.team.clone()).collect(),
         state_file,
         store: Mutex::new(store),
+        people,
     });
     let listener = tokio::net::TcpListener::bind(&config.listen)
         .await
@@ -203,7 +234,19 @@ macro_rules! guard {
 fn user_json(id: &str, u: &User) -> Value {
     json!({
         "schemas": [USER_SCHEMA], "id": id, "userName": u.user_name, "active": u.active,
+        "emails": u.emails.iter().map(|e| json!({"value": e})).collect::<Vec<_>>(),
         "meta": {"resourceType": "User"},
+    })
+}
+
+/// The addresses in an `emails` value: `[{"value": "a@b"}, …]`.
+fn emails_of(v: &Value) -> Option<Vec<String>> {
+    v.as_array().map(|items| {
+        items
+            .iter()
+            .filter_map(|m| m["value"].as_str().map(String::from))
+            .take(16)
+            .collect()
     })
 }
 
@@ -270,20 +313,65 @@ impl Scim {
         }
     }
 
-    fn new_id(store: &mut Store) -> String {
-        store.next += 1;
-        format!("ns-{}", store.next)
+    /// A new id: random, so ids never repeat, even after the state is
+    /// lost and the provider still holds the old ones.
+    fn new_id() -> String {
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b).expect("randomness");
+        format!(
+            "ns-{}",
+            b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+        )
+    }
+
+    /// The people `user` enrolled as: whoever enrolled under any of the
+    /// user's names, else, for someone who has not enrolled since the
+    /// record began, the name enrollment would give `userName`, unless
+    /// another account holds that name.
+    fn people_of(&self, user: &User) -> Vec<Revoke> {
+        let names = user.names();
+        let found = self.people.find(&names);
+        if !found.is_empty() {
+            return found.into_iter().map(Revoke::Person).collect();
+        }
+        let guess = crate::enroll::person_name(&user.user_name);
+        match self.people.get(&guess) {
+            // Not enrolled since the record began, or recorded with no
+            // names to tell its holder by.
+            None if !guess.is_empty() => vec![Revoke::Person(guess)],
+            Some(e) if e.names.is_empty() => vec![Revoke::Person(guess)],
+            _ => {
+                tracing::warn!(user = %user.user_name, "no enrolled person matches this SCIM user");
+                self.node.audit(
+                    "scim",
+                    json!({"user": user.user_name, "state": "no-person", "reason": "no enrolled person has this user's names"}),
+                );
+                vec![]
+            }
+        }
+    }
+
+    /// A change for a user id this endpoint does not know: nothing to
+    /// revoke, but worth knowing about (the state may have been lost).
+    fn unknown_user(&self, id: &str, change: &str) -> Response {
+        tracing::warn!(%id, %change, "the provider changed a SCIM user this node does not know; nothing revoked");
+        self.node.audit(
+            "scim",
+            json!({"id": id, "state": "unknown-user", "change": change}),
+        );
+        error(StatusCode::NOT_FOUND, "no such user")
     }
 
     /// What `user` leaving `group` means.
-    fn left_group(&self, store: &Store, group: &Group, user: &str) -> Option<Revoke> {
+    fn left_group(&self, store: &Store, group: &Group, user: &str) -> Vec<Revoke> {
         if self.required_group.as_deref() == Some(group.display_name.as_str()) {
             return store
                 .users
                 .get(user)
-                .map(|u| Revoke::Person(crate::enroll::person_name(&u.user_name)));
+                .map(|u| self.people_of(u))
+                .unwrap_or_default();
         }
-        None
+        vec![]
     }
 
     /// What a team's group being left with `members` means.
@@ -376,9 +464,10 @@ async fn create_user(
     {
         return error(StatusCode::CONFLICT, "a user with that userName exists");
     }
-    let id = Scim::new_id(&mut store);
+    let id = Scim::new_id();
     let user = User {
         user_name: name.to_owned(),
+        emails: emails_of(&body["emails"]).unwrap_or_default(),
         active: as_bool(&body["active"]).unwrap_or(true),
     };
     let out = user_json(&id, &user);
@@ -387,33 +476,45 @@ async fn create_user(
     (StatusCode::CREATED, axum::Json(out)).into_response()
 }
 
-/// Applies a new `active` and name to user `id`, revoking if it turned
-/// inactive.
-async fn update_user(scim: &Scim, id: &str, active: Option<bool>, name: Option<&str>) -> Response {
+/// A change to a user: any of its `active`, name and emails.
+#[derive(Default)]
+struct UserChange {
+    active: Option<bool>,
+    name: Option<String>,
+    emails: Option<Vec<String>>,
+}
+
+/// Applies `change` to user `id`, revoking if it turned inactive.
+async fn update_user(scim: &Scim, id: &str, change: UserChange) -> Response {
     let mut store = scim.store.lock().await;
     let Some(user) = store.users.get_mut(id) else {
-        return error(StatusCode::NOT_FOUND, "no such user");
+        drop(store);
+        return scim.unknown_user(id, "update");
     };
     let was = user.active;
-    if let Some(a) = active {
+    // The names it had when it enrolled count too.
+    let before = user.clone();
+    if let Some(a) = change.active {
         user.active = a;
     }
-    if let Some(n) = name {
-        user.user_name = n.to_owned();
+    if let Some(n) = change.name {
+        user.user_name = n;
     }
-    let (out, now, person) = (
-        user_json(id, user),
-        user.active,
-        crate::enroll::person_name(&user.user_name),
-    );
+    if let Some(e) = change.emails {
+        user.emails = e;
+    }
+    let (out, now, after) = (user_json(id, user), user.active, user.clone());
     scim.save(&store).await;
     drop(store);
     if was && !now {
-        scim.revoke(
-            vec![Revoke::Person(person)],
-            "deactivated at the identity provider",
-        )
-        .await;
+        let mut what = scim.people_of(&before);
+        for w in scim.people_of(&after) {
+            if !what.contains(&w) {
+                what.push(w);
+            }
+        }
+        scim.revoke(what, "deactivated at the identity provider")
+            .await;
     }
     axum::Json(out).into_response()
 }
@@ -428,8 +529,11 @@ async fn put_user(
     update_user(
         &scim,
         &id,
-        Some(as_bool(&body["active"]).unwrap_or(true)),
-        body["userName"].as_str(),
+        UserChange {
+            active: Some(as_bool(&body["active"]).unwrap_or(true)),
+            name: body["userName"].as_str().map(String::from),
+            emails: emails_of(&body["emails"]),
+        },
     )
     .await
 }
@@ -441,7 +545,7 @@ async fn patch_user(
     axum::Json(body): axum::Json<Value>,
 ) -> Response {
     guard!(scim, headers);
-    let mut active = None;
+    let mut change = UserChange::default();
     for op in body["Operations"].as_array().into_iter().flatten() {
         if !op["op"]
             .as_str()
@@ -449,15 +553,26 @@ async fn patch_user(
         {
             continue;
         }
+        let value = &op["value"];
         match op["path"].as_str() {
             Some(p) if p.eq_ignore_ascii_case("active") => {
-                active = as_bool(&op["value"]).or(active)
+                change.active = as_bool(value).or(change.active)
             }
-            None => active = as_bool(&op["value"]["active"]).or(active),
+            Some(p) if p.eq_ignore_ascii_case("userName") => {
+                change.name = value.as_str().map(String::from).or(change.name)
+            }
+            Some(p) if p.eq_ignore_ascii_case("emails") => {
+                change.emails = emails_of(value).or(change.emails)
+            }
+            None => {
+                change.active = as_bool(&value["active"]).or(change.active);
+                change.name = value["userName"].as_str().map(String::from).or(change.name);
+                change.emails = emails_of(&value["emails"]).or(change.emails);
+            }
             _ => {}
         }
     }
-    update_user(&scim, &id, active, None).await
+    update_user(&scim, &id, change).await
 }
 
 async fn delete_user(
@@ -468,7 +583,8 @@ async fn delete_user(
     guard!(scim, headers);
     let mut store = scim.store.lock().await;
     let Some(user) = store.users.remove(&id) else {
-        return error(StatusCode::NOT_FOUND, "no such user");
+        drop(store);
+        return scim.unknown_user(&id, "delete");
     };
     let mut emptied = Vec::new();
     let groups: Vec<String> = store.groups.keys().cloned().collect();
@@ -481,9 +597,16 @@ async fn delete_user(
     }
     scim.save(&store).await;
     drop(store);
-    let mut what = vec![Revoke::Person(crate::enroll::person_name(&user.user_name))];
+    let people = scim.people_of(&user);
+    let mut what = people.clone();
     what.extend(emptied);
     scim.revoke(what, "deleted at the identity provider").await;
+    // The account is gone: its names are free for another.
+    for p in people {
+        if let Revoke::Person(p) = p {
+            scim.people.forget(&p);
+        }
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -528,7 +651,7 @@ async fn create_group(
         return error(StatusCode::BAD_REQUEST, "displayName is required");
     };
     let mut store = scim.store.lock().await;
-    let id = Scim::new_id(&mut store);
+    let id = Scim::new_id();
     let group = Group {
         display_name: name.to_owned(),
         members: member_ids(&body["members"]).into_iter().collect(),
@@ -559,7 +682,7 @@ async fn set_members(
     let group = group.clone();
     let mut what: Vec<Revoke> = removed
         .iter()
-        .filter_map(|u| scim.left_group(&store, &group, u))
+        .flat_map(|u| scim.left_group(&store, &group, u))
         .collect();
     if !removed.is_empty() {
         what.extend(scim.team_left(&group));
@@ -655,7 +778,7 @@ async fn delete_group(
     let members: Vec<String> = std::mem::take(&mut group.members).into_iter().collect();
     let mut what: Vec<Revoke> = members
         .iter()
-        .filter_map(|u| scim.left_group(&store, &group, u))
+        .flat_map(|u| scim.left_group(&store, &group, u))
         .collect();
     what.extend(scim.team_left(&group));
     scim.save(&store).await;
@@ -673,7 +796,7 @@ mod tests {
     use noosphere_node::NodeKey;
 
     struct Setup {
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
         org: Arc<Node>,
         url: String,
         http: reqwest::Client,
@@ -681,7 +804,21 @@ mod tests {
     }
 
     async fn setup() -> Setup {
-        let dir = tempfile::tempdir().unwrap();
+        setup_with(
+            tempfile::tempdir().unwrap(),
+            Arc::new(crate::enroll::People::in_memory()),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// An org node with a SCIM endpoint, its state in `dir`, and nodes
+    /// `laptop` (ann), `ci` (team payments), `desk` (alice.lee) and `old`
+    /// (alice) enrolled.
+    async fn setup_with(
+        dir: tempfile::TempDir,
+        people: Arc<crate::enroll::People>,
+    ) -> Result<Setup> {
         let signing = NodeKey::generate();
         let org_ca = dir.path().join("org-ca");
         std::fs::write(&org_ca, format!("{}\n", signing.public())).unwrap();
@@ -692,12 +829,16 @@ mod tests {
             .person("platform")
             .key(NodeKey::generate())
             .trust(Arc::new(trust))
+            .audit(noosphere_node::audit::Audit::open(&dir.path().join("audit.jsonl")).unwrap())
             .build();
-        // Two nodes with certificates: Ann's, and the payments team's CI.
+        // Nodes with certificates: Ann's, the payments team's CI, and two
+        // people whose names both start with alice.
         let now = cert::now_secs();
         for (node, kind, subject) in [
             ("laptop", cert::CertKind::Person, "ann"),
             ("ci", cert::CertKind::Service, "payments"),
+            ("desk", cert::CertKind::Person, "alice.lee"),
+            ("old", cert::CertKind::Person, "alice"),
         ] {
             let c = cert::issue(
                 &signing,
@@ -731,19 +872,19 @@ mod tests {
         serve(
             org.clone(),
             Arc::new(signing),
+            people,
             &settings,
             dir.path(),
             dir.path(),
         )
-        .await
-        .unwrap();
-        Setup {
-            _dir: dir,
+        .await?;
+        Ok(Setup {
+            dir,
             org,
             url: format!("http://{addr}/scim/v2"),
             http: reqwest::Client::new(),
             token,
-        }
+        })
     }
 
     impl Setup {
@@ -880,5 +1021,112 @@ mod tests {
         assert_eq!(r.status().as_u16(), 401);
         let r = s.http.get(format!("{}/Users", s.url)).send().await.unwrap();
         assert_eq!(r.status().as_u16(), 401);
+    }
+
+    #[tokio::test]
+    async fn the_person_revoked_is_the_one_who_enrolled_under_the_users_names() {
+        // Alice enrolled as alice.lee (her preferred_username); the
+        // provider's SCIM userName is her email, which alone would give
+        // `alice`, someone else's name.
+        let people = Arc::new(crate::enroll::People::in_memory());
+        people
+            .bind(
+                "alice.lee",
+                "sub-alice",
+                vec!["alice.lee".into(), "alice@acme.example".into()],
+            )
+            .unwrap();
+        people
+            .bind("alice", "sub-other", vec!["alice".into()])
+            .unwrap();
+        let s = setup_with(tempfile::tempdir().unwrap(), people.clone())
+            .await
+            .unwrap();
+        let (_, user) = s
+            .send(
+                reqwest::Method::POST,
+                "/Users",
+                json!({"userName": "Alice@acme.example", "emails": [{"value": "alice@acme.example", "primary": true}]}),
+            )
+            .await;
+        let id = user["id"].as_str().unwrap().to_owned();
+        s.send(
+            reqwest::Method::PATCH,
+            &format!("/Users/{id}"),
+            json!({"Operations": [{"op": "replace", "value": {"active": false}}]}),
+        )
+        .await;
+        assert!(!s.trusted("desk"), "alice.lee is revoked");
+        assert!(s.trusted("old"), "the other alice is not");
+
+        // Deleting the user frees the name for another account.
+        s.send(
+            reqwest::Method::DELETE,
+            &format!("/Users/{id}"),
+            Value::Null,
+        )
+        .await;
+        assert!(people.get("alice.lee").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_user_no_one_enrolled_as_revokes_no_one_and_is_audited() {
+        let people = Arc::new(crate::enroll::People::in_memory());
+        people
+            .bind("alice", "sub-other", vec!["alice@other.example".into()])
+            .unwrap();
+        let s = setup_with(tempfile::tempdir().unwrap(), people)
+            .await
+            .unwrap();
+        let (_, user) = s
+            .send(
+                reqwest::Method::POST,
+                "/Users",
+                json!({"userName": "alice@acme.example"}),
+            )
+            .await;
+        let id = user["id"].as_str().unwrap();
+        s.send(
+            reqwest::Method::PATCH,
+            &format!("/Users/{id}"),
+            json!({"Operations": [{"op": "replace", "path": "active", "value": false}]}),
+        )
+        .await;
+        assert!(s.trusted("old"), "alice belongs to another account");
+        // An id this node never handed out (its state was lost, say).
+        let (code, _) = s
+            .send(reqwest::Method::DELETE, "/Users/ns-unknown", Value::Null)
+            .await;
+        assert_eq!(code, 404);
+        let audit = noosphere_node::audit::read(&s.dir.path().join("audit.jsonl"));
+        let states: Vec<&str> = audit.iter().filter_map(|e| e["state"].as_str()).collect();
+        assert!(states.contains(&"no-person"), "{audit:?}");
+        assert!(states.contains(&"unknown-user"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn damaged_state_stops_the_node_and_ids_never_repeat() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("scim-state.json"), "{\"users\": {").unwrap();
+        let people = Arc::new(crate::enroll::People::in_memory());
+        let err = setup_with(dir, people.clone())
+            .await
+            .err()
+            .expect("refused");
+        assert!(format!("{err:#}").contains("damaged"), "{err:#}");
+
+        // Two starts with no state hand out different ids.
+        let mut ids = BTreeSet::new();
+        for _ in 0..2 {
+            let s = setup_with(tempfile::tempdir().unwrap(), people.clone())
+                .await
+                .unwrap();
+            let (_, user) = s
+                .send(reqwest::Method::POST, "/Users", json!({"userName": "ann"}))
+                .await;
+            let id = user["id"].as_str().unwrap().to_owned();
+            assert_ne!(id, "ns-1");
+            assert!(ids.insert(id));
+        }
     }
 }
