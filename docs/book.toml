@@ -15,7 +15,7 @@ edit-url-template = "https://github.com/sashman/noosphere/edit/main/docs/{path}"
 default-theme = "light"
 preferred-dark-theme = "navy"
 additional-css = ["theme/type.css", "theme/tokens.css", "theme/noosphere.css", "theme/figures.css"]
-additional-js = ["theme/figures.js"]
+additional-js = ["theme/figures.js", "theme/site.js"]
 no-section-label = true
 smart-punctuation = true
 

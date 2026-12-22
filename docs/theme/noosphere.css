@@ -108,7 +108,14 @@ abbr[title], dfn[title] { text-decoration: underline dotted var(--faint); text-u
 .chapter li.part-title { color: var(--ink); font: 600 1.25rem/1.3 var(--font-body); letter-spacing: 0.04em; text-transform: uppercase; margin: 1.6rem 0 0.4rem 0.6rem; }
 .chapter li.spacer { background: var(--line); }
 
-.menu-title { font: 700 2rem/1.2 var(--font-display); letter-spacing: -0.01em; }
+.menu-title {
+  font: 700 2rem/var(--menu-bar-height) var(--font-display);
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--menu-bar-height);
+}
 #mdbook-menu-bar { border-bottom: 1px solid var(--line); background: var(--bg); }
 .nav-chapters, .mobile-nav-chapters { color: var(--muted); }
 .nav-chapters:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
@@ -130,3 +137,23 @@ html .hljs-keyword, html .hljs-selector-tag, html .hljs-built_in, html .hljs-typ
 html .hljs-keyword, html .hljs-section, html .hljs-title { font-weight: 500; }
 html .hljs-emphasis { font-style: italic; }
 html .hljs-strong { font-weight: 600; }
+
+/* The title: the mark and the name, a link back to the overview. */
+.menu-title .site-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  color: inherit;
+  text-decoration: none;
+}
+.menu-title .site-home img {
+  display: block;
+  border-radius: 5px;
+  flex: none;
+  /* The tile is the night colour: a hairline keeps it apart from a dark bar. */
+  box-shadow: 0 0 0 1px var(--line);
+}
+.menu-title .site-home:hover span {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
