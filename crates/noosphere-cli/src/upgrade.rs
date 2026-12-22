@@ -47,7 +47,8 @@ pub struct Args {
     /// $XDG_DATA_HOME/noosphere (~/.local/share/noosphere).
     #[arg(long)]
     share_dir: Option<PathBuf>,
-    /// The releases page to download from.
+    /// The releases page to download from: https, or http only on this
+    /// machine (localhost).
     #[arg(long, default_value = "https://github.com/sashman/noosphere/releases")]
     from: String,
     /// Only say which release is installed, which is the latest, and which
@@ -90,11 +91,22 @@ pub async fn run(args: &Args, socket: PathBuf) -> Result<()> {
              (on Kubernetes, `helm upgrade --set image.tag=...`), or pass --in-container to upgrade the files anyway"
         );
     }
+    let from = args.from.trim_end_matches('/');
+    check_from(from)?;
     let http = reqwest::Client::builder()
         .user_agent(concat!("noosphere-upgrade/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(120))
+        // GitHub sends downloads elsewhere; never to plain http.
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            if a.url().scheme() != "https" {
+                a.error("a redirect away from https")
+            } else if a.previous().len() >= 10 {
+                a.stop()
+            } else {
+                a.follow()
+            }
+        }))
         .build()?;
-    let from = args.from.trim_end_matches('/');
     let wanted = match &args.version {
         Some(v) => v.trim_start_matches('v').to_owned(),
         None => latest(&http, from).await?,
@@ -143,6 +155,25 @@ pub async fn run(args: &Args, socket: PathBuf) -> Result<()> {
     }
     report_old_processes(&bin_dir);
     Ok(())
+}
+
+/// Refuses a releases page the archive and its checksum could both be
+/// replaced on the way from: anything but https, except on this machine.
+fn check_from(from: &str) -> Result<()> {
+    let url = reqwest::Url::parse(from).with_context(|| format!("--from {from} is not a URL"))?;
+    let host = url.host_str().unwrap_or_default();
+    let local = host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|a| a.is_loopback());
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if local => Ok(()),
+        _ => bail!(
+            "--from {from}: the archive and its checksum come from the same place, so it must be https (http only on this machine)"
+        ),
+    }
 }
 
 /// The latest release's version: where `<releases>/latest` leads.
@@ -283,10 +314,7 @@ async fn install(args: &Args, http: &reqwest::Client, from: &str, version: &str)
     let share_dir = args.share_dir.clone().unwrap_or_else(default_share_dir);
     let scripts = src.join("integrations");
     if scripts.is_dir() {
-        let to = share_dir.join("integrations");
-        let _ = std::fs::remove_dir_all(&to);
-        copy_dir(&scripts, &to)
-            .with_context(|| format!("installing the setup scripts in {}", to.display()))?;
+        install_scripts(&scripts, &share_dir)?;
     }
     println!(
         "Installed noosphere {version} to {}; setup scripts in {}",
@@ -361,6 +389,34 @@ fn replace(from: &Path, to: &Path) -> Result<()> {
     std::fs::copy(from, &pending)?;
     std::fs::set_permissions(&pending, std::fs::Permissions::from_mode(0o755))?;
     std::fs::rename(&pending, to)?;
+    Ok(())
+}
+
+/// The file install.sh and upgrade leave in the integrations folder they
+/// write, so a later run knows the folder is theirs to replace.
+const MARK: &str = ".installed-by-noosphere";
+
+/// Puts the setup scripts in `<share_dir>/integrations`: copied beside it,
+/// then swapped in, so a failed copy leaves the old ones. A folder there
+/// that neither install.sh nor an earlier release wrote is left alone.
+fn install_scripts(scripts: &Path, share_dir: &Path) -> Result<()> {
+    let to = share_dir.join("integrations");
+    if to.exists() && !to.join(MARK).exists() && !to.join("claude-code/setup-project.sh").is_file()
+    {
+        bail!(
+            "{} is not Noosphere's setup scripts, so it is left alone; choose another --share-dir",
+            to.display()
+        );
+    }
+    let pending = share_dir.join(".integrations.new");
+    let _ = std::fs::remove_dir_all(&pending);
+    copy_dir(scripts, &pending)
+        .and_then(|()| std::fs::write(pending.join(MARK), ""))
+        .with_context(|| format!("installing the setup scripts in {}", to.display()))?;
+    if to.exists() {
+        std::fs::remove_dir_all(&to)?;
+    }
+    std::fs::rename(&pending, &to)?;
     Ok(())
 }
 
@@ -525,6 +581,37 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn releases_come_over_https_or_from_this_machine() {
+        assert!(check_from("https://github.com/sashman/noosphere/releases").is_ok());
+        assert!(check_from("http://127.0.0.1:8000/releases").is_ok());
+        assert!(check_from("http://localhost:8000").is_ok());
+        assert!(check_from("http://[::1]:8000").is_ok());
+        assert!(check_from("http://example.com/releases").is_err());
+        assert!(check_from("file:///tmp/releases").is_err());
+    }
+
+    #[test]
+    fn setup_scripts_replace_only_their_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(src.join("claude-code")).unwrap();
+        std::fs::write(src.join("claude-code/setup-project.sh"), "new").unwrap();
+        // Someone's own folder called integrations.
+        let theirs = dir.path().join("work");
+        std::fs::create_dir_all(theirs.join("integrations")).unwrap();
+        std::fs::write(theirs.join("integrations/notes.txt"), "mine").unwrap();
+        assert!(install_scripts(&src, &theirs).is_err());
+        assert!(theirs.join("integrations/notes.txt").exists());
+        // Noosphere's own, written twice.
+        let share = dir.path().join("share");
+        std::fs::create_dir_all(&share).unwrap();
+        install_scripts(&src, &share).unwrap();
+        install_scripts(&src, &share).unwrap();
+        assert!(share.join("integrations").join(MARK).exists());
+        assert!(!share.join(".integrations.new").exists());
     }
 
     #[test]

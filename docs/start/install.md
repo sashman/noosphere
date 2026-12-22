@@ -49,7 +49,16 @@ Pass options after `sh -s --`, or download `install.sh` and run
 | `--bin-dir DIR` | `NOOSPHERE_BIN_DIR` | `~/.local/bin` |
 | `--share-dir DIR` | `NOOSPHERE_SHARE_DIR` | `$XDG_DATA_HOME/noosphere` (`~/.local/share/noosphere`) |
 | `--attestation MODE` | `NOOSPHERE_ATTESTATION` | `auto`; `require` refuses to install without the provenance check, `skip` never runs it |
-| `--from URL` | `NOOSPHERE_RELEASES_URL` | the GitHub releases page |
+| `--from URL` | `NOOSPHERE_RELEASES_URL` | the GitHub releases page; must be https, or http on this machine (`localhost`, `127.0.0.1`, `[::1]`) |
+| `--insecure` | none | allows `--from` over plain http to another machine, where the archive and its checksum could both be replaced on the way |
+
+With curl, downloads and their redirects stay on https; with wget (used
+when there is no curl) only the first address is checked.
+
+`--share-dir` gets an `integrations` folder of setup scripts, replaced on
+each install. An `integrations` folder already there that the installer
+did not write is left alone, and the install stops: choose another
+`--share-dir`.
 
 For example, a pinned version into `/usr/local/bin`, insisting on provenance:
 

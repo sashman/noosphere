@@ -95,6 +95,8 @@ work not yet built.
 - <strong class="st">Limit.</strong> **The checksum comes from the same
   release as the archive,** so only the attestation catches a forged
   release ([Release integrity](audit.md#release-integrity)).
+- <strong class="st">Limit.</strong> **With wget instead of curl,
+  `install.sh` cannot keep redirects on https** ([Install](../start/install.md#options)).
 - <strong class="st">Not built.</strong> **Signed and notarised macOS
   binaries** ([Release integrity](audit.md#release-integrity)).
 

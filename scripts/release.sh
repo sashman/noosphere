@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     --no-push) push=0 ;;
     --yes|-y) yes=1 ;;
     --remote) [ $# -ge 2 ] || die "--remote needs a value"; remote=$2; shift ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) [ -z "$bump" ] || die "one version or bump only"; bump=$1 ;;
   esac
