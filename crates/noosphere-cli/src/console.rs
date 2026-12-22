@@ -6,6 +6,9 @@
 //! address, and refuses any request without the token or whose `Host` or
 //! `Origin` is not its own: a loopback page is otherwise open to any site a
 //! browser visits. Read-only: it answers GET and nothing else.
+//!
+//! An org node's console can instead be opened from other machines, by the
+//! people the organisation's sign-in admits (`--sign-in`, src/signin.rs).
 
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -34,9 +37,19 @@ const WAIT_MS: u64 = 25_000;
 
 struct Console {
     socket: PathBuf,
-    token: String,
+    auth: Auth,
     /// The `Host` values this console answers to.
     hosts: Vec<String>,
+    /// The `Origin` values its own page sends.
+    origins: Vec<String>,
+}
+
+/// How a request shows it may look.
+enum Auth {
+    /// The random token in the address printed at start.
+    Token(String),
+    /// The organisation's sign-in.
+    SignIn(Arc<crate::signin::SignIn>),
 }
 
 fn token() -> Result<String> {
@@ -76,8 +89,7 @@ async fn guard(State(c): State<Arc<Console>>, req: Request, next: Next) -> Respo
         let ok = origin
             .to_str()
             .ok()
-            .and_then(|o| o.strip_prefix("http://"))
-            .is_some_and(|o| o == host);
+            .is_some_and(|o| c.origins.iter().any(|x| x == o));
         if !ok {
             return (StatusCode::FORBIDDEN, "wrong origin").into_response();
         }
@@ -85,19 +97,53 @@ async fn guard(State(c): State<Arc<Console>>, req: Request, next: Next) -> Respo
     if req.method() != axum::http::Method::GET {
         return (StatusCode::METHOD_NOT_ALLOWED, "the console is read-only").into_response();
     }
-    let given = req
-        .uri()
-        .query()
-        .unwrap_or("")
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("t="))
-        .unwrap_or("");
-    if !constant_eq(given.as_bytes(), c.token.as_bytes()) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            "open the address `noosphere console` printed",
-        )
-            .into_response();
+    match &c.auth {
+        Auth::Token(token) => {
+            let given = req
+                .uri()
+                .query()
+                .unwrap_or("")
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("t="))
+                .unwrap_or("");
+            if !constant_eq(given.as_bytes(), token.as_bytes()) {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    "open the address `noosphere console` printed",
+                )
+                    .into_response();
+            }
+        }
+        Auth::SignIn(si) => {
+            let path = req.uri().path();
+            let signing_in = matches!(path, "/sign-in" | "/callback" | "/sign-out");
+            if !signing_in {
+                match si.who(req.headers()).await {
+                    Ok(who) => {
+                        if path == "/" {
+                            si.audit("console", json!({"who": who.name, "state": "opened"}));
+                        }
+                    }
+                    Err(why) => {
+                        if let Some(reason) = &why {
+                            si.audit(
+                                "console",
+                                json!({"state": "refused", "reason": reason, "path": path}),
+                            );
+                        }
+                        return if path == "/" && si.is_builtin() && why.is_none() {
+                            see_other("/sign-in")
+                        } else {
+                            (
+                                StatusCode::UNAUTHORIZED,
+                                why.unwrap_or_else(|| "sign in first".into()),
+                            )
+                                .into_response()
+                        };
+                    }
+                }
+            }
+        }
     }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
@@ -125,6 +171,75 @@ fn constant_eq(a: &[u8], b: &[u8]) -> bool {
 
 async fn page() -> Html<String> {
     Html(live_page())
+}
+
+fn see_other(to: &str) -> Response {
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to.to_owned())]).into_response()
+}
+
+fn sign_in_of(c: &Console) -> Option<&Arc<crate::signin::SignIn>> {
+    match &c.auth {
+        Auth::SignIn(si) if si.is_builtin() => Some(si),
+        _ => None,
+    }
+}
+
+/// Sends the browser to the provider.
+async fn sign_in(State(c): State<Arc<Console>>) -> Response {
+    let Some(si) = sign_in_of(&c) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match si.start() {
+        Some(to) => see_other(&to),
+        None => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many sign-ins under way; try again in a few minutes",
+        )
+            .into_response(),
+    }
+}
+
+/// Where the provider sends the browser back.
+async fn callback(State(c): State<Arc<Console>>, uri: Uri) -> Response {
+    let Some(si) = sign_in_of(&c) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let q = uri.query().unwrap_or("");
+    let value = |k| crate::signin::query_value(q, k);
+    if let Some(e) = value("error") {
+        let said = value("error_description").unwrap_or(e);
+        si.audit("console", json!({"state": "refused", "reason": said}));
+        return (
+            StatusCode::FORBIDDEN,
+            format!("The identity provider said: {said}"),
+        )
+            .into_response();
+    }
+    let (Some(code), Some(state)) = (value("code"), value("state")) else {
+        return (StatusCode::BAD_REQUEST, "no code or state").into_response();
+    };
+    match si.finish(&code, &state).await {
+        crate::signin::Outcome::SignedIn(id) => {
+            let mut res = see_other("/");
+            if let Ok(v) = HeaderValue::from_str(&si.set_cookie(Some(&id))) {
+                res.headers_mut().insert(header::SET_COOKIE, v);
+            }
+            res
+        }
+        crate::signin::Outcome::Refused(why) => (StatusCode::FORBIDDEN, why).into_response(),
+    }
+}
+
+async fn sign_out(State(c): State<Arc<Console>>, headers: axum::http::HeaderMap) -> Response {
+    let Some(si) = sign_in_of(&c) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    si.sign_out(&headers);
+    let mut res = Html("Signed out. <a href=\"/sign-in\">Sign in again</a>").into_response();
+    if let Ok(v) = HeaderValue::from_str(&si.set_cookie(None)) {
+        res.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    res
 }
 
 fn unavailable(e: impl std::fmt::Display) -> Response {
@@ -308,23 +423,83 @@ async fn events(
 }
 
 pub fn router(socket: PathBuf, token: String, hosts: Vec<String>) -> Router {
-    let c = Arc::new(Console {
+    let origins = hosts.iter().map(|h| format!("http://{h}")).collect();
+    serve_console(Console {
         socket,
-        token,
+        auth: Auth::Token(token),
         hosts,
-    });
+        origins,
+    })
+}
+
+/// The console behind the organisation's sign-in.
+pub fn signed_in_router(socket: PathBuf, sign_in: Arc<crate::signin::SignIn>) -> Router {
+    let (host, origin) = sign_in.host_and_origin();
+    serve_console(Console {
+        socket,
+        auth: Auth::SignIn(sign_in),
+        hosts: vec![host],
+        origins: vec![origin],
+    })
+}
+
+fn serve_console(c: Console) -> Router {
+    let c = Arc::new(c);
     Router::new()
         .route("/", get(page))
         .route("/api/snapshot", get(snapshot))
         .route("/api/events", get(events))
+        .route("/sign-in", get(sign_in))
+        .route("/callback", get(callback))
+        .route("/sign-out", get(sign_out))
         .layer(middleware::from_fn_with_state(c.clone(), guard))
         .with_state(c)
 }
 
-pub async fn run(socket: PathBuf, port: u16, open: bool) -> Result<()> {
+pub async fn run(socket: PathBuf, port: u16, open: bool, sign_in: Option<PathBuf>) -> Result<()> {
     // Fail early, and clearly, if there is no node to read.
     let mut n = connect_anon(socket.clone()).await?;
     call(&mut n, NodeRequest::Ping).await?;
+    if let Some(path) = sign_in {
+        // Only an org console leaves the machine: it shows what crossed
+        // the org node, never message text. A person's console stays
+        // theirs.
+        let org = match call(
+            &mut n,
+            NodeRequest::Journal {
+                after: None,
+                wait_ms: 0,
+                conversation: None,
+                limit: Some(1),
+            },
+        )
+        .await?
+        {
+            NodeResponse::Journal { org, .. } => org,
+            _ => false,
+        };
+        if !org {
+            anyhow::bail!(
+                "--sign-in is for an org node's console (`noosphere node --hub`): a person's console shows their messages and stays on their machine"
+            );
+        }
+        drop(n);
+        let si = Arc::new(crate::signin::SignIn::open(&path).await?);
+        let listener = tokio::net::TcpListener::bind(&si.config.listen)
+            .await
+            .with_context(|| format!("listening on {}", si.config.listen))?;
+        println!(
+            "The org console is at {} (listening on {}).",
+            si.config.public_url, si.config.listen
+        );
+        println!("Read-only, for the people `allow` admits. Stop it with Ctrl-C.");
+        let app = signed_in_router(socket, si);
+        tokio::select! {
+            r = axum::serve(listener, app) => r.context("serving the console")?,
+            _ = crate::stopped()? => {}
+        }
+        return Ok(());
+    }
     drop(n);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
@@ -420,6 +595,291 @@ mod tests {
             )
             .await,
             StatusCode::BAD_GATEWAY
+        );
+    }
+
+    /// A stand-in provider for the console's sign-in: discovery, keys, and
+    /// a token endpoint that answers with whatever ID token the test set,
+    /// keeping what it was sent.
+    struct Provider {
+        url: String,
+        key: jsonwebtoken::EncodingKey,
+        answer: Arc<std::sync::Mutex<String>>,
+        sent: Arc<std::sync::Mutex<String>>,
+    }
+
+    impl Provider {
+        async fn start() -> Self {
+            let (key, jwks) = crate::enroll::tests::token_key();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let answer = Arc::new(std::sync::Mutex::new(String::new()));
+            let sent = Arc::new(std::sync::Mutex::new(String::new()));
+            let (b, a, s) = (url.clone(), answer.clone(), sent.clone());
+            let app = Router::new()
+                .route(
+                    "/.well-known/openid-configuration",
+                    get(move || {
+                        let b = b.clone();
+                        async move {
+                            Json(json!({
+                                "issuer": b, "jwks_uri": format!("{b}/keys"),
+                                "authorization_endpoint": format!("{b}/authorize"),
+                                "token_endpoint": format!("{b}/token"),
+                            }))
+                        }
+                    }),
+                )
+                .route(
+                    "/keys",
+                    get(move || {
+                        let j = jwks.clone();
+                        async move { Json(j) }
+                    }),
+                )
+                .route(
+                    "/token",
+                    axum::routing::post(move |body: String| {
+                        let (a, s) = (a.clone(), s.clone());
+                        async move {
+                            *s.lock().unwrap() = body;
+                            Json(json!({"id_token": a.lock().unwrap().clone()}))
+                        }
+                    }),
+                );
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            Self {
+                url,
+                key,
+                answer,
+                sent,
+            }
+        }
+
+        fn token(&self, claims: Value) -> String {
+            crate::enroll::tests::sign(&self.key, &self.url, claims)
+        }
+    }
+
+    const PUBLIC: &str = "console.acme.example";
+
+    fn settings(oidc: Option<Value>, proxy: Option<Value>) -> crate::signin::SignInConfig {
+        serde_json::from_value(json!({
+            "public-url": format!("https://{PUBLIC}"),
+            "oidc": oidc,
+            "proxy": proxy,
+            "allow": {"emails": ["boss@else.example"], "domains": ["acme.example"], "groups": ["sre"]},
+        }))
+        .unwrap()
+    }
+
+    async fn get_with(app: &Router, uri: &str, headers: &[(&str, &str)]) -> Response {
+        use tower::ServiceExt;
+        let mut req = axum::http::Request::get(uri).header(header::HOST, PUBLIC);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        app.clone()
+            .oneshot(req.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    fn location(res: &Response) -> String {
+        res.headers()[header::LOCATION].to_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn the_org_console_signs_people_in_and_lets_in_only_whom_allow_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = Provider::start().await;
+        let audit_path = dir.path().join("audit.jsonl");
+        let si = crate::signin::SignIn::new(
+            settings(
+                Some(json!({"issuer": idp.url, "client-id": "console"})),
+                None,
+            ),
+            dir.path(),
+            noosphere_node::audit::Audit::open(&audit_path).unwrap(),
+        )
+        .await
+        .unwrap();
+        let app = signed_in_router(PathBuf::from("/nonexistent"), Arc::new(si));
+
+        // Nobody signed in: the page sends them to sign in, the API refuses,
+        // and the token of a loopback console means nothing here.
+        let res = get_with(&app, "/", &[]).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(location(&res), "/sign-in");
+        assert_eq!(
+            get_with(&app, "/api/snapshot?t=abc", &[]).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // One sign-in at the provider, as a person with a given email.
+        let sign_in = |claims: Value| {
+            let (app, idp) = (&app, &idp);
+            async move {
+                let res = get_with(app, "/sign-in", &[]).await;
+                assert_eq!(res.status(), StatusCode::SEE_OTHER);
+                let to = location(&res);
+                assert!(to.starts_with(&format!("{}/authorize?", idp.url)), "{to}");
+                let q = to.split_once('?').unwrap().1;
+                let v = |k| crate::signin::query_value(q, k).unwrap();
+                assert_eq!(v("redirect_uri"), format!("https://{PUBLIC}/callback"));
+                assert_eq!(v("code_challenge_method"), "S256");
+                let mut claims = claims;
+                claims["aud"] = json!("console");
+                if claims.get("nonce").is_none() {
+                    claims["nonce"] = json!(v("nonce"));
+                }
+                *idp.answer.lock().unwrap() = idp.token(claims);
+                let res =
+                    get_with(app, &format!("/callback?code=c1&state={}", v("state")), &[]).await;
+                // PKCE: the verifier sent hashes to the challenge.
+                let sent = idp.sent.lock().unwrap().clone();
+                let verifier = crate::signin::query_value(&sent, "code_verifier").unwrap();
+                use base64::Engine;
+                use sha2::Digest;
+                assert_eq!(
+                    base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .encode(sha2::Sha256::digest(verifier.as_bytes())),
+                    v("code_challenge")
+                );
+                res
+            }
+        };
+
+        let res = sign_in(json!({"email": "ann@acme.example", "email_verified": true})).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let set = res.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(set.starts_with("__Host-noosphere="), "{set}");
+        assert!(set.contains("HttpOnly") && set.contains("Secure"), "{set}");
+        let cookie = set.split(';').next().unwrap().to_owned();
+        assert_eq!(
+            get_with(&app, "/", &[("cookie", &cookie)]).await.status(),
+            StatusCode::OK
+        );
+        // A state it never handed out, or one already used, is refused.
+        assert_eq!(
+            get_with(&app, "/callback?code=c1&state=forged", &[])
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Someone the provider signs in but `allow` does not name; an
+        // unverified email at the right domain; a token for another
+        // sign-in. All refused, and no session.
+        for claims in [
+            json!({"email": "eve@other.example"}),
+            json!({"email": "eve@acme.example", "email_verified": false}),
+            json!({"email": "ann@acme.example", "nonce": "not-this-one"}),
+        ] {
+            let res = sign_in(claims.clone()).await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{claims}");
+            assert!(res.headers().get(header::SET_COOKIE).is_none());
+        }
+        // In by group, and by a named email at another domain.
+        for claims in [
+            json!({"email": "ops@other.example", "groups": ["sre"]}),
+            json!({"email": "Boss@else.example"}),
+        ] {
+            assert_eq!(
+                sign_in(claims.clone()).await.status(),
+                StatusCode::SEE_OTHER,
+                "{claims}"
+            );
+        }
+
+        // Signing out ends the session.
+        let res = get_with(&app, "/sign-out", &[("cookie", &cookie)]).await;
+        assert!(
+            res.headers()[header::SET_COOKIE]
+                .to_str()
+                .unwrap()
+                .contains("Max-Age=0")
+        );
+        assert_eq!(
+            get_with(&app, "/", &[("cookie", &cookie)]).await.status(),
+            StatusCode::SEE_OTHER
+        );
+
+        // Another site's page, or the console reached by another name.
+        assert_eq!(
+            get_with(&app, "/api/snapshot", &[("origin", "https://evil.example")])
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        let audit = noosphere_node::audit::read(&audit_path);
+        let states: Vec<(String, String)> = audit
+            .iter()
+            .map(|e| {
+                (
+                    e["who"].as_str().unwrap_or("").to_owned(),
+                    e["state"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(states[0], ("ann@acme.example".into(), "signed-in".into()));
+        assert_eq!(states[1], ("ann@acme.example".into(), "opened".into()));
+        assert!(states.contains(&("eve@other.example".into(), "refused".into())));
+        assert!(states.contains(&("ann@acme.example".into(), "signed-out".into())));
+        assert!(audit.iter().all(|e| e["by"] == "console"));
+    }
+
+    #[tokio::test]
+    async fn behind_a_proxy_only_its_signed_token_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = Provider::start().await;
+        let si = crate::signin::SignIn::new(
+            settings(
+                None,
+                Some(json!({
+                    "header": "Cf-Access-Jwt-Assertion", "issuer": idp.url,
+                    "audience": "app-1", "jwks-uri": format!("{}/keys", idp.url),
+                })),
+            ),
+            dir.path(),
+            noosphere_node::audit::Audit::off(),
+        )
+        .await
+        .unwrap();
+        let app = signed_in_router(PathBuf::from("/nonexistent"), Arc::new(si));
+        let ann = idp.token(json!({"email": "ann@acme.example", "aud": "app-1"}));
+        assert_eq!(
+            get_with(&app, "/", &[("cf-access-jwt-assertion", &ann)])
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        // No token, a token for another application, someone not allowed,
+        // an identity header on its own: all refused.
+        let other_app = idp.token(json!({"email": "ann@acme.example", "aud": "app-2"}));
+        let eve = idp.token(json!({"email": "eve@other.example", "aud": "app-1"}));
+        for headers in [
+            vec![],
+            vec![("cf-access-jwt-assertion", other_app.as_str())],
+            vec![("cf-access-jwt-assertion", eve.as_str())],
+            vec![("cf-access-authenticated-user-email", "ann@acme.example")],
+        ] {
+            assert_eq!(
+                get_with(&app, "/", &headers).await.status(),
+                StatusCode::UNAUTHORIZED,
+                "{headers:?}"
+            );
+        }
+        // Built-in sign-in routes are not there behind a proxy.
+        assert_eq!(
+            get_with(&app, "/sign-in", &[("cf-access-jwt-assertion", &ann)])
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
         );
     }
 }

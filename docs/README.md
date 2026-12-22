@@ -17,7 +17,8 @@ Every integration needs the same three things:
 1. **A node** on the machine (`noosphere node`). Every participant talks
    to the node on its own machine. See the [quick start](../README.md#quick-start).
    For several machines, see [Linking nodes](nodes.md), and with an
-   identity provider, [Sign-in](sign-in.md).
+   identity provider, [Sign-in](sign-in.md). Rolling it out across a company:
+   [Noosphere in an organisation](enterprise.md).
 2. **A `.noosphere.json`** in the folder that speaks for the factory, with
    `"settings": { "participate": true }`. Participation is off until it is set.
    See [Configuration](config.md).

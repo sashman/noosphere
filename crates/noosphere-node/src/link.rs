@@ -820,6 +820,8 @@ impl Node {
         let Some(trust) = &self.trust else {
             return false;
         };
+        let known: std::collections::HashSet<String> =
+            trust.revocations().into_iter().map(|r| r.sig).collect();
         match trust.reload() {
             Ok(false) => return false,
             Ok(true) => {}
@@ -831,11 +833,22 @@ impl Node {
         tracing::info!(trust = %trust.describe(), "trust list changed");
         // Revocations an admin added here go out to the organisation.
         let revoked = trust.revocations();
+        for r in revoked.iter().filter(|r| !known.contains(&r.sig)) {
+            self.audit_revocation(r, "file");
+        }
         if !revoked.is_empty() {
             self.send_to_cert_peers(None, Request::Revocations { revoked });
         }
         self.trust_changed().await;
         true
+    }
+
+    /// Journals a revocation this node took, and audits it.
+    fn audit_revocation(&self, r: &Revocation, from: &str) {
+        self.audit(
+            "revoke",
+            serde_json::json!({"revoked": {"subject": r.subject, "node": r.node, "key": r.key, "before": r.before}, "reason": r.reason, "issuer": r.issuer, "from": from}),
+        );
     }
 
     /// Sends `request` to every linked node that takes certificates, but
@@ -869,10 +882,7 @@ impl Node {
         for r in revoked {
             if trust.take_revocation(&r) == RevocationOutcome::Taken {
                 tracing::warn!(subject = ?r.subject, node = ?r.node, key = ?r.key, reason = %r.reason, %from, "took a revocation");
-                self.note_node(
-                    "trust",
-                    serde_json::json!({"revoked": {"subject": r.subject, "node": r.node, "key": r.key, "before": r.before}, "reason": r.reason, "from": from}),
-                );
+                self.audit_revocation(&r, from);
                 taken.push(r);
             }
         }
@@ -2143,7 +2153,7 @@ impl Node {
         };
         let refuse = |reason: String| {
             tracing::warn!(%node, %reason, "enrollment refused");
-            self.note_node(
+            self.audit(
                 "enroll",
                 serde_json::json!({"node": node, "state": "refused", "reason": reason}),
             );
@@ -2160,15 +2170,18 @@ impl Node {
         };
         let who = crate::cert::identity_of(&cert);
         // A node name belongs to one person or team at a time.
-        if let Some((_, held)) = self.trust.as_ref().and_then(|t| t.by_name(node))
+        let held = self.trust.as_ref().and_then(|t| t.by_name(node));
+        if let Some((_, held)) = &held
             && held.person != who.person
         {
             return refuse(format!("node name {node} belongs to {}", held.person));
         }
-        tracing::info!(%node, person = %who.person, until = cert.not_after, "enrolled");
-        self.note_node(
+        // The same key enrolling again is a renewal.
+        let renewal = held.is_some_and(|(k, _)| k == key);
+        tracing::info!(%node, person = %who.person, until = cert.not_after, renewal, "enrolled");
+        self.audit(
             "enroll",
-            serde_json::json!({"node": node, "person": who.person, "kind": cert.kind, "state": "enrolled", "until": cert.not_after}),
+            serde_json::json!({"node": node, "person": who.person, "node_kind": cert.kind, "subject": cert.subject, "groups": cert.groups, "state": if renewal { "renewed" } else { "enrolled" }, "until": cert.not_after}),
         );
         self.take_certificates(vec![cert.clone()], node).await;
         if self

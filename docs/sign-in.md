@@ -24,8 +24,12 @@ platform's own token instead of a person's sign-in. A team owns each one.
 Noosphere keeps no accounts. The provider says who someone is, and the
 certificate ties that person to a key.
 
-Not built yet: polling a provider that cannot push SCIM, roles from groups,
-and sign-in for the console. See TODO.md.
+The org node keeps an audit journal of enrollments, renewals and revocations,
+and its console can be opened by the people your sign-in admits. For a whole
+rollout, see [Noosphere in an organisation](enterprise.md).
+
+Not built yet: polling a provider that cannot push SCIM, and roles from
+groups. See TODO.md.
 
 ## 1. Make the organisation's signing key
 
@@ -235,6 +239,107 @@ each signature against the public key before using it, so a tool signing with
 the wrong key is caught at once. `noosphere cert issue` and `revoke` take the
 same choice: `--signer-command '["…"]' --public-key …`.
 
+## The audit journal
+
+The org node appends one JSON line to `audit.jsonl`, next to the enrollment
+settings, for each:
+
+- enrollment (`"kind": "enroll"`, `"state": "enrolled"`, `"renewed"` or
+  `"refused"` with the reason), with the node, person or team, groups and
+  expiry;
+- revocation it takes (`"kind": "revoke"`), with what it covers, the reason
+  and where it came from (`file`, `scim`, or the node that passed it on);
+- sign-in to the org console, refusal, page opened and sign-out
+  (`"kind": "console"`), with who.
+
+```json
+{"at_ms":1797927644117,"by":"org","kind":"enroll","node":"laptop","person":"ann","state":"enrolled","until":1798532444, ...}
+```
+
+It is never pruned or rewritten. Ship it to your log store or SIEM with the
+agent you already run (Vector, Fluent Bit, the OpenTelemetry Collector's
+`filelog` receiver). Set `"audit"` in the enrollment settings to another file,
+or to `off`.
+
+## The org console
+
+`noosphere console` serves on 127.0.0.1 only, behind a token in its address.
+On an org node, it can instead be opened from other machines, by the people
+your identity provider signs in. It shows what crossed the org node (plans'
+summaries, repos and paths, the kinds of findings, counts from people's
+nodes), never message text, and stays read-only. A person's own console can't
+be opened this way.
+
+Write the console's sign-in settings, for example
+`/etc/noosphere/console.json`, and pick one way to sign people in.
+
+**The console signs people in itself.** Register a web client at the provider
+with the redirect URI `https://noosphere.example.com/callback`:
+
+```json
+{
+  "listen": "127.0.0.1:7720",
+  "public-url": "https://noosphere.example.com",
+  "oidc": {
+    "issuer": "https://login.example.com/realms/acme",
+    "client-id": "noosphere-console",
+    "client-secret-file": "console-secret"
+  },
+  "allow": { "groups": ["platform"], "domains": [], "emails": [] }
+}
+```
+
+It uses the authorization code flow with PKCE and checks the ID token's
+signature, issuer, audience, expiry and nonce. A sign-in lasts 8 hours
+(`session-hours`), in memory: restarting the console signs everyone out.
+`/sign-out` ends it early. Leave out `client-secret-file` for a public client,
+or set `$NOOSPHERE_CONSOLE_CLIENT_SECRET`.
+
+**A sign-in proxy signs people in.** If the organisation already puts internal
+tools behind a proxy, let it do the sign-in. The console checks the signed
+token the proxy attaches to every request, against the proxy's published keys.
+An identity header on its own (an email in a header) is never trusted.
+
+```json
+{
+  "listen": "127.0.0.1:7720",
+  "public-url": "https://noosphere.example.com",
+  "proxy": {
+    "header": "Cf-Access-Jwt-Assertion",
+    "issuer": "https://acme.cloudflareaccess.com",
+    "audience": "<the application's AUD tag>",
+    "jwks-uri": "https://acme.cloudflareaccess.com/cdn-cgi/access/certs"
+  },
+  "allow": { "domains": ["acme.example"] }
+}
+```
+
+| Proxy | `header` | `issuer` | `jwks-uri` |
+|---|---|---|---|
+| Cloudflare Access | `Cf-Access-Jwt-Assertion` | `https://<team>.cloudflareaccess.com` | `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` |
+| Google IAP | `X-Goog-Iap-Jwt-Assertion` | `https://cloud.google.com/iap` | `https://www.gstatic.com/iap/verify/public_key-jwk` |
+| Pomerium | `X-Pomerium-Jwt-Assertion` | your Pomerium address | `<address>/.well-known/pomerium/jwks.json` |
+| oauth2-proxy (`--pass-authorization-header`) | `Authorization` | your provider's issuer | from the provider's discovery |
+
+AWS's load balancer signs its header in a form of its own, and Tailscale Serve
+sends unsigned headers, so neither works yet.
+
+**Who may look.** `allow` admits anyone matching one entry: an email, an email
+domain (only an email the provider has verified counts) or a group. With
+nothing in it, nobody gets in.
+
+Then, on the org node's machine:
+
+```sh
+noosphere console --sign-in /etc/noosphere/console.json
+```
+
+Put your TLS proxy in front of `listen`. The console answers only requests
+whose `Host` is the public address's, and refuses requests from other sites'
+pages. Its audit entries go to `audit.jsonl` next to this file by default
+(`"audit"`), which is the org node's own when both settings files sit in the
+same folder.
+
 ## Mixing in a trust list
 
 With `--trust-source idp`, a trust list at `--trust` still counts and comes
@@ -251,4 +356,6 @@ node with a certificate gets a new key by enrolling again.
 - A node whose certificate expired or was revoked is refused with "untrusted
   key" until it enrolls again; every node logs `took a revocation`.
 - After two thirds of a certificate's life, the node logs `certificate
-  renewed`.
+  renewed`, and the org node's `audit.jsonl` has a `renewed` entry.
+- With `--sign-in`, opening the public address sends you to the provider, and
+  someone `allow` doesn't name is refused. Each attempt is in `audit.jsonl`.

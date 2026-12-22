@@ -69,6 +69,23 @@ pub struct EnrollConfig {
     /// once.
     #[serde(default)]
     pub scim: Option<crate::scim::ScimConfig>,
+    /// The audit journal: every enrollment, renewal and revocation, one
+    /// JSON line each, never pruned. Relative to the settings file's
+    /// folder; `off` keeps none.
+    #[serde(default = "default_audit")]
+    pub audit: String,
+}
+
+fn default_audit() -> String {
+    "audit.jsonl".into()
+}
+
+impl EnrollConfig {
+    /// Where the audit journal goes, if anywhere: `dir` is the settings
+    /// file's folder.
+    pub fn audit_path(&self, dir: &Path) -> Option<PathBuf> {
+        (self.audit != "off").then(|| dir.join(&self.audit))
+    }
 }
 
 /// `signer` in the enrollment settings.
@@ -119,7 +136,7 @@ const JWKS_FOR: Duration = Duration::from_secs(600);
 
 /// Checks ID tokens from one OIDC provider and signs certificates.
 /// One token issuer: where its keys are, and the keys last read.
-struct Issuer {
+pub(crate) struct Issuer {
     issuer: String,
     audience: String,
     jwks_uri: Mutex<Option<String>>,
@@ -127,7 +144,7 @@ struct Issuer {
 }
 
 impl Issuer {
-    fn new(issuer: &str, audience: &str, jwks_uri: Option<String>) -> Self {
+    pub(crate) fn new(issuer: &str, audience: &str, jwks_uri: Option<String>) -> Self {
         Self {
             issuer: issuer.to_owned(),
             audience: audience.to_owned(),
@@ -188,7 +205,7 @@ impl Issuer {
 
     /// The claims of `token`, if this issuer signed it for this audience
     /// and it has not expired.
-    async fn check(
+    pub(crate) async fn check(
         &self,
         http: &reqwest::Client,
         token: &str,
@@ -469,7 +486,7 @@ impl Enroller for OidcEnroller {
 }
 
 /// A claim that holds a list of strings, or one.
-fn string_list(v: &serde_json::Value) -> Vec<String> {
+pub(crate) fn string_list(v: &serde_json::Value) -> Vec<String> {
     match v {
         serde_json::Value::Array(items) => items
             .iter()
@@ -498,7 +515,7 @@ pub fn person_name(claim: &str) -> String {
     out
 }
 
-fn http_client() -> reqwest::Client {
+pub(crate) fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .user_agent(concat!("noosphere/", env!("CARGO_PKG_VERSION")))
@@ -522,16 +539,18 @@ async fn get_json<T: serde::de::DeserializeOwned>(
 
 /// The parts of a provider's discovery document Noosphere uses.
 #[derive(Debug, Deserialize)]
-struct Discovery {
+pub(crate) struct Discovery {
     #[serde(default)]
-    jwks_uri: Option<String>,
+    pub(crate) jwks_uri: Option<String>,
+    #[serde(default)]
+    pub(crate) authorization_endpoint: Option<String>,
     #[serde(default)]
     device_authorization_endpoint: Option<String>,
     #[serde(default)]
-    token_endpoint: Option<String>,
+    pub(crate) token_endpoint: Option<String>,
 }
 
-async fn discover(http: &reqwest::Client, issuer: &str) -> Result<Discovery, String> {
+pub(crate) async fn discover(http: &reqwest::Client, issuer: &str) -> Result<Discovery, String> {
     let url = format!(
         "{}/.well-known/openid-configuration",
         issuer.trim_end_matches('/')
@@ -1025,7 +1044,7 @@ pub async fn device_sign_in(info: &EnrollInfo, open_browser: bool) -> Result<Sig
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -1040,17 +1059,7 @@ mod tests {
 
     impl FakeIdp {
         async fn start(claims: serde_json::Value) -> Self {
-            let mut seed = [0u8; 32];
-            getrandom::fill(&mut seed).unwrap();
-            let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
-            // PKCS#8 for an Ed25519 key: a fixed prefix, then the seed.
-            let mut der = hex("302e020100300506032b657004220420");
-            der.extend_from_slice(&seed);
-            let encoding = jsonwebtoken::EncodingKey::from_ed_der(&der);
-            let jwks = serde_json::json!({"keys": [{
-                "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "kid": "k1",
-                "x": B64URL.encode(signing.verifying_key().to_bytes()),
-            }]});
+            let (encoding, jwks) = token_key();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
             let polls = Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -1122,14 +1131,32 @@ mod tests {
         }
     }
 
-    fn hex(s: &str) -> Vec<u8> {
+    /// A provider's signing key made here, and its JWKS (key id `k1`).
+    pub(crate) fn token_key() -> (jsonwebtoken::EncodingKey, serde_json::Value) {
+        let mut seed = [0u8; 32];
+        getrandom::fill(&mut seed).unwrap();
+        let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
+        // PKCS#8 for an Ed25519 key: a fixed prefix, then the seed.
+        let mut der = hex("302e020100300506032b657004220420");
+        der.extend_from_slice(&seed);
+        let encoding = jsonwebtoken::EncodingKey::from_ed_der(&der);
+        let jwks = serde_json::json!({"keys": [{
+            "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "kid": "k1",
+            "x": B64URL.encode(signing.verifying_key().to_bytes()),
+        }]});
+        (encoding, jwks)
+    }
+
+    pub(crate) fn hex(s: &str) -> Vec<u8> {
         (0..s.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
     }
 
-    fn sign(
+    /// An ID token from `issuer`, with defaults for the claims not given
+    /// (audience `noosphere`, five minutes).
+    pub(crate) fn sign(
         key: &jsonwebtoken::EncodingKey,
         issuer: &str,
         mut claims: serde_json::Value,
@@ -1162,6 +1189,7 @@ mod tests {
             jwks_uri: None,
             services: vec![],
             scim: None,
+            audit: "off".into(),
         }
     }
 
@@ -1206,6 +1234,7 @@ mod tests {
             .trust(Arc::new(trust))
             .own_cert(Some(org_cert))
             .enroller(Arc::new(enroller))
+            .audit(noosphere_node::audit::Audit::open(&dir.join("audit.jsonl")).unwrap())
             .hub(true)
             .build();
         let links = noosphere_transport::tcp::TcpAcceptor::bind("127.0.0.1:0")
@@ -1480,6 +1509,15 @@ mod tests {
         std::fs::write(&me.refresh_path, "stale").unwrap();
         let e = renew(&record, &me).await.unwrap_err().to_string();
         assert!(e.contains("refused the refresh"), "{e}");
+        // The audit journal tells the enrollment from the renewal.
+        let audit = noosphere_node::audit::read(&dir.path().join("audit.jsonl"));
+        let states: Vec<&str> = audit
+            .iter()
+            .filter(|e| e["kind"] == "enroll" && e["node"] == "laptop")
+            .filter_map(|e| e["state"].as_str())
+            .collect();
+        assert_eq!(states, ["enrolled", "renewed"]);
+        assert!(audit.iter().all(|e| e["by"] == "org"));
     }
 
     #[tokio::test]

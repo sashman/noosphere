@@ -144,30 +144,19 @@ in order:
       too (Google wants a client secret for the device flow).
 - [ ] The console shows key conflicts and certificate expiry.
 
-## Org console sign-in (`noosphere console` on an org node)
+## Org console sign-in (`noosphere console --sign-in` on an org node)
 
-The console serves loopback only, behind a random token (DESIGN.md,
-Observability). An org console reachable from other machines goes behind
-the organisation's own sign-in; Noosphere keeps no accounts of its own.
-Proposed, not built:
+Built: the console signs people in with OIDC itself, or checks a sign-in
+proxy's signed token; `allow` by email, verified domain or group; the audit
+journal. Left:
 
-- [ ] A config point, off by default, for the org layer: trust a sign-in
-      proxy in front of the console (oauth2-proxy, Pomerium, Cloudflare
-      Access, Tailscale Serve).
-- [ ] Trust the proxy, not the network: check the signed token the proxy
-      attaches to each request against the provider's published keys, or
-      take requests only on a unix socket that only the proxy reaches.
-      Never trust an identity header on its own.
-- [ ] Who may look: a list of emails, a domain or a group in the org-layer
-      config. Default: nobody but the machine itself.
-- [ ] Behind the proxy, the signed-in identity replaces the link token, and
-      the `Host` and `Origin` checks accept the public hostname. Still
-      read-only.
-- [ ] Journal who opened the console and which views, on the org node.
-- [ ] Only the org console gets this: a person's console shows their message
-      text and stays on their machine.
-- [ ] A guide in `docs/` for the organisation's sign-in proxy, with a test
-      behind a real proxy.
+- [ ] Test behind a real proxy (Cloudflare Access, Pomerium) and against a
+      real provider's web client.
+- [ ] AWS ALB's `x-amzn-oidc-data` (its own signing format) and Tailscale
+      Serve (unsigned headers, so only on a socket only the proxy reaches).
+- [ ] Sessions that survive a restart, if people mind signing in again.
+- [ ] A sign-out link and the signed-in name on the page.
+- [ ] Roles: an `observer` group in place of `allow`.
 
 ## Links
 

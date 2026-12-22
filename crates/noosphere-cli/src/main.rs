@@ -12,6 +12,7 @@ mod hosted;
 mod observe;
 mod rig;
 mod scim;
+mod signin;
 mod trace;
 mod upgrade;
 
@@ -298,6 +299,12 @@ enum Command {
         /// Open the page in the browser.
         #[arg(long)]
         open: bool,
+        /// On an org node: serve the console to the people the
+        /// organisation's sign-in admits, per this settings file
+        /// (docs/sign-in.md, "The org console"), instead of on this
+        /// machine with a token.
+        #[arg(long, value_name = "FILE")]
+        sign_in: Option<PathBuf>,
     },
     /// Lists recent messages, newest first.
     Messages {
@@ -458,8 +465,12 @@ async fn main() -> Result<()> {
             return run_node(cli.socket(), org.as_deref(), links.clone(), journal.clone()).await;
         }
         Command::Trace { id, json } => return trace::run(cli.socket(), id, *json).await,
-        Command::Console { port, open } => {
-            return console::run(cli.socket(), *port, *open).await;
+        Command::Console {
+            port,
+            open,
+            sign_in,
+        } => {
+            return console::run(cli.socket(), *port, *open, sign_in.clone()).await;
         }
         Command::Ambassador => return run_ambassador(&cli).await,
         Command::Rig => {
@@ -1051,6 +1062,14 @@ async fn run_node(
                 tracing::warn!("--enroll without --hub: people usually enroll with their org node");
             }
             builder = builder.enroller(enroller.clone());
+            let dir = path.parent().unwrap_or(std::path::Path::new("."));
+            if let Some(audit) = enroller.config().audit_path(dir) {
+                builder = builder.audit(
+                    noosphere_node::audit::Audit::open(&audit)
+                        .with_context(|| format!("opening {}", audit.display()))?,
+                );
+                tracing::info!(path = %audit.display(), "audit journal");
+            }
             enroller_here = Some((enroller, path.clone()));
         }
         builder = builder

@@ -2347,6 +2347,9 @@ async fn start_certified(
         .trust(source)
         .own_cert(Some(cert))
         .hub(hub)
+        .audit(
+            noosphere_node::audit::Audit::open(&dir.join(format!("{name}-audit.jsonl"))).unwrap(),
+        )
         .poll_every(Duration::from_millis(50))
         .build();
     node.watch_trust(Duration::from_millis(100));
@@ -2567,4 +2570,19 @@ async fn a_revocation_on_the_org_node_closes_a_node_out_everywhere() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(ben.node.links().is_empty());
     assert_eq!(ann.node.links().len(), 1);
+    // Both audit journals say who was revoked and where it came from,
+    // once each.
+    let revoked = |who: &str| -> Vec<serde_json::Value> {
+        noosphere_node::audit::read(&d.join(format!("{who}-audit.jsonl")))
+            .into_iter()
+            .filter(|e| e["kind"] == "revoke")
+            .collect()
+    };
+    let org = revoked("org");
+    assert_eq!(org.len(), 1, "{org:?}");
+    assert_eq!(org[0]["revoked"]["subject"], "ben");
+    assert_eq!(org[0]["from"], "file");
+    let ann = revoked("ann");
+    assert_eq!(ann.len(), 1, "{ann:?}");
+    assert_eq!(ann[0]["from"], "org");
 }

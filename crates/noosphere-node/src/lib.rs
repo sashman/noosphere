@@ -2,6 +2,7 @@
 //! messages per participant. Storage and the relevance check sit behind
 //! traits so that each environment can supply its own.
 
+pub mod audit;
 pub mod cert;
 pub mod identity;
 pub mod journal;
@@ -170,6 +171,7 @@ pub struct NodeBuilder {
     members_file: Option<std::path::PathBuf>,
     log_max: usize,
     journal: Journal,
+    audit: audit::Audit,
 }
 
 /// This build's release, such as `0.3.0`.
@@ -229,6 +231,7 @@ impl Default for NodeBuilder {
             members_file: None,
             log_max: link::DEFAULT_LOG_MAX,
             journal: Journal::default(),
+            audit: audit::Audit::off(),
         }
     }
 }
@@ -294,6 +297,12 @@ impl NodeBuilder {
     /// This node's certificate from its organisation (`noosphere enroll`),
     /// shown to each node it links with, so nodes that trust the
     /// organisation's key trust this one.
+    /// Appends enrollments and revocations to an audit journal; none by
+    /// default.
+    pub fn audit(mut self, audit: audit::Audit) -> Self {
+        self.audit = audit;
+        self
+    }
     pub fn own_cert(mut self, cert: Option<cert::NodeCert>) -> Self {
         self.own_cert = cert;
         self
@@ -428,6 +437,7 @@ impl NodeBuilder {
             arrived: Notify::new(),
             seq: AtomicU64::new(0),
             journal: self.journal,
+            audit: self.audit,
         })
     }
 }
@@ -479,6 +489,7 @@ pub struct Node {
     arrived: Notify,
     seq: AtomicU64,
     journal: Journal,
+    audit: audit::Audit,
 }
 
 /// How one participant fared in the relevance check, for the journal.
@@ -588,6 +599,13 @@ impl Node {
     pub(crate) fn note(&self, kind: &str, conversation: &MessageId, data: serde_json::Value) {
         self.journal
             .record(self.clock.now_ms(), kind, Some(conversation), data);
+    }
+
+    /// Writes an entry to the journal and to the audit journal.
+    pub(crate) fn audit(&self, kind: &str, data: serde_json::Value) {
+        self.audit
+            .write(self.clock.now_ms(), &self.name, kind, data.clone());
+        self.note_node(kind, data);
     }
 
     /// Writes a journal entry that belongs to no conversation, such as a
