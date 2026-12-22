@@ -155,6 +155,8 @@ pub struct NodeBuilder {
     person: String,
     key: Option<NodeKey>,
     trust: Option<Arc<dyn IdentitySource>>,
+    own_changes: Vec<identity::KeyChange>,
+    take_key_changes: bool,
     hub: bool,
     advertise: Option<String>,
     poll_every: Duration,
@@ -207,6 +209,8 @@ impl Default for NodeBuilder {
             person: user_name(),
             key: None,
             trust: None,
+            own_changes: Vec::new(),
+            take_key_changes: true,
             hub: false,
             advertise: None,
             poll_every: Duration::from_secs(5),
@@ -263,6 +267,20 @@ impl NodeBuilder {
     /// Which other nodes this node trusts, and whose they are.
     pub fn trust(mut self, source: Arc<dyn IdentitySource>) -> Self {
         self.trust = Some(source);
+        self
+    }
+    /// The changes of this node's own key, oldest first, as
+    /// `noosphere identity --rotate` records them. Shown to each node it
+    /// links with, so nodes that trust an earlier key take the current one.
+    pub fn own_key_changes(mut self, changes: Vec<identity::KeyChange>) -> Self {
+        self.own_changes = changes;
+        self
+    }
+    /// Whether to take other nodes' key changes, signed by a key this node
+    /// trusts for them. On by default; off, a changed key must be put in
+    /// the trust list by hand.
+    pub fn take_key_changes(mut self, take: bool) -> Self {
+        self.take_key_changes = take;
         self
     }
     /// Makes this an org node: it also passes on what linked nodes send it
@@ -343,6 +361,10 @@ impl NodeBuilder {
             person: self.person,
             key: self.key,
             trust: self.trust,
+            own_changes: self.own_changes,
+            take_key_changes: self.take_key_changes,
+            trust_epoch: tokio::sync::watch::Sender::new(0),
+            parked: std::sync::atomic::AtomicUsize::new(0),
             hub: self.hub,
             advertise: self.advertise,
             poll_every: self.poll_every,
@@ -393,6 +415,14 @@ pub struct Node {
     person: String,
     key: Option<NodeKey>,
     trust: Option<Arc<dyn IdentitySource>>,
+    own_changes: Vec<identity::KeyChange>,
+    take_key_changes: bool,
+    /// Counts changes to who is trusted, so refused links waiting on it
+    /// can be told.
+    trust_epoch: tokio::sync::watch::Sender<u64>,
+    /// Refused link connections held open to tell their node when the
+    /// trust list changes.
+    parked: std::sync::atomic::AtomicUsize,
     hub: bool,
     advertise: Option<String>,
     poll_every: Duration,
@@ -801,6 +831,7 @@ impl Node {
                 Response::Participants { items }
             }
             Request::Hello { .. }
+            | Request::KeyChanges { .. }
             | Request::Link { .. }
             | Request::Relay { .. }
             | Request::Fetch { .. }

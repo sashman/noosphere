@@ -49,9 +49,33 @@ any way you already distribute config; it holds only public keys.
 
 A running node reads the list again every 5 seconds (`--reload-trust-every`,
 0 to read it only at start). To add a node, add its line to every copy; to
-replace a node's key, replace its line; to remove one, delete its line, and
-its open links close at once. No node needs a restart. A list that no longer
-parses is ignored, with a warning, until it is fixed.
+remove one, delete its line, and its open links close at once. No node needs
+a restart. A list that no longer parses is ignored, with a warning, until it
+is fixed. A node refused by another links as soon as that node's list
+changes; it need not wait for its next retry.
+
+### Replacing a node's key
+
+On the node whose key you replace, stop the node and run:
+
+```sh
+noosphere identity --rotate
+```
+
+It makes a new key pair, signs a record with the old key saying the node's
+key is now the new one, and prints the node's new line. Start the node
+again. The nodes it links to that trust the old key take the new one, and
+an org node passes the change on to every node linked to it, so nobody edits
+a trust list. Each node keeps the changes it took in `<trust list>.changes`,
+next to its list, and refuses the old key from then on. Update the copies
+of the list when it suits you; the new line is what `noosphere identity`
+prints.
+
+A replaced key cannot take back a stolen one: whoever holds the old key can
+sign a change too. If two different changes of one key arrive, every node
+that sees both refuses that node until a person fixes the list and the
+changes file. To take no changes at all, start nodes with
+`--take-key-changes off`, and replace lines by hand.
 
 ## 3. Run and link
 

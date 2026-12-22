@@ -102,6 +102,20 @@ impl<S: Stream> Client<S> {
         }
         Ok(reply.response)
     }
+
+    /// Waits for a response the node sends without being asked, such as a
+    /// note that a refused link may now be taken. `Ok(None)` when the node
+    /// closes the connection instead.
+    pub async fn unasked(&mut self) -> Result<Option<Response>, TransportError> {
+        let Some(reply) = frame::read::<_, ResponseFrame>(&mut self.reader, &mut self.buf).await?
+        else {
+            return Ok(None);
+        };
+        if reply.v != PROTOCOL_VERSION {
+            return Err(TransportError::Version { got: reply.v });
+        }
+        Ok(Some(reply.response))
+    }
 }
 
 /// The node end of a connection.

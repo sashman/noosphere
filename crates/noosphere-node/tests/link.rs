@@ -625,6 +625,7 @@ async fn link_as(c: &mut Client<BoxStream>, node: &str, key: &NodeKey, to: &str)
         addr: None,
         key: key.public(),
         proof: key.sign(&noosphere_node::identity::dial_message(&nonce, node, to)),
+        changes: vec![],
     })
     .await
     .unwrap()
@@ -2077,6 +2078,20 @@ async fn start_trusting(
     peers: &[&str],
     listen: bool,
 ) -> Started {
+    start_trusting_with(name, key, trust, peers, listen, false, vec![]).await
+}
+
+/// As [`start_trusting`], as an org node if `hub`, and with the changes of
+/// its own key `own`.
+async fn start_trusting_with(
+    name: &str,
+    key: NodeKey,
+    trust: &std::path::Path,
+    peers: &[&str],
+    listen: bool,
+    hub: bool,
+    own: Vec<noosphere_node::identity::KeyChange>,
+) -> Started {
     let source = Arc::new(noosphere_node::TrustFile::open(trust).unwrap());
     let links = if listen {
         Some(TcpAcceptor::bind("127.0.0.1:0").await.unwrap())
@@ -2092,6 +2107,8 @@ async fn start_trusting(
         .person(name)
         .key(key)
         .trust(source)
+        .hub(hub)
+        .own_key_changes(own)
         .poll_every(Duration::from_millis(50))
         .build();
     node.watch_trust(Duration::from_millis(100));
@@ -2168,4 +2185,122 @@ async fn a_changed_trust_list_takes_effect_without_a_restart() {
     std::fs::write(&ann_trust, "half a line\n").unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(ann.node.links().len(), 1);
+}
+
+/// The key `trust` (with the changes kept next to it) trusts for `node`.
+fn trusted_key(trust: &std::path::Path, node: &str) -> Option<String> {
+    noosphere_node::TrustFile::open(trust)
+        .unwrap()
+        .by_name(node)
+        .map(|(k, _)| k)
+}
+
+#[tokio::test]
+async fn a_new_key_signed_by_the_old_one_is_taken_across_the_org() {
+    let dir = tempfile::tempdir().unwrap();
+    let (org_key, ann_key) = (NodeKey::generate(), NodeKey::generate());
+    // Ben's key is kept in a file, to try it again once it is replaced.
+    let ben_file = dir.path().join("ben-key");
+    let ben_key = NodeKey::load_or_create(&ben_file).unwrap();
+    let list = format!(
+        "{} platform org org\n{} ann ann\n{} ben ben\n",
+        org_key.public(),
+        ann_key.public(),
+        ben_key.public()
+    );
+    let trust = |n: &str| {
+        let path = dir.path().join(format!("{n}-trust"));
+        std::fs::write(&path, &list).unwrap();
+        path
+    };
+    let (org_trust, ann_trust, ben_trust) = (trust("org"), trust("ann"), trust("ben"));
+    let (ben_new, change) = ben_key.rotate("ben", 1);
+    let ben_new_public = ben_new.public();
+
+    let hub = start_trusting_with("org", org_key, &org_trust, &[], true, true, vec![]).await;
+    let ann = start_trusting("ann", ann_key, &ann_trust, &[&hub.link_addr], false).await;
+    let ben = start_trusting("ben", ben_key, &ben_trust, &[&hub.link_addr], false).await;
+    until_links(&hub.node, 2).await;
+
+    // Ben replaces his key and restarts. No one edits a trust list.
+    ben.stop().await;
+    let ben = start_trusting_with(
+        "ben",
+        ben_new,
+        &ben_trust,
+        &[&hub.link_addr],
+        false,
+        false,
+        vec![change],
+    )
+    .await;
+    until_links(&ben.node, 1).await;
+    assert_eq!(trusted_key(&org_trust, "ben"), Some(ben_new_public.clone()));
+    // The org node passed the change on to Ann's node.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while trusted_key(&ann_trust, "ben").as_ref() != Some(&ben_new_public) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ann never took ben's new key"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The list itself is as the person wrote it.
+    assert_eq!(std::fs::read_to_string(&ann_trust).unwrap(), list);
+
+    // What Ben's node signs with the new key reaches Ann.
+    let mut alice = join_with(
+        &ann.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let mut carol = join(&ben.local, "carol").await;
+    until_listed(&mut alice, "ben/ben/carol", "ben").await;
+    publish(
+        &mut carol,
+        draft(
+            "carol",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(inbox_until(&mut alice, "alice", 1, 3_000).await.len(), 1);
+
+    // The old key is refused from now on.
+    let old = NodeKey::load_or_create(&ben_file).unwrap();
+    let mut c = link_client(&hub.link_addr, &old).await;
+    let r = link_as(&mut c, "ben", &old, "org").await;
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
+}
+
+#[tokio::test]
+async fn a_refused_node_links_as_soon_as_it_is_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ann_key, ben_key) = (NodeKey::generate(), NodeKey::generate());
+    let line = |k: &NodeKey, n: &str| format!("{} {n} {n}\n", k.public());
+    let ann_trust = dir.path().join("ann-trust");
+    let ben_trust = dir.path().join("ben-trust");
+    let both = line(&ann_key, "ann") + &line(&ben_key, "ben");
+    std::fs::write(&ann_trust, line(&ann_key, "ann")).unwrap();
+    std::fs::write(&ben_trust, &both).unwrap();
+    let ann = start_trusting("ann", ann_key, &ann_trust, &[], true).await;
+    let ben = start_trusting("ben", ben_key, &ben_trust, &[&ann.link_addr], false).await;
+    // Refused at once, after 1 s and after 3 s: the next try is 4 s away.
+    tokio::time::sleep(Duration::from_millis(3_500)).await;
+    assert!(ben.node.links().is_empty());
+
+    // Ann adds Ben. Her node tells his, which links at once.
+    std::fs::write(&ann_trust, &both).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1_500);
+    while ben.node.links().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ben waited for its next retry"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

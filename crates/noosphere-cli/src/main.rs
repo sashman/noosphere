@@ -79,6 +79,12 @@ struct LinkArgs {
     /// at start.
     #[arg(long, default_value_t = 5)]
     reload_trust_every: u64,
+    /// Take another node's new key when it is signed by the key trusted for
+    /// it now (`noosphere identity --rotate` on that node). Kept next to the
+    /// trust list, in `<trust list>.changes`. Off, a new key must be put in
+    /// the trust list by hand.
+    #[arg(long, value_enum, default_value = "on")]
+    take_key_changes: Switch,
     /// Run as an org node: pass on what linked nodes send to the other
     /// linked nodes, so each person's node need only link here.
     #[arg(long)]
@@ -154,6 +160,10 @@ impl LinkArgs {
             .clone()
             .unwrap_or_else(|| config_dir().join("node-key"))
     }
+    /// Where `noosphere identity --rotate` records this node's key changes.
+    fn key_changes_path(&self) -> PathBuf {
+        self.key_path().with_extension("key-changes.jsonl")
+    }
 }
 
 #[derive(Subcommand)]
@@ -173,6 +183,12 @@ enum Command {
     Identity {
         #[command(flatten)]
         links: LinkArgs,
+        /// Replace this node's key pair with a new one, and sign a record
+        /// with the old key saying so. Nodes that trust the old key take the
+        /// new one when this node next links to them, or to an org node that
+        /// took it. Restart the node afterwards.
+        #[arg(long)]
+        rotate: bool,
     },
     /// Checks an A2A Agent Card: whether it is signed, by which node, and
     /// whether that node is in the trust list. Takes the card's URL, a
@@ -429,10 +445,37 @@ async fn main() -> Result<()> {
             let (file, project) = cli.project_found()?;
             return hosted::devin(file, project).await;
         }
-        Command::Identity { links } => {
+        Command::Identity { links, rotate } => {
             let path = links.key_path();
-            let key = NodeKey::load_or_create(&path)
+            if *rotate && !path.exists() {
+                bail!("{} holds no key to replace", path.display());
+            }
+            let mut key = NodeKey::load_or_create(&path)
                 .with_context(|| format!("reading {}", path.display()))?;
+            if *rotate {
+                let at = noosphere_client::now_ms() / 1000;
+                let (next, change) = key.rotate(&links.node_name(), at);
+                // The new key first, then the record, then the swap: a
+                // record never names a key that was not kept.
+                let mut pending = path.as_os_str().to_owned();
+                pending.push(".new");
+                let pending = PathBuf::from(pending);
+                next.save(&pending)
+                    .with_context(|| format!("writing {}", pending.display()))?;
+                let changes = links.key_changes_path();
+                noosphere_node::identity::append_key_change(&changes, &change)
+                    .with_context(|| format!("writing {}", changes.display()))?;
+                std::fs::rename(&pending, &path)
+                    .with_context(|| format!("replacing {}", path.display()))?;
+                eprintln!(
+                    "Replaced the key in {}; the change is recorded in {}.\n\
+                     Restart the node. Nodes that trust the old key take the new one when it links;\n\
+                     the new line for trust lists is:",
+                    path.display(),
+                    changes.display()
+                );
+                key = next;
+            }
             let org = if links.hub { " org" } else { "" };
             println!(
                 "{} {} {}{org}",
@@ -826,6 +869,10 @@ async fn run_node(
         builder = builder
             .key(key)
             .trust(std::sync::Arc::new(trust))
+            .own_key_changes(noosphere_node::identity::read_key_changes(
+                &links.key_changes_path(),
+            ))
+            .take_key_changes(links.take_key_changes == Switch::On)
             .cursor_file(cursors)
             .log_file(key_path.with_extension("relay-log.jsonl"))
             // What passed through and who collected it, so a restart

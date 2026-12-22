@@ -142,18 +142,20 @@ Proposed, not built:
 Links are encrypted and carry requests both ways since 0.2 (DESIGN.md,
 "Two-way, encrypted links"). Left:
 
-- [ ] Run the field test again with an outbound-only laptop on 0.2: listed on
+- [x] Run the field test again with an outbound-only laptop on 0.2: listed on
       the other laptop, counted, plan held and fetched with `on-match`, and
       what it published while the org node was down arriving once.
 - [ ] Encrypt a fetched plan end to end for the node that asked, so an org
       node in between cannot read it.
-- [ ] A key that vouches for its successor: `noosphere identity --rotate`, the
+- [x] A key that vouches for its successor: `noosphere identity --rotate`, the
       record shown when linking and passed on by org nodes (DESIGN.md,
       "Replacing keys").
+- [ ] Field-test `--rotate` across two machines, and show a key conflict on
+      the console (it is journalled as `key-conflict` now).
 - [ ] An org-signed trust list: an admin key, `noosphere trust
       add|replace|revoke`, versions passed on over the mesh. Decide who holds
       the admin key.
-- [ ] When only the org node's list changes, a laptop that was refused
+- [x] When only the org node's list changes, a laptop that was refused
       learns at its next retry (up to 30 s): the org node could tell it.
 
 ## Sessions

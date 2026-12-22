@@ -29,6 +29,25 @@ pub struct Signed {
     pub signature: String,
 }
 
+/// A node's planned change of key: "node `node`'s key is now `new`",
+/// signed with the old key (`proof`) and the new one (`new_proof`), so the
+/// change holds without either key's owner being online. A node that
+/// trusts `old` for `node` takes `new` in its place. `at` is when the change
+/// was made, in seconds since 1970.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct KeyChange {
+    pub node: String,
+    pub old: String,
+    pub new: String,
+    pub at: u64,
+    pub proof: String,
+    pub new_proof: String,
+}
+
+fn no_changes(changes: &[KeyChange]) -> bool {
+    changes.is_empty()
+}
+
 /// An envelope before the node gives it an id and a time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
@@ -84,6 +103,9 @@ pub enum Request {
     /// connection. The answer is a [`Response::Challenge`], which proves who
     /// this node is and gives the nonce the caller must sign.
     Hello { node: String, nonce: String },
+    /// Passes on key changes over a link, as soon as a node takes them.
+    /// Answered with [`Response::Noted`].
+    KeyChanges { changes: Vec<KeyChange> },
     /// Completes a link from another node, after `hello`. `key` is the
     /// calling node's public key and `proof` its signature over this node's
     /// nonce; `addr` is where the calling node listens, so this node can
@@ -94,6 +116,10 @@ pub enum Request {
         addr: Option<String>,
         key: String,
         proof: String,
+        /// The key changes the calling node knows of, its own among them,
+        /// so a node that trusts an earlier key can take the new one.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<KeyChange>,
     },
     /// Passes on an envelope. `origin` is the node it was published on and
     /// `signature` that node's signature over it, so a node in between can
@@ -359,6 +385,10 @@ pub enum Response {
         key: String,
         proof: String,
         nonce: String,
+        /// The key changes this node knows of, as in `link`. Boxed to keep
+        /// responses small.
+        #[serde(default, skip_serializing_if = "no_changes")]
+        changes: Box<Vec<KeyChange>>,
     },
     Linked {
         node: String,

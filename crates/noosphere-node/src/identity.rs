@@ -18,6 +18,7 @@ use base64::engine::general_purpose::STANDARD_NO_PAD as B64;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use noosphere_core::Envelope;
+pub use noosphere_transport::protocol::KeyChange;
 
 /// A node's own key pair.
 pub struct NodeKey {
@@ -69,6 +70,31 @@ impl NodeKey {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Writes the key pair to `path`, readable only by its owner.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        write_private(path, &B64.encode(self.signing.to_bytes()))
+    }
+
+    /// A new key pair to replace this one, and the record that says so,
+    /// signed with both keys. `at` is the time, in seconds since 1970.
+    pub fn rotate(&self, node: &str, at: u64) -> (NodeKey, KeyChange) {
+        let next = NodeKey::generate();
+        let (old, new) = (self.public(), next.public());
+        let message = key_change_message(node, &old, &new, at);
+        let change = KeyChange {
+            node: node.to_owned(),
+            proof: self.sign(&message),
+            new_proof: next.sign(&message),
+            old,
+            new,
+            at,
+        };
+        (next, change)
     }
 
     /// The public key, as it appears in a trust list.
@@ -269,6 +295,67 @@ fn canonical(v: &serde_json::Value, out: &mut String) {
     }
 }
 
+/// What a key change's two signatures cover.
+pub fn key_change_message(node: &str, old: &str, new: &str, at: u64) -> Vec<u8> {
+    format!("noosphere-key-change-v1 {node} {old} {new} {at}").into_bytes()
+}
+
+/// Whether `change` is well formed and signed by both its keys.
+pub fn verify_key_change(change: &KeyChange) -> bool {
+    let message = key_change_message(&change.node, &change.old, &change.new, change.at);
+    valid_name(&change.node)
+        && change.old != change.new
+        && verify_key_shape(&change.new)
+        && verify(&change.old, &message, &change.proof)
+        && verify(&change.new, &message, &change.new_proof)
+}
+
+/// Reads key changes kept one JSON object a line, as [`append_key_change`]
+/// writes them. Lines that do not parse or check out are left out.
+pub fn read_key_changes(path: &Path) -> Vec<KeyChange> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<KeyChange>(l).ok())
+        .filter(verify_key_change)
+        .collect()
+}
+
+/// Adds `change` to the file at `path`.
+pub fn append_key_change(path: &Path, change: &KeyChange) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(
+        f,
+        "{}",
+        serde_json::to_string(change).expect("a key change serializes")
+    )
+}
+
+/// What an identity source did with a key change it was shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyChangeOutcome {
+    /// The node's new key is trusted in place of the old one.
+    Taken,
+    /// The source already had it.
+    Known,
+    /// Another change from the same old key was taken before: someone else
+    /// holds that key. The node is refused until a person decides.
+    Conflict,
+    /// The old key is not one this source trusts for the node.
+    NotTrusted,
+    /// It is not signed by both keys.
+    Invalid,
+    /// This source does not take key changes.
+    Unsupported,
+}
+
 /// Who a trusted node is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeIdentity {
@@ -301,6 +388,15 @@ pub trait IdentitySource: Send + Sync {
     /// source that cannot change keeps the default.
     fn reload(&self) -> Result<bool, String> {
         Ok(false)
+    }
+    /// The key changes this source has taken, to pass on to other nodes.
+    fn key_changes(&self) -> Vec<KeyChange> {
+        Vec::new()
+    }
+    /// Shown a node's change of key: takes the new key in place of the old
+    /// one if the old one is trusted for that node.
+    fn take_key_change(&self, _change: &KeyChange) -> KeyChangeOutcome {
+        KeyChangeOutcome::Unsupported
     }
 }
 
@@ -411,61 +507,194 @@ impl IdentitySource for TrustList {
 /// A trust list kept in a file, read again by [`IdentitySource::reload`]
 /// when the file changes. A file that no longer parses leaves the list as
 /// it was.
+///
+/// Key changes it takes are kept next to it, in `<file>.changes`, and
+/// applied over the file's lines: a node whose old key the file lists is
+/// trusted with its new key instead, and no longer with the old one. Two
+/// changes from the same old key leave that node out.
 #[derive(Debug)]
 pub struct TrustFile {
     path: std::path::PathBuf,
-    current: std::sync::RwLock<(String, TrustList)>,
+    changes_path: std::path::PathBuf,
+    current: std::sync::RwLock<TrustState>,
+}
+
+#[derive(Debug, Default)]
+struct TrustState {
+    /// The file's text, to see whether it changed.
+    text: String,
+    /// The list as the file has it.
+    listed: TrustList,
+    changes: Vec<KeyChange>,
+    /// The list with the changes applied: what is trusted.
+    trusted: TrustList,
+    /// Nodes left out because two changes disagree.
+    conflicts: Vec<String>,
+}
+
+impl TrustState {
+    fn apply(&mut self) {
+        let (trusted, conflicts) = apply_key_changes(&self.listed, &self.changes);
+        self.trusted = trusted;
+        self.conflicts = conflicts;
+    }
+}
+
+/// `listed` with `changes` applied, and the nodes left out because their
+/// changes disagree (or go round in a circle).
+fn apply_key_changes(listed: &TrustList, changes: &[KeyChange]) -> (TrustList, Vec<String>) {
+    let mut entries = Vec::new();
+    let mut conflicts = Vec::new();
+    'entry: for (key, id) in &listed.entries {
+        let mut current = key.clone();
+        for _ in 0..=changes.len() {
+            let mut next: Vec<&str> = changes
+                .iter()
+                .filter(|c| c.node == id.node && c.old == current)
+                .map(|c| c.new.as_str())
+                .collect();
+            next.sort_unstable();
+            next.dedup();
+            match next[..] {
+                [] => {
+                    entries.push((current, id.clone()));
+                    continue 'entry;
+                }
+                [one] => current = one.to_owned(),
+                _ => break,
+            }
+        }
+        conflicts.push(id.node.clone());
+    }
+    (
+        TrustList {
+            entries,
+            from: listed.from.clone(),
+        },
+        conflicts,
+    )
 }
 
 impl TrustFile {
     pub fn open(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let list = TrustList::parse(&text, path.display().to_string())?;
+        let listed = TrustList::parse(&text, path.display().to_string())?;
+        let mut changes_path = path.as_os_str().to_owned();
+        changes_path.push(".changes");
+        let changes_path = std::path::PathBuf::from(changes_path);
+        let mut state = TrustState {
+            text,
+            listed,
+            changes: read_key_changes(&changes_path),
+            ..Default::default()
+        };
+        state.apply();
         Ok(Self {
             path: path.to_owned(),
-            current: std::sync::RwLock::new((text, list)),
+            changes_path,
+            current: std::sync::RwLock::new(state),
         })
     }
 
-    fn list(&self) -> std::sync::RwLockReadGuard<'_, (String, TrustList)> {
+    fn state(&self) -> std::sync::RwLockReadGuard<'_, TrustState> {
         self.current.read().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn len(&self) -> usize {
-        self.list().1.len()
+        self.state().trusted.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.list().1.is_empty()
+        self.state().trusted.is_empty()
+    }
+
+    /// Where the key changes it took are kept.
+    pub fn changes_path(&self) -> &Path {
+        &self.changes_path
+    }
+
+    /// Nodes left out because two changes of their key disagree.
+    pub fn conflicts(&self) -> Vec<String> {
+        self.state().conflicts.clone()
     }
 }
 
 impl IdentitySource for TrustFile {
     fn by_key(&self, key: &str) -> Option<NodeIdentity> {
-        self.list().1.by_key(key)
+        self.state().trusted.by_key(key)
     }
 
     fn by_name(&self, node: &str) -> Option<(String, NodeIdentity)> {
-        self.list().1.by_name(node)
+        self.state().trusted.by_name(node)
     }
 
     fn describe(&self) -> String {
-        self.list().1.describe()
+        let state = self.state();
+        let changed = state.changes.len();
+        if changed == 0 {
+            state.trusted.describe()
+        } else {
+            format!("{} with {changed} key changes", state.trusted.describe())
+        }
     }
 
     fn reload(&self) -> Result<bool, String> {
         let text = std::fs::read_to_string(&self.path)
             .map_err(|e| format!("cannot read {}: {e}", self.path.display()))?;
-        if text == self.list().0 {
+        if text == self.state().text {
             return Ok(false);
         }
-        let list = TrustList::parse(&text, self.path.display().to_string())
+        let listed = TrustList::parse(&text, self.path.display().to_string())
             .map_err(|e| format!("{}: {e}; keeping the list as it was", self.path.display()))?;
-        let mut current = self.current.write().unwrap_or_else(|e| e.into_inner());
-        let changed = current.1.entries != list.entries;
-        *current = (text, list);
-        Ok(changed)
+        let mut state = self.current.write().unwrap_or_else(|e| e.into_inner());
+        let before = state.trusted.entries.clone();
+        state.text = text;
+        state.listed = listed;
+        state.apply();
+        Ok(state.trusted.entries != before)
+    }
+
+    fn key_changes(&self) -> Vec<KeyChange> {
+        self.state().changes.clone()
+    }
+
+    fn take_key_change(&self, change: &KeyChange) -> KeyChangeOutcome {
+        if !verify_key_change(change) {
+            return KeyChangeOutcome::Invalid;
+        }
+        let mut state = self.current.write().unwrap_or_else(|e| e.into_inner());
+        if state
+            .changes
+            .iter()
+            .any(|c| c.node == change.node && c.old == change.old && c.new == change.new)
+        {
+            return KeyChangeOutcome::Known;
+        }
+        // The old key must be one this list trusted for the node at some
+        // point: listed for it, or reached by a change taken before.
+        let listed = state
+            .listed
+            .entries
+            .iter()
+            .any(|(k, id)| id.node == change.node && *k == change.old);
+        let reached = state
+            .changes
+            .iter()
+            .any(|c| c.node == change.node && c.new == change.old);
+        if !listed && !reached {
+            return KeyChangeOutcome::NotTrusted;
+        }
+        if let Err(e) = append_key_change(&self.changes_path, change) {
+            tracing::warn!(error = %e, path = %self.changes_path.display(), "key change not saved");
+        }
+        state.changes.push(change.clone());
+        state.apply();
+        if state.conflicts.contains(&change.node) {
+            KeyChangeOutcome::Conflict
+        } else {
+            KeyChangeOutcome::Taken
+        }
     }
 }
 
@@ -514,6 +743,80 @@ mod tests {
         std::fs::write(&path, format!("{} ben ben\n", b.public())).unwrap();
         assert_eq!(t.reload(), Ok(true));
         assert!(t.by_key(&a.public()).is_none());
+    }
+
+    #[test]
+    fn a_trust_file_takes_a_key_change_signed_by_the_key_it_trusts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trusted-nodes");
+        let (ann, ben, eve) = (
+            NodeKey::generate(),
+            NodeKey::generate(),
+            NodeKey::generate(),
+        );
+        std::fs::write(
+            &path,
+            format!("{} ann ann\n{} ben ben\n", ann.public(), ben.public()),
+        )
+        .unwrap();
+        let trust = TrustFile::open(&path).unwrap();
+
+        let (ben2, to_ben2) = ben.rotate("ben", 10);
+        let (ben3, to_ben3) = ben2.rotate("ben", 20);
+        // A change that rests on one not yet taken waits for it.
+        assert_eq!(
+            trust.take_key_change(&to_ben3),
+            KeyChangeOutcome::NotTrusted
+        );
+        assert_eq!(trust.take_key_change(&to_ben2), KeyChangeOutcome::Taken);
+        assert_eq!(trust.take_key_change(&to_ben2), KeyChangeOutcome::Known);
+        assert_eq!(trust.take_key_change(&to_ben3), KeyChangeOutcome::Taken);
+        assert_eq!(trust.by_name("ben").unwrap().0, ben3.public());
+        assert!(
+            trust.by_key(&ben.public()).is_none(),
+            "the old key is refused"
+        );
+        assert!(trust.by_key(&ben2.public()).is_none());
+
+        // A key that is not trusted cannot vouch, nor can a change be
+        // altered, nor can one node's key move another's.
+        let (_, eves) = eve.rotate("ben", 30);
+        assert_eq!(trust.take_key_change(&eves), KeyChangeOutcome::NotTrusted);
+        let mut forged = to_ben2.clone();
+        forged.new = eve.public();
+        assert_eq!(trust.take_key_change(&forged), KeyChangeOutcome::Invalid);
+        let (_, ann_as_ben) = ann.rotate("ben", 40);
+        assert_eq!(
+            trust.take_key_change(&ann_as_ben),
+            KeyChangeOutcome::NotTrusted
+        );
+
+        // Kept next to the list, and over a reload.
+        let again = TrustFile::open(&path).unwrap();
+        assert_eq!(again.by_name("ben").unwrap().0, ben3.public());
+        std::fs::write(
+            &path,
+            format!(
+                "# edited\n{} ann ann\n{} ben ben\n",
+                ann.public(),
+                ben.public()
+            ),
+        )
+        .unwrap();
+        assert!(!again.reload().unwrap(), "same nodes, same keys");
+        assert_eq!(again.by_name("ben").unwrap().0, ben3.public());
+
+        // A second change from a key already changed means someone else
+        // holds it: the node is left out until a person decides.
+        let (_, elsewhere) = ben2.rotate("ben", 50);
+        assert_eq!(
+            trust.take_key_change(&elsewhere),
+            KeyChangeOutcome::Conflict
+        );
+        assert!(trust.by_name("ben").is_none());
+        assert_eq!(trust.conflicts(), vec!["ben".to_owned()]);
+        assert!(TrustFile::open(&path).unwrap().by_name("ben").is_none());
+        assert!(trust.by_name("ann").is_some());
     }
 
     #[tokio::test]

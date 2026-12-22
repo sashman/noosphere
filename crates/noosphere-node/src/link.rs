@@ -61,13 +61,20 @@ use noosphere_transport::{
 use serde::{Deserialize, Serialize};
 
 use crate::NodeKey;
-use crate::identity::{self, NodeIdentity};
+use crate::identity::{self, KeyChange, KeyChangeOutcome, NodeIdentity};
 use crate::{Node, not_joined};
 
 /// How long to wait before dialing a peer again after a failure, at most.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// How long a link's encryption handshake may take.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most key changes taken from one handshake or message.
+const MAX_KEY_CHANGES: usize = 256;
+/// The most refused link connections held open at once, to tell their
+/// nodes when the trust list changes.
+const MAX_PARKED: usize = 64;
+/// How long a refused link connection is held open at most.
+const PARK_FOR: Duration = Duration::from_secs(600);
 
 /// Most entries a relay log keeps, however recent, unless the node is told
 /// otherwise.
@@ -628,6 +635,9 @@ impl Node {
                 backoff = Duration::from_secs(1);
                 continue;
             }
+            // A refused connection, held open by the other node to say when
+            // its trust list changes.
+            let mut held = None;
             match self.open_link(&peer).await {
                 Ok(()) => {
                     backoff = Duration::from_secs(1);
@@ -662,7 +672,8 @@ impl Node {
                     // dial again, or take this one at the next try.
                     tracing::debug!(peer = %peer.addr, "the other node keeps its own link; retrying");
                 }
-                Err(LinkError::Failed(e)) => {
+                Err(LinkError::Failed(e, conn)) => {
+                    held = conn;
                     if peer.st().retired {
                         tracing::debug!(peer = %peer.addr, error = %e, "not linking");
                     } else if last_error.as_deref() != Some(e.as_str()) {
@@ -676,10 +687,21 @@ impl Node {
             if peer.st().retired || self.links_stopped() {
                 return;
             }
+            let told = async {
+                match held.as_mut() {
+                    Some(c) => matches!(c.unasked().await, Ok(Some(_))),
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 _ = tokio::time::sleep(backoff) => {}
                 // The trust list changed: what failed may work now.
                 _ = peer.retry.notified() => backoff = Duration::from_secs(1),
+                // The other node's trust list changed.
+                true = told => {
+                    tracing::debug!(peer = %peer.addr, "the other node's trust list changed; linking again");
+                    backoff = Duration::from_secs(1);
+                }
             }
             backoff = (backoff * 2).min(MAX_BACKOFF);
         }
@@ -757,6 +779,8 @@ impl Node {
     pub async fn stop_links(&self) {
         self.links_stopped
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        // Let go of refused connections held open.
+        self.trust_epoch.send_modify(|e| *e += 1);
         for p in self.peers() {
             p.close().await;
         }
@@ -778,6 +802,17 @@ impl Node {
             }
         }
         tracing::info!(trust = %trust.describe(), "trust list changed");
+        self.trust_changed().await;
+        true
+    }
+
+    /// Closes every link whose key is no longer trusted for its node, has
+    /// every peer that is not linked try again at once, and tells nodes
+    /// this node refused.
+    async fn trust_changed(&self) {
+        let Some(trust) = &self.trust else {
+            return;
+        };
         let mut closed = Vec::new();
         for p in self.peers() {
             let (name, key) = {
@@ -805,7 +840,109 @@ impl Node {
             "trust",
             serde_json::json!({"trust": trust.describe(), "closed": closed}),
         );
-        true
+        self.trust_epoch.send_modify(|e| *e += 1);
+    }
+
+    /// The key changes this node knows of: its own, and those it took.
+    pub(crate) fn known_key_changes(&self) -> Vec<KeyChange> {
+        let mut all = self.own_changes.clone();
+        if let Some(trust) = &self.trust {
+            all.extend(trust.key_changes());
+        }
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// Takes the key changes `from` showed this node, where the old key is
+    /// one it trusts, and passes the ones it took on to its other links.
+    async fn take_key_changes(&self, mut changes: Vec<KeyChange>, from: &str) {
+        let Some(trust) = &self.trust else {
+            return;
+        };
+        if !self.take_key_changes || changes.is_empty() {
+            return;
+        }
+        changes.truncate(MAX_KEY_CHANGES);
+        changes.sort_by_key(|c| c.at);
+        let mut taken = Vec::new();
+        // A change may rest on one later in the list: go round until no
+        // more are taken.
+        loop {
+            let before = taken.len();
+            changes.retain(|c| match trust.take_key_change(c) {
+                KeyChangeOutcome::Taken => {
+                    tracing::info!(node = %c.node, new = %c.new, %from, "took a new key");
+                    self.note_node(
+                        "trust",
+                        serde_json::json!({"key-change": c.node, "new": c.new, "from": from}),
+                    );
+                    taken.push(c.clone());
+                    false
+                }
+                KeyChangeOutcome::Conflict => {
+                    tracing::warn!(node = %c.node, %from, "two different changes of one key: refusing the node until a person decides");
+                    self.note_node(
+                        "trust",
+                        serde_json::json!({"key-conflict": c.node, "from": from}),
+                    );
+                    taken.push(c.clone());
+                    false
+                }
+                KeyChangeOutcome::NotTrusted => true,
+                KeyChangeOutcome::Invalid => {
+                    tracing::debug!(node = %c.node, %from, "a key change that does not check out");
+                    false
+                }
+                KeyChangeOutcome::Known | KeyChangeOutcome::Unsupported => false,
+            });
+            if taken.len() == before || changes.is_empty() {
+                break;
+            }
+        }
+        if taken.is_empty() {
+            return;
+        }
+        for p in self.linked_peers() {
+            if p.name().as_deref() == Some(from) {
+                continue;
+            }
+            if let Some(conn) = p.conn() {
+                let changes = taken.clone();
+                tokio::spawn(async move {
+                    let _ = conn.request(Request::KeyChanges { changes }).await;
+                });
+            }
+        }
+        self.trust_changed().await;
+    }
+
+    /// Holds a refused link connection open until this node's trust list
+    /// changes, then says so, so the other node links again at once
+    /// instead of at its next retry.
+    async fn hold_refused(&self, mut conn: ServerConn<BoxStream>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.parked.fetch_add(1, SeqCst) >= MAX_PARKED {
+            self.parked.fetch_sub(1, SeqCst);
+            return;
+        }
+        let mut epoch = self.trust_epoch.subscribe();
+        tokio::select! {
+            Ok(()) = epoch.changed() => {
+                if !self.links_stopped() {
+                    let _ = conn
+                        .send(Response::error(
+                            ErrorCode::Unauthorized,
+                            "this node's trust list changed: link again",
+                        ))
+                        .await;
+                }
+            }
+            // The other node gave up, or sent something it should not.
+            _ = conn.recv() => {}
+            _ = tokio::time::sleep(PARK_FOR) => {}
+        }
+        self.parked.fetch_sub(1, SeqCst);
     }
 
     /// Reloads the trust list every `every`, so a change to it takes effect
@@ -840,7 +977,7 @@ impl Node {
     }
 
     async fn open_link(self: &Arc<Self>, peer: &Peer) -> Result<(), LinkError> {
-        let failed = |e: String| LinkError::Failed(e);
+        let failed = |e: String| LinkError::Failed(e, None);
         let key = self
             .key
             .as_ref()
@@ -863,13 +1000,14 @@ impl Node {
             })
             .await
             .map_err(|e| failed(e.to_string()))?;
-        let (name, their_key, proof, theirs) = match reply {
+        let (name, their_key, proof, theirs, changes) = match reply {
             Response::Challenge {
                 node,
                 key,
                 proof,
                 nonce,
-            } => (node, key, proof, nonce),
+                changes,
+            } => (node, key, proof, nonce, *changes),
             Response::Error { message, .. } => return Err(failed(message)),
             other => return Err(failed(format!("unexpected answer {other:?}"))),
         };
@@ -879,6 +1017,7 @@ impl Node {
                 serde_json::json!({"node": name, "addr": peer.addr, "state": "refused", "reason": reason}),
             );
         };
+        self.take_key_changes(changes, &name).await;
         match trust.by_key(&their_key) {
             Some(id) if id.node == name => {}
             Some(id) => {
@@ -923,6 +1062,7 @@ impl Node {
                 addr: self.advertise.clone(),
                 key: key.public(),
                 proof: key.sign(&identity::dial_message(&theirs, &self.name, &name)),
+                changes: self.known_key_changes(),
             })
             .await
             .map_err(|e| failed(e.to_string()))?;
@@ -943,7 +1083,9 @@ impl Node {
                     refuse(&message);
                     peer.st().refused = Some(message.clone());
                 }
-                return Err(failed(message));
+                // A node that refused keeps the connection open to say
+                // when its trust list changes.
+                return Err(LinkError::Failed(message, Some(client.0)));
             }
             other => return Err(failed(format!("unexpected answer {other:?}"))),
         }
@@ -1714,6 +1856,7 @@ impl Node {
                     key: key.public(),
                     proof,
                     nonce: ours,
+                    changes: Box::new(self.known_key_changes()),
                 }
             }
             (
@@ -1722,6 +1865,7 @@ impl Node {
                     addr,
                     key,
                     proof,
+                    changes,
                 },
                 LinkState::Challenged {
                     node: said,
@@ -1736,11 +1880,13 @@ impl Node {
                     );
                 };
                 let trust = self.trust.as_ref().expect("checked at hello");
+                self.take_key_changes(changes, &node).await;
                 let who = match trust.by_key(&key) {
                     Some(id) if id.node == node && &node == said => id,
                     _ => {
                         tracing::warn!(%node, "link refused: untrusted key");
                         refuse("untrusted key");
+                        *link = LinkState::Refused;
                         return Response::error(
                             ErrorCode::Unauthorized,
                             format!("this node does not trust {node}'s key"),
@@ -1817,6 +1963,10 @@ impl Node {
             }
             Request::Fetch { id } => self.answer_fetch(id, from).await,
             Request::CatchUp { after } => self.answer_catch_up(after, from),
+            Request::KeyChanges { changes } => {
+                self.take_key_changes(changes, from).await;
+                Response::Noted { seq: 0 }
+            }
             _ => Response::error(
                 ErrorCode::Unauthorized,
                 "a link may only relay, fetch, catch up and list participants",
@@ -1829,7 +1979,9 @@ impl Node {
 enum LinkError {
     /// The two nodes already have the link both keep: wait for it to close.
     Standby,
-    Failed(String),
+    /// Why, and the connection if the other node refused and holds it open
+    /// to say when its trust list changes.
+    Failed(String, Option<Client<BoxStream>>),
 }
 
 /// Where a link connection is in its handshake. `remote` is the key the
@@ -1848,6 +2000,8 @@ enum LinkState {
         addr: Option<String>,
         key: String,
     },
+    /// The other node's key is not trusted here.
+    Refused,
 }
 
 /// Opens an encrypted connection to the node at `addr`, ready for its
@@ -1935,7 +2089,14 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
                     }
                 };
                 let failed = matches!(response, Response::Error { .. });
-                if conn.send(response).await.is_err() || failed {
+                if conn.send(response).await.is_err() {
+                    return;
+                }
+                if matches!(link, LinkState::Refused) {
+                    node.hold_refused(conn).await;
+                    return;
+                }
+                if failed {
                     return;
                 }
                 if matches!(link, LinkState::Linked { .. }) {
