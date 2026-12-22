@@ -37,10 +37,12 @@ Each release also publishes, for running a node in a container:
   SBOM, a build-provenance attestation and a keyless cosign signature;
 - the Helm chart `oci://ghcr.io/sashman/charts/noosphere` at the same
   version, whose image tag defaults to it;
-- `noosphere-org-node.yaml`, the chart rendered for `kubectl apply`, and the
-  packaged chart, attached to the release.
+- `noosphere-org-node.yaml`, the chart rendered for `kubectl apply`, the
+  packaged chart, and `noosphere-compose.yaml`, the Compose file with the
+  image's tag set to the release, attached to the release.
 
-See [Run the org node on Kubernetes](../guides/org/kubernetes.md).
+See [Run the org node on Kubernetes](../guides/org/kubernetes.md) and
+[Run the org node with Docker Compose](../guides/org/compose.md).
 
 A tag with a hyphen, such as `v0.3.0-rc.1`, makes a pre-release.
 `install.sh` skips pre-releases unless you ask for one by version.

@@ -1,0 +1,95 @@
+# The Noosphere org node with Docker Compose: one container, one volume, the
+# links port published. The guide is docs/guides/org/compose.md.
+#
+# Beside this file:
+#   trust/trusted-nodes   the trust list (readable by the container's user)
+#   .env                  optional: the variables below, and any other
+#                         NOOSPHERE_* setting of `noosphere node`
+#   config/               optional: org.json, enroll.json, console.json
+#   secrets/              optional: the signing key and SCIM's token
+#
+#   docker compose run --rm node identity   # make the key, print its line
+#   docker compose up -d
+#
+# Variables (in .env or the shell), each with its default:
+#   NOOSPHERE_TAG=0.6.0          the image's version; upgrading is changing it
+#   NOOSPHERE_IMAGE=ghcr.io/sashman/noosphere   or a mirror of it
+#   NOOSPHERE_LINKS_PORT=7477    where links are published: a port, or
+#                                address:port to publish on one address only
+#   NOOSPHERE_NAME=org           the org node's name and person, as trust
+#   NOOSPHERE_PERSON=platform    lists name it
+#   NOOSPHERE_LOG_FORMAT=text    or json, for a log collector
+#   NOOSPHERE_CONSOLE_PORT=127.0.0.1:7720   the console (profile `console`)
+# and, passed through as they are when set: NOOSPHERE_ADVERTISE,
+# NOOSPHERE_PEERS, NOOSPHERE_ORG, NOOSPHERE_ENROLL, NOOSPHERE_TRUST_SOURCE,
+# NOOSPHERE_ORG_CA, NOOSPHERE_HOLD_HOURS, NOOSPHERE_JOURNAL ... (the
+# command-line reference lists every one).
+
+name: noosphere
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  node:
+    image: ${NOOSPHERE_IMAGE:-ghcr.io/sashman/noosphere}:${NOOSPHERE_TAG:-0.6.0}
+    command: [node]
+    restart: unless-stopped
+    <<: *hardening
+    env_file:
+      - path: .env
+        required: false
+    # The image sets the rest: the key, state and socket on the volume, the
+    # trust list under /etc/noosphere/trust, a hub listening on 7477, and
+    # waiting for an old container's lock rather than running beside it.
+    environment:
+      NOOSPHERE_NAME: ${NOOSPHERE_NAME:-org}
+      NOOSPHERE_PERSON: ${NOOSPHERE_PERSON:-platform}
+      NOOSPHERE_LOG_FORMAT: ${NOOSPHERE_LOG_FORMAT:-text}
+    ports:
+      - ${NOOSPHERE_LINKS_PORT:-7477}:7477
+    volumes:
+      - state:/var/lib/noosphere
+      # A folder, not the file, so an edited list (a new file) is seen: the
+      # node reads it again every 5 seconds.
+      - ./trust:/etc/noosphere/trust:ro
+      - ./config:/etc/noosphere/config:ro
+      - ./secrets:/etc/noosphere/secrets:ro
+    healthcheck:
+      test: [CMD, /usr/local/bin/noosphere, ping]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 2s
+    # Let the node close its links and write what it holds.
+    stop_grace_period: 30s
+
+  # The organisation's console, signed in through the identity provider or
+  # a sign-in proxy: `docker compose --profile console up -d`. It reads
+  # config/console.json, which needs "listen": "0.0.0.0:7720" and an "audit"
+  # path on the volume, /var/lib/noosphere/audit.jsonl. Put a TLS proxy in
+  # front of its port.
+  console:
+    image: ${NOOSPHERE_IMAGE:-ghcr.io/sashman/noosphere}:${NOOSPHERE_TAG:-0.6.0}
+    command: [console, --sign-in, /etc/noosphere/config/console.json]
+    profiles: [console]
+    restart: unless-stopped
+    <<: *hardening
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      node:
+        condition: service_healthy
+    ports:
+      - ${NOOSPHERE_CONSOLE_PORT:-127.0.0.1:7720}:7720
+    volumes:
+      # The node's socket is on its volume.
+      - state:/var/lib/noosphere
+      - ./config:/etc/noosphere/config:ro
+
+volumes:
+  state:

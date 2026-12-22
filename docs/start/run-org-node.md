@@ -70,9 +70,11 @@ node on this machine, give the org node a socket of its own with
 `--socket`, and pass the same `--socket` to commands meant for it.
 
 On a server, run it under your service manager like any daemon, with
-`Restart=on-failure`. `noosphere upgrade` restarts it in place. On
-Kubernetes, or anywhere containers run, use the image and the Helm chart
-instead: [Run the org node on Kubernetes](../guides/org/kubernetes.md).
+`Restart=on-failure`. `noosphere upgrade` restarts it in place. Where
+containers run, use the image instead: with Docker Compose on one server
+([Run the org node with Docker Compose](../guides/org/compose.md)), or with
+the Helm chart on a cluster
+([Run the org node on Kubernetes](../guides/org/kubernetes.md)).
 
 ## 5. Link the first person
 

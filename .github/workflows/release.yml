@@ -269,10 +269,11 @@ jobs:
         with:
           name: chart
           path: dist
-      - name: Attach the chart and the rendered manifests
+      - name: Attach the chart, the rendered manifests and the Compose file
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           helm template noosphere deploy/helm/noosphere -n noosphere \
             -f deploy/kubernetes/values.yaml > dist/noosphere-org-node.yaml
-          gh release upload "$GITHUB_REF_NAME" dist/noosphere-org-node.yaml dist/noosphere-*.tgz
+          cp deploy/compose/compose.yaml dist/noosphere-compose.yaml
+          gh release upload "$GITHUB_REF_NAME" dist/noosphere-org-node.yaml dist/noosphere-compose.yaml dist/noosphere-*.tgz

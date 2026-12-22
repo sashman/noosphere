@@ -20,6 +20,7 @@
     { "code": ["crates/noosphere-cli/src/observe.rs", "crates/noosphere-client/src/observe.rs"], "docs": ["docs/guides/connect/observe.md"] },
     { "code": ["crates/noosphere-mcp/src/"], "docs": ["docs/reference/mcp-tools.md", "docs/reference/http.md", "docs/guides/connect/mcp.md"] },
     { "code": ["integrations/claude-code/", "integrations/codex/", "integrations/opencode/"], "docs": ["docs/guides/connect/sessions.md", "docs/start/one-machine.md"] },
+    { "code": ["deploy/compose/"], "docs": ["docs/guides/org/compose.md"] },
     { "code": ["deploy/", "crates/noosphere-cli/src/health.rs"], "docs": ["docs/guides/org/kubernetes.md", "docs/project/releases.md"] },
     { "code": ["docs/theme/tokens.css"], "docs": ["docs/project/visual-language.md"] }
   ]

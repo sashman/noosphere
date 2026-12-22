@@ -65,3 +65,5 @@ jobs:
       - run: kind load docker-image noosphere:smoke --name smoke
       - name: Smoke test
         run: deploy/kubernetes/smoke.sh noosphere:smoke target/x86_64-unknown-linux-musl/release/noosphere
+      - name: Compose smoke test
+        run: deploy/compose/smoke.sh noosphere:smoke target/x86_64-unknown-linux-musl/release/noosphere

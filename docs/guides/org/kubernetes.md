@@ -256,7 +256,9 @@ Then work through the rest of the
 
 ## Running it by hand
 
-The image runs anywhere containers do. Without Kubernetes:
+The image runs anywhere containers do. On one server, the Compose file does
+it with the same defaults: [Run the org node with Docker
+Compose](compose.md). Or by hand:
 
 ```sh
 docker run -d --name noosphere-org -p 7477:7477 \
