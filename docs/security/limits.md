@@ -55,9 +55,9 @@ work not yet built.
 
 - <strong class="st">Limit.</strong> **Anything that can open the socket
   is every participant on the node** ([The node's socket](local.md#the-nodes-socket)).
-- <strong class="st">Limit.</strong> **Without `$XDG_RUNTIME_DIR`, the
-  socket and hook state go in the shared temp folder**
-  ([The node's socket](local.md#the-nodes-socket)).
+- <strong class="st">Limit.</strong> **Without `$XDG_RUNTIME_DIR`, another
+  user can block the socket's folder** in the shared temp folder; it is
+  refused, not used ([The node's socket](local.md#the-nodes-socket)).
 - <strong class="st">Limit.</strong> **Files from 0.4.0 and earlier keep
   their old permissions** until rewritten
   ([Files and their modes](local.md#files-and-their-modes)).

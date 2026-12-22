@@ -89,7 +89,10 @@ A person or a project can still override any of these, except that
 ## `.noosphere.json`
 
 The participant's file. Commands look for it in the current folder (or
-`--project`) and in the folders above it.
+`--project`) and in the folders above it, up to the repository root (the
+first folder holding `.git`) or your home folder, whichever comes first. A
+file owned by another user, or one others can write, is ignored with a
+note, since it names a command to run and the socket to use.
 
 ```json
 {

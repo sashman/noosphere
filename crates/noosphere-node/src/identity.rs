@@ -314,6 +314,7 @@ pub fn verify_key_change(change: &KeyChange) -> bool {
 /// Reads key changes kept one JSON object a line, as [`append_key_change`]
 /// writes them. Lines that do not parse or check out are left out.
 pub fn read_key_changes(path: &Path) -> Vec<KeyChange> {
+    noosphere_transport::private::make_private(path);
     std::fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
@@ -328,10 +329,7 @@ pub fn append_key_change(path: &Path, change: &KeyChange) -> std::io::Result<()>
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    let mut f = noosphere_transport::private::append_private(path)?;
     writeln!(
         f,
         "{}",

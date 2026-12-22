@@ -62,7 +62,7 @@ around each message, next to its key or in `--state-dir`
 | Content | ids, scope, scores, reasons, timings; no message text | names, groups, reasons; no message text |
 | Kept | seven days (`--journal-days`), then pruned | until you delete it |
 | Off | `--journal off` | `"audit": "off"` |
-| Mode | `0600` | `0600` |
+| Mode | `0600`, whatever the umask | `0600` |
 | Read with | `noosphere trace`, the console | your log store |
 
 Use the node journal to answer "what happened to this plan"; use the audit

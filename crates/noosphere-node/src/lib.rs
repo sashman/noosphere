@@ -418,7 +418,9 @@ impl NodeBuilder {
                     .unwrap_or_default(),
             ),
             cursor_file: self.cursor_file,
-            members_file: self.members_file,
+            members_file: self
+                .members_file
+                .inspect(|p| noosphere_transport::private::make_private(p)),
             members_saved: std::sync::Mutex::new(String::new()),
             peers: std::sync::Mutex::new(Vec::new()),
             links_stopped: std::sync::atomic::AtomicBool::new(false),
@@ -1049,7 +1051,7 @@ impl Node {
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|_| std::fs::write(&tmp, &text))
+            .and_then(|_| noosphere_transport::private::write_private(&tmp, &text))
             .and_then(|_| std::fs::rename(&tmp, path));
         match written {
             Ok(()) => *last = text,

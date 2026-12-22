@@ -189,7 +189,8 @@ impl RelayLog {
         use std::io::Write;
         let tmp = path.with_extension("tmp");
         {
-            let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+            let mut w =
+                std::io::BufWriter::new(noosphere_transport::private::create_private(&tmp)?);
             serde_json::to_writer(
                 &mut w,
                 &LogHeader {
@@ -204,7 +205,7 @@ impl RelayLog {
             w.flush()?;
         }
         std::fs::rename(&tmp, path)?;
-        std::fs::OpenOptions::new().append(true).open(path)
+        noosphere_transport::private::append_private(path)
     }
 
     fn prune(&mut self, now_ms: u64, hold_ms: u64) {
@@ -304,6 +305,7 @@ impl RelayLog {
 
 /// Reads the cursors a node saved; none if the file is missing or unreadable.
 pub(crate) fn load_cursors(path: &Path) -> BTreeMap<String, Cursor> {
+    noosphere_transport::private::make_private(path);
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -1360,7 +1362,9 @@ impl Node {
         if let Some(path) = &self.cursor_file {
             let json = serde_json::to_string_pretty(&*cursors).expect("cursors serialise");
             let tmp = path.with_extension("tmp");
-            if let Err(e) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, path)) {
+            if let Err(e) = noosphere_transport::private::write_private(&tmp, json)
+                .and_then(|_| std::fs::rename(&tmp, path))
+            {
                 tracing::warn!(path = %path.display(), error = %e, "could not save link cursors");
             }
         }
@@ -2398,6 +2402,28 @@ mod tests {
             origin: origin.into(),
             signature: String::new(),
         }
+    }
+
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_relay_log_and_cursors_are_private_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        // The test process keeps the shell's umask, usually 022.
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("relay-log.jsonl");
+        let mut relay = RelayLog::open(&log, 1_000, 10_000, 100);
+        relay.push(signed(1, "a"), None, 1_000, 10_000);
+        assert_eq!(mode(&log), 0o600);
+
+        let cursors = dir.path().join("cursors.json");
+        std::fs::write(&cursors, "{}").unwrap();
+        std::fs::set_permissions(&cursors, std::fs::Permissions::from_mode(0o644)).unwrap();
+        load_cursors(&cursors);
+        assert_eq!(mode(&cursors), 0o600);
     }
 
     #[test]

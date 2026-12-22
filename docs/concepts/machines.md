@@ -10,7 +10,9 @@ nodes know whom to trust comes next, in [Trust and identity](identity.md).
 ## A node per machine
 
 Each machine runs its own node. Sessions, hooks, tools, ambassadors and
-adapters talk only to the node on their machine, over its Unix socket. So
+adapters talk only to the node on their machine, over its Unix socket,
+after checking that another user cannot have planted it
+([The node's socket](../security/local.md#the-nodes-socket)). So
 nothing about them changes when the mesh spans machines: the same session
 works the same way whether its peers are on the same laptop or another
 continent.

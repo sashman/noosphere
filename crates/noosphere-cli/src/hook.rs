@@ -6,8 +6,11 @@
 //!
 //! Each handler reads the hook's JSON input from stdin and prints the hook's
 //! JSON output, if any, to stdout. A hook must never break a session: when
-//! the project has no Noosphere config, the participant has not opted in, or
-//! the node is not running, the handler prints nothing and exits 0.
+//! the project has no Noosphere config, the participant has not opted in,
+//! the node is not running, or the input is not JSON, the handler prints
+//! nothing and exits 0. Inside a headless run Noosphere started itself
+//! (topic extraction, the ambassador's judgement), which sets
+//! `NOOSPHERE_HEADLESS`, every hook does nothing.
 
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
@@ -100,8 +103,17 @@ fn context(event: &str, text: String) -> Value {
 }
 
 pub async fn run(event: Event, agent: Agent) -> Result<()> {
+    if std::env::var_os(noosphere_client::HEADLESS).is_some() {
+        return Ok(());
+    }
     noosphere_client::set_harness(agent.harness());
-    let input = read_input()?;
+    let input = match read_input() {
+        Ok(input) => input,
+        Err(e) => {
+            eprintln!("noosphere: {e:#}");
+            return Ok(());
+        }
+    };
     let dir = project_dir(&input);
     let project = match ProjectConfig::find(&dir) {
         Ok((_, p)) => p,
@@ -285,36 +297,48 @@ fn emit_items(event: &str, items: &[Delivered]) {
     }
 }
 
-fn turn_file(session: &str) -> PathBuf {
-    state_file(session).with_extension("turn")
+fn turn_file(session: &str) -> Option<PathBuf> {
+    state_file(session).map(|p| p.with_extension("turn"))
 }
 
-fn wake_file(session: &str) -> PathBuf {
-    state_file(session).with_extension("wake")
+fn wake_file(session: &str) -> Option<PathBuf> {
+    state_file(session).map(|p| p.with_extension("wake"))
 }
 
-fn idle_file(session: &str) -> PathBuf {
-    state_file(session).with_extension("idle")
+fn idle_file(session: &str) -> Option<PathBuf> {
+    state_file(session).map(|p| p.with_extension("idle"))
 }
 
-fn end_file(session: &str) -> PathBuf {
-    state_file(session).with_extension("end")
+fn end_file(session: &str) -> Option<PathBuf> {
+    state_file(session).map(|p| p.with_extension("end"))
 }
 
-fn watch_file(session: &str) -> PathBuf {
-    state_file(session).with_extension("watch")
+fn watch_file(session: &str) -> Option<PathBuf> {
+    state_file(session).map(|p| p.with_extension("watch"))
 }
 
-fn write_state(path: &Path, text: &str) {
+/// Writes a state file; nothing is kept when there is no private folder
+/// for it.
+fn write_state(path: &Option<PathBuf>, text: &str) {
+    let Some(path) = path else { return };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let _ = std::fs::write(path, text);
 }
 
-fn read_ms(path: &Path) -> u64 {
-    std::fs::read_to_string(path)
-        .ok()
+fn read_state(path: &Option<PathBuf>) -> Option<String> {
+    std::fs::read_to_string(path.as_ref()?).ok()
+}
+
+fn remove_state(path: &Option<PathBuf>) {
+    if let Some(path) = path {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn read_ms(path: &Option<PathBuf>) -> u64 {
+    read_state(path)
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0)
 }
@@ -343,7 +367,7 @@ async fn watch(project: &ProjectConfig, input: &Value) -> Result<()> {
     let me = format!("{}-{started}", std::process::id());
     write_state(&watch_file(session), &me);
     let still_mine = || {
-        std::fs::read_to_string(watch_file(session)).is_ok_and(|s| s == me)
+        read_state(&watch_file(session)).is_some_and(|s| s == me)
             && read_ms(&turn_file(session)) < started
     };
     let Ok(mut conn) = Connection::open(project).await else {
@@ -458,8 +482,10 @@ fn start_codex_watcher(input: &Value) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let log = state_file(session).with_extension("watch.log");
-    write_state(&log, "");
+    let Some(log) = state_file(session).map(|p| p.with_extension("watch.log")) else {
+        return;
+    };
+    let _ = std::fs::write(&log, "");
     let Ok(out) = std::fs::OpenOptions::new().append(true).open(&log) else {
         return;
     };
@@ -486,19 +512,55 @@ fn start_codex_watcher(input: &Value) {
 /// session the hook runs for. A watcher stops once it is gone, since a
 /// session that is killed never runs its SessionEnd hook.
 fn codex_ancestor() -> Option<u32> {
-    let mut pid = std::os::unix::process::parent_id();
+    ancestor_named(std::os::unix::process::parent_id(), "codex")
+}
+
+/// `pid` or its nearest ancestor whose program name starts with `prefix`,
+/// looked up with `ps`, which Linux and macOS both have.
+fn ancestor_named(mut pid: u32, prefix: &str) -> Option<u32> {
     for _ in 0..8 {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let (name, rest) = stat.split_once(") ")?;
-        if name.rsplit_once('(')?.1.starts_with("codex") {
+        let (parent, name) = process_info(pid)?;
+        if name.starts_with(prefix) {
             return Some(pid);
         }
-        pid = rest.split_whitespace().nth(1)?.parse().ok()?;
+        pid = parent;
         if pid <= 1 {
             return None;
         }
     }
     None
+}
+
+/// A process's parent and program name.
+fn process_info(pid: u32) -> Option<(u32, String)> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    parse_ps(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Reads `ps -o ppid=,comm=`: macOS gives the program's path, Linux its
+/// name.
+fn parse_ps(line: &str) -> Option<(u32, String)> {
+    let (ppid, comm) = line.trim().split_once(char::is_whitespace)?;
+    let name = comm.trim().rsplit('/').next()?.to_owned();
+    Some((ppid.parse().ok()?, name))
+}
+
+/// Whether process `pid` still runs (one of another user's counts).
+fn alive(pid: u32) -> bool {
+    let Some(p) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    else {
+        return false;
+    };
+    match rustix::process::test_kill_process(p) {
+        Ok(()) => true,
+        Err(e) => e == rustix::io::Errno::PERM,
+    }
 }
 
 /// Watches a Codex session for as long as it runs. While the session is
@@ -511,7 +573,7 @@ async fn codex_watch(project: &ProjectConfig, input: &Value) -> Result<()> {
     let started = noosphere_client::now_ms();
     let me = format!("{}-{started}", std::process::id());
     write_state(&watch_file(session), &me);
-    let _ = std::fs::remove_file(end_file(session));
+    remove_state(&end_file(session));
     // A session that has not had a turn yet is idle.
     if read_ms(&idle_file(session)) == 0 {
         write_state(&idle_file(session), &started.to_string());
@@ -520,9 +582,9 @@ async fn codex_watch(project: &ProjectConfig, input: &Value) -> Result<()> {
         .ok()
         .and_then(|p| p.parse().ok());
     let still_mine = || {
-        std::fs::read_to_string(watch_file(session)).is_ok_and(|s| s == me)
-            && !end_file(session).exists()
-            && codex.is_none_or(|pid| Path::new(&format!("/proc/{pid}")).exists())
+        read_state(&watch_file(session)).is_some_and(|s| s == me)
+            && !end_file(session).is_some_and(|p| p.exists())
+            && codex.is_none_or(alive)
     };
     let idle = || read_ms(&idle_file(session)) >= read_ms(&turn_file(session));
     let mut conn = loop {
@@ -594,32 +656,27 @@ async fn codex_watch(project: &ProjectConfig, input: &Value) -> Result<()> {
     Ok(())
 }
 
-fn kept_file(session: &str) -> PathBuf {
-    state_file(session).with_extension("kept.json")
+fn kept_file(session: &str) -> Option<PathBuf> {
+    state_file(session).map(|p| p.with_extension("kept.json"))
 }
 
 /// Keeps replies that arrived during a plan hold but do not stop the plan,
 /// for the session's next pause.
 fn keep(session: &str, items: &[Delivered]) {
     let path = kept_file(session);
-    let mut all: Vec<Delivered> = std::fs::read_to_string(&path)
-        .ok()
+    let mut all: Vec<Delivered> = read_state(&path)
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     all.extend_from_slice(items);
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(&path, serde_json::to_string(&all).unwrap_or_default());
+    write_state(&path, &serde_json::to_string(&all).unwrap_or_default());
 }
 
 fn take_kept(session: &str) -> Vec<Delivered> {
     let path = kept_file(session);
-    let items = std::fs::read_to_string(&path)
-        .ok()
+    let items = read_state(&path)
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let _ = std::fs::remove_file(&path);
+    remove_state(&path);
     items
 }
 
@@ -672,39 +729,53 @@ fn paths_in(plan: &str, root: &Path) -> Vec<String> {
     out.into_iter().collect()
 }
 
-/// Where hooks keep what they remember between runs.
-fn runtime_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("noosphere")
+/// Where hooks keep what they remember between runs: the node socket's
+/// folder, made private and checked. Its files are injected into sessions
+/// (kept replies) and steer watchers, so when the folder is not the
+/// user's own, as another user can plant one in a shared temp directory,
+/// nothing is kept or read.
+fn runtime_dir() -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| runtime_dir_in(noosphere_transport::unix::runtime_dir()))
+        .clone()
 }
 
-fn state_file(session: &str) -> PathBuf {
+fn runtime_dir_in(dir: PathBuf) -> Option<PathBuf> {
+    for d in [dir.clone(), dir.join("sessions"), dir.join("task-lists")] {
+        if let Err(e) = noosphere_transport::private::private_dir(&d) {
+            eprintln!("noosphere: {e}; session state is not kept");
+            return None;
+        }
+    }
+    Some(dir)
+}
+
+fn state_file(session: &str) -> Option<PathBuf> {
     let safe: String = session
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .collect();
-    runtime_dir().join("sessions").join(format!("{safe}.json"))
+    Some(runtime_dir()?.join("sessions").join(format!("{safe}.json")))
 }
 
 /// Whether the session already published a plan through `pre-plan`.
 fn plan_published(session: &str) -> bool {
-    std::fs::read_to_string(state_file(session))
-        .ok()
+    read_state(&state_file(session))
         .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
         .is_some_and(|v| !v.is_empty())
 }
 
 /// Pieces of work a task list has already raised, with their handles.
-fn task_list_file(list: &str) -> PathBuf {
+fn task_list_file(list: &str) -> Option<PathBuf> {
     let safe: String = list
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
-    runtime_dir()
-        .join("task-lists")
-        .join(format!("{safe}.json"))
+    Some(
+        runtime_dir()?
+            .join("task-lists")
+            .join(format!("{safe}.json")),
+    )
 }
 
 /// On TaskCreated: the task list is the session's (or its team's) queue of
@@ -734,8 +805,7 @@ async fn task_created(project: &ProjectConfig, input: &Value) -> Result<()> {
         .map(|c| c.on_new_work)
         .unwrap_or_default();
     let file = task_list_file(&list);
-    let mut known: std::collections::BTreeMap<String, String> = std::fs::read_to_string(&file)
-        .ok()
+    let mut known: std::collections::BTreeMap<String, String> = read_state(&file)
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     let Seen::Work(work) = q.read(input).await.map_err(anyhow::Error::msg)? else {
@@ -748,10 +818,7 @@ async fn task_created(project: &ProjectConfig, input: &Value) -> Result<()> {
         return Ok(());
     };
     known.insert(key, handle);
-    if let Some(d) = file.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::write(&file, serde_json::to_string(&known).unwrap_or_default());
+    write_state(&file, &serde_json::to_string(&known).unwrap_or_default());
     match on_new {
         OnNewWork::Hold => emit(json!({
             "decision": "block",
@@ -770,23 +837,18 @@ fn plan_hash(plan: &str) -> String {
 
 /// Whether this exact plan was already published and held in this session.
 fn already_held(session: &str, hash: &str) -> bool {
-    std::fs::read_to_string(state_file(session))
-        .ok()
+    read_state(&state_file(session))
         .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
         .is_some_and(|v| v.iter().any(|h| h == hash))
 }
 
 fn remember_held(session: &str, hash: &str) {
     let path = state_file(session);
-    let mut v: Vec<String> = std::fs::read_to_string(&path)
-        .ok()
+    let mut v: Vec<String> = read_state(&path)
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     v.push(hash.to_owned());
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(&path, serde_json::to_string(&v).unwrap_or_default());
+    write_state(&path, &serde_json::to_string(&v).unwrap_or_default());
 }
 
 async fn pre_plan(project: &ProjectConfig, input: &Value, root: &Path, agent: Agent) -> Result<()> {
@@ -953,7 +1015,7 @@ mod tests {
     #[test]
     fn a_woken_turn_lasts_until_the_next_prompt() {
         let session = format!("guard-test-{}", std::process::id());
-        let _ = std::fs::remove_file(wake_file(&session));
+        remove_state(&wake_file(&session));
         mark_turn(&session);
         assert!(!woken_turn(&session));
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -977,8 +1039,65 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2));
         mark_turn(&session);
         assert!(!woken_turn(&session));
-        let _ = std::fs::remove_file(wake_file(&session));
-        let _ = std::fs::remove_file(turn_file(&session));
+        remove_state(&wake_file(&session));
+        remove_state(&turn_file(&session));
+    }
+
+    #[test]
+    fn state_is_kept_only_in_a_folder_of_the_users_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile_dir().join("runtime");
+        // One the user owns that others could write is tightened and used.
+        std::fs::create_dir_all(tmp.join("own")).unwrap();
+        std::fs::set_permissions(tmp.join("own"), std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(runtime_dir_in(tmp.join("own")), Some(tmp.join("own")));
+        let mode = std::fs::metadata(tmp.join("own/sessions"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        // A symlink planted in its place is not, nor are the files behind it.
+        std::os::unix::fs::symlink(tmp.join("own"), tmp.join("planted")).unwrap();
+        assert_eq!(runtime_dir_in(tmp.join("planted")), None);
+        // Nor is a folder another user owns (`/` is root's).
+        use std::os::unix::fs::MetadataExt;
+        let uid = |p: &str| std::fs::metadata(p).unwrap().uid();
+        if uid("/") != std::fs::metadata(&tmp).unwrap().uid() {
+            assert_eq!(runtime_dir_in(PathBuf::from("/")), None);
+        }
+        // A planted `sessions` symlink inside an own folder is refused too.
+        std::fs::create_dir_all(tmp.join("inner")).unwrap();
+        std::os::unix::fs::symlink(tmp.join("own/sessions"), tmp.join("inner/sessions")).unwrap();
+        assert_eq!(runtime_dir_in(tmp.join("inner")), None);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ps_output_is_read_on_linux_and_macos() {
+        assert_eq!(parse_ps("  412 codex\n"), Some((412, "codex".into())));
+        assert_eq!(
+            parse_ps(" 412 /opt/homebrew/bin/codex\n"),
+            Some((412, "codex".into()))
+        );
+        assert_eq!(parse_ps(""), None);
+    }
+
+    #[test]
+    fn a_child_finds_its_ancestor_and_is_gone_once_killed() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let me = std::process::id();
+        let (parent, name) = process_info(child.id()).unwrap();
+        assert_eq!((parent, name.as_str()), (me, "sleep"));
+        // This test binary is `noosphere-<hash>`.
+        assert_eq!(ancestor_named(child.id(), "noosphere"), Some(me));
+        assert_eq!(ancestor_named(child.id(), "no-such-program"), None);
+        assert!(alive(child.id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!alive(child.id()));
     }
 
     fn tempfile_dir() -> PathBuf {

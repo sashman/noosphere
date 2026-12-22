@@ -18,16 +18,27 @@ has no HTTP of its own.
   you (mode `0700`) and the socket itself as `0600`. Anything that can open
   the socket can act as any participant on the node: there is no further
   check of who is calling.
+- **Planted folders are refused.** Without `$XDG_RUNTIME_DIR` (some
+  containers, some SSH logins), the socket goes in the shared temp folder,
+  where another user could create `noosphere-<you>` first and listen in it.
+  So the node and every client (hooks, `noosphere-mcp`, the command line)
+  refuse that fallback folder unless it is a real folder, not a link, that
+  you own; the node takes group and other access off one you own, and a
+  client refuses one that still has it. A folder you name yourself
+  (`--socket`, `$NOOSPHERE_SOCKET`) or under `$XDG_RUNTIME_DIR` may be
+  shared on purpose, as a container volume is: there only a link in the
+  folder's place is refused. Either way a client refuses a socket that is
+  a link or that belongs to another user (root aside).
+- **Hook state** lives in the same folder (`sessions/`, `task-lists/`),
+  made `0700` and checked the same way, strictly: it must be yours. Its
+  files steer watchers and one holds replies a hook later puts into the
+  session as mesh messages, so a planted file would be injected, not just
+  read. If the folder is not yours, hooks keep and read no state.
 
-<strong class="st">Limit.</strong> The folder's mode is set only when the
-node creates it. Without `$XDG_RUNTIME_DIR` (some containers, some SSH
-logins), the socket goes in the shared temp folder, where another user
-could create `noosphere-<you>` first. On a shared machine, set
+<strong class="st">Limit.</strong> Another user can still create
+`noosphere-<you>` in the shared temp folder first. Noosphere then refuses
+it rather than use it, so the node does not start. On a shared machine, set
 `$XDG_RUNTIME_DIR` or `$NOOSPHERE_SOCKET` to a folder only you can write.
-Hooks keep their state in `$XDG_RUNTIME_DIR/noosphere/sessions`, falling
-back to `<temp dir>/noosphere/sessions`, which is shared by every user of
-the machine; one file there holds the text of replies kept for a
-session's next pause.
 
 ## The console
 
@@ -85,9 +96,12 @@ Everything Noosphere writes is readable only by you, whatever your umask
 matters beyond the keys and tokens: the message store
 (`node-key.messages.jsonl`) holds the text of every message that passed
 through the node, and the journal, certificates, remembered participants
-and hook state say who worked on what. The message store and the journal
-are made `0600` when the node opens them, in case an older release wrote
-them with your default permissions.
+and hook state say who worked on what. The node creates its own files
+`0600` itself, so a program that embeds it without setting the umask gets
+the same modes. The message store, journal, relay log, link cursors,
+certificates, key changes and remembered participants are made `0600` when
+the node opens them, in case an older release wrote them with your default
+permissions.
 
 <strong class="st">Limit.</strong> Other files an older release wrote, and
 the folder `~/.config/noosphere` if an older release made it, keep the
@@ -125,6 +139,9 @@ asks you to trust each new hook.
 <strong class="st">Check.</strong> A project's `.noosphere.json` chooses
 which program the headless ambassador runs (`ambassador.command`) and
 which socket clients use. Read it before you run `noosphere ambassador` in
-a repository you did not write.
+a repository you did not write. Commands look for it from the working
+folder up to the repository root (the first folder holding `.git`) or your
+home folder, not in shared parents such as `/tmp`, and ignore one owned by
+another user or writable by others.
 
 Next: [Between machines](network.md).

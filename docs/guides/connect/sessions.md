@@ -58,7 +58,9 @@ how each harness takes part is in [Inside a session](../../concepts/sessions.md)
   [Approval of every send](../../security/agents.md#approval-of-every-send).
 
 Hooks never break a session: outside a Noosphere project, before opting in,
-or with no node running, they do nothing.
+or with no node running, they do nothing. A Codex watcher stops when its
+Codex process is gone, on Linux and macOS alike, even if Codex was killed
+before its session-end hook ran.
 
 ## Other harnesses
 

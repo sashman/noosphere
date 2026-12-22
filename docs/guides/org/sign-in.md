@@ -131,7 +131,8 @@ node names its participants after the certificate (`alice/laptop/payments`),
 whatever `--person` says. A provider that wants a client secret even for the
 device flow gets it from `$NOOSPHERE_OIDC_CLIENT_SECRET`.
 
-`enroll` opens a browser at the sign-in link; `--no-browser` only prints it.
+`enroll` opens a browser at the sign-in link (`open` on macOS, `xdg-open`
+elsewhere); `--no-browser` only prints it.
 `--name` picks the node's name (the host name by default), and `--token-file`
 takes an ID token from a file, or `-` for stdin, instead of signing in.
 

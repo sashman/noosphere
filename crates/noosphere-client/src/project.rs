@@ -234,13 +234,30 @@ impl ProjectConfig {
         Ok(cfg)
     }
 
-    /// Searches `start` and its ancestors for the project file.
+    /// Searches `start` and its ancestors for the project file, up to the
+    /// repository root (the first folder holding `.git`, a folder or a
+    /// worktree's file) or the home folder, whichever comes first. A file
+    /// another user could have written is ignored, with a note on stderr:
+    /// it names the ambassador's command and the node's socket, so one
+    /// planted in a shared parent such as `/tmp` must not be taken.
     pub fn find(start: &Path) -> Result<(PathBuf, Self), ProjectError> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Self::find_below(start, home.as_deref())
+    }
+
+    fn find_below(start: &Path, home: Option<&Path>) -> Result<(PathBuf, Self), ProjectError> {
         for dir in start.ancestors() {
             let candidate = dir.join(FILE_NAME);
             if candidate.is_file() {
+                if let Err(why) = noosphere_transport::private::written_only_by_me(&candidate) {
+                    eprintln!("noosphere: ignoring {}: {why}", candidate.display());
+                    break;
+                }
                 let cfg = Self::load(&candidate)?;
                 return Ok((candidate, cfg));
+            }
+            if dir.join(".git").exists() || home == Some(dir) {
+                break;
             }
         }
         Err(ProjectError::NotFound(start.to_owned()))
@@ -288,6 +305,56 @@ mod tests {
         assert_eq!(cfg.settings.participate, Some(true));
         assert_eq!(cfg.display_name(), "alice");
         assert_eq!(cfg.ambassador, AmbassadorConfig::default());
+    }
+
+    const CONFIG: &str = r#"{"participant": "alice"}"#;
+
+    #[test]
+    fn the_search_stops_at_the_repository_root() {
+        let dir = tempfile::tempdir().unwrap();
+        // A config above the repository, as one planted in a shared parent.
+        std::fs::write(dir.path().join(FILE_NAME), CONFIG).unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src/deep")).unwrap();
+        assert!(matches!(
+            ProjectConfig::find_below(&repo.join("src/deep"), None),
+            Err(ProjectError::NotFound(_))
+        ));
+        // A worktree's or submodule's `.git` file is a root too.
+        let wt = dir.path().join("worktree");
+        std::fs::create_dir_all(wt.join("src")).unwrap();
+        std::fs::write(wt.join(".git"), "gitdir: /elsewhere/.git/worktrees/wt\n").unwrap();
+        assert!(ProjectConfig::find_below(&wt.join("src"), None).is_err());
+        // The documented place, the repository root, is found from a subfolder.
+        std::fs::write(repo.join(FILE_NAME), CONFIG).unwrap();
+        let (path, _) = ProjectConfig::find_below(&repo.join("src/deep"), None).unwrap();
+        assert_eq!(path, repo.join(FILE_NAME));
+    }
+
+    #[test]
+    fn the_search_stops_at_home() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(FILE_NAME), CONFIG).unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join("scratch")).unwrap();
+        assert!(ProjectConfig::find_below(&home.join("scratch"), Some(&home)).is_err());
+        assert!(ProjectConfig::find_below(&home.join("scratch"), None).is_ok());
+    }
+
+    #[test]
+    fn a_config_others_can_write_is_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(FILE_NAME);
+        std::fs::write(&p, CONFIG).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(matches!(
+            ProjectConfig::find_below(dir.path(), None),
+            Err(ProjectError::NotFound(_))
+        ));
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(ProjectConfig::find_below(dir.path(), None).is_ok());
     }
 
     #[test]
