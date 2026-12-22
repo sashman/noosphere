@@ -38,9 +38,21 @@ settings file's folder). The org node then revokes:
 - every service node of a team whose group is emptied or deleted.
 
 It keeps only what it needs to notice those changes, in `scim-state.json`
-in the node's `--state-dir`, else next to the settings (`state-file` for elsewhere): each user's id, name and
-whether they are active, and each group's members. Names are matched as
-enrollment names them: `alice@acme.example` is `alice`.
+in the node's `--state-dir`, else next to the settings (`state-file` for elsewhere): each user's id, `userName`,
+emails and whether they are active, and each group's members. Ids are
+random, so they never repeat. A state file that does not read stops the
+node from starting, rather than losing every user the provider knows; move
+it away and have the provider provision again to start over.
+
+The person revoked is whoever enrolled with any of the SCIM user's names
+(`userName` or an address in `emails`) as a `preferred_username`, `email`,
+`upn` or one of `name-claims`: enrollment records those in `people.json`
+([How a person is named](sign-in.md#how-a-person-is-named)). A person who
+has not enrolled since that record began is found by the name enrollment
+would give `userName` (`alice@acme.example` is `alice`), unless another
+account holds that name. A change that finds no one, or names a user id
+the node does not know, revokes nothing and is logged and written to the
+audit journal (`"state": "no-person"` or `"unknown-user"`).
 
 Test it by deactivating a test user: their node's links close within seconds.
 

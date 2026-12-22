@@ -96,6 +96,14 @@ pages. Its sign-ins, refusals and pages opened go to the audit journal
 (`"audit"`); where that file is by default is in
 [Read the audit journal](../watch/audit.md#where-it-is).
 
+Anyone who can reach the public address can knock, so what that costs is
+bounded: the same refusal is written to the audit journal once a minute and
+at most 20 refusals a minute are written, the rest counted in one line; the
+provider's keys are read again at most every 30 seconds, however many
+tokens name a key it does not publish; and of 1,000 sign-ins under way the
+oldest makes way for a new one, so a flood of starts cannot shut people
+out (it can make someone start again).
+
 ## Check
 
 - Opening the public address sends you to the provider, and someone `allow`

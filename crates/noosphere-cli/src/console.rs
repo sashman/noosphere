@@ -191,11 +191,7 @@ async fn sign_in(State(c): State<Arc<Console>>) -> Response {
     };
     match si.start() {
         Some(to) => see_other(&to),
-        None => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "too many sign-ins under way; try again in a few minutes",
-        )
-            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -881,5 +877,47 @@ mod tests {
                 .status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn a_flood_of_sign_ins_under_way_does_not_shut_out_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = Provider::start().await;
+        let si = Arc::new(
+            crate::signin::SignIn::new(
+                settings(
+                    Some(json!({"issuer": idp.url, "client-id": "console"})),
+                    None,
+                ),
+                dir.path(),
+                noosphere_node::audit::Audit::off(),
+            )
+            .await
+            .unwrap(),
+        );
+        let app = signed_in_router(PathBuf::from("/nonexistent"), si.clone());
+        let state_of =
+            |to: &str| crate::signin::query_value(to.split_once('?').unwrap().1, "state").unwrap();
+        let first = state_of(&si.start().unwrap());
+        for _ in 0..crate::signin::MAX_PENDING {
+            si.start().unwrap();
+        }
+        // Another person still starts one, and finishes it.
+        let res = get_with(&app, "/sign-in", &[]).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let to = location(&res);
+        let nonce = crate::signin::query_value(to.split_once('?').unwrap().1, "nonce").unwrap();
+        *idp.answer.lock().unwrap() =
+            idp.token(json!({"email": "ann@acme.example", "aud": "console", "nonce": nonce}));
+        let res = get_with(
+            &app,
+            &format!("/callback?code=c&state={}", state_of(&to)),
+            &[],
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        // The oldest made way.
+        let res = get_with(&app, &format!("/callback?code=c&state={first}"), &[]).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 }

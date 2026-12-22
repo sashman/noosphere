@@ -328,7 +328,7 @@ file's folder. See [Sign-in and enrollment](../guides/org/sign-in.md).
 | `scopes` | list of strings | `["openid", "profile", "email", "offline_access"]` | Scopes asked for at sign-in. |
 | `required-group` | string or `null` | `noosphere-members` | The group a person must be in to enroll a node. `null` lets anyone the provider signs in enroll. |
 | `groups-claim` | string | `groups` | The claim that lists the person's groups. |
-| `name-claims` | list of strings | `["preferred_username", "email"]` | Claims to name the person by, first found wins. An email gives its part before the `@`. |
+| `name-claims` | list of strings | `["preferred_username", "email"]` | Claims to name the person by, first found wins. An email gives its part before the `@`; one the provider marks unverified is refused. A name belongs to the account that first enrolled under it, recorded in `people.json` ([How a person is named](../guides/org/sign-in.md#how-a-person-is-named)). |
 | `person-hours` | integer | `168` (7 days) | How long a person's node certificate lasts. |
 | `signing-key` | path | none | The organisation's signing key (`noosphere cert init`). Give this or `signer`. |
 | `signer` | object | none | A signer that keeps the key off this machine. See below. |
@@ -370,7 +370,7 @@ See [Revoke access](../guides/org/revoke.md).
 |---|---|---|---|
 | `listen` | host:port | required | Where to listen. Put it behind the organisation's TLS proxy; the provider needs HTTPS. |
 | `token-file` | path | required | A file holding the bearer token the provider sends. |
-| `state-file` | path | `scim-state.json` in `--state-dir`, else next to the settings | Where users and groups are kept between restarts; a relative path is taken from the same folder. |
+| `state-file` | path | `scim-state.json` in `--state-dir`, else next to the settings | Where users and groups are kept between restarts; a relative path is taken from the same folder. A file that does not read stops the node from starting. |
 
 ## Console sign-in settings
 
