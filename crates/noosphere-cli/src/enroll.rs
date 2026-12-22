@@ -1219,15 +1219,7 @@ pub async fn device_sign_in(info: &EnrollInfo, open_browser: bool) -> Result<Sig
         code.user_code
     );
     if open_browser {
-        let _ = std::process::Command::new(if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        })
-        .arg(&link)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+        crate::browser::open(&link);
     }
     let deadline = Instant::now() + Duration::from_secs(code.expires_in);
     let mut interval = code.interval.max(1);

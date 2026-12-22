@@ -9,8 +9,10 @@ secret allows is in [Keys and key custody](../security/keys.md).
 Every file `noosphere` and `noosphere-mcp` write is created readable only by
 you (`0600`), and every folder they create is `0700`, whatever your umask:
 each sets its umask to `077` when it starts (`noosphere upgrade`, which
-installs programs, is the exception). The message store and the journal,
-which an older release wrote with your default permissions, are made `0600`
+installs programs, is the exception), and the node creates its own files
+`0600` whatever the umask. The message store, journal, relay log, cursors,
+certificates, key changes and remembered participants, which an older
+release may have written with your default permissions, are made `0600`
 when the node next opens them. Files you write yourself, such as the trust
 list, keep the mode you give them.
 
@@ -71,9 +73,9 @@ signing key and revocations files are wherever you put them:
 
 | Path | Mode | Contents | Safe to delete? |
 |---|---|---|---|
-| `$XDG_RUNTIME_DIR/noosphere/node.sock` (else `<temp dir>/noosphere-$USER/node.sock`) | socket `0600`, folder `0700` when the node makes it | The node's socket | It is removed when the node stops; a stale one is replaced at start |
-| `$XDG_RUNTIME_DIR/noosphere/sessions/<session>.*` (else `<temp dir>/noosphere/sessions/`) | `0600` | Hook state per session: plans published (`.json`), the human's last prompt and the last wake-up (`.turn`, `.wake`), idle and end times, the watcher and its log, and replies kept for the next pause (`.kept.json`, **with their text**) | Yes, between sessions |
-| `$XDG_RUNTIME_DIR/noosphere/task-lists/<list>.json` | `0600` | Pieces of work a Claude Code task list has raised | Yes |
+| `$XDG_RUNTIME_DIR/noosphere/node.sock` (else `<temp dir>/noosphere-$USER/node.sock`) | socket `0600`, folder `0700` when the node makes it; the fallback folder is refused unless it is yours and private | The node's socket | It is removed when the node stops; a stale one is replaced at start |
+| `$XDG_RUNTIME_DIR/noosphere/sessions/<session>.*` (else `<temp dir>/noosphere-$USER/sessions/`) | `0600` | Hook state per session: plans published (`.json`), the human's last prompt and the last wake-up (`.turn`, `.wake`), idle and end times, the watcher and its log, and replies kept for the next pause (`.kept.json`, **with their text**) | Yes, between sessions |
+| `$XDG_RUNTIME_DIR/noosphere/task-lists/<list>.json` (else under `<temp dir>/noosphere-$USER/`) | `0600` | Pieces of work a Claude Code task list has raised | Yes |
 
 ## In a project
 

@@ -296,8 +296,8 @@ Serves the console: a page on this machine showing what the node recorded, live.
 noosphere console [OPTIONS]
 ```
 
-- `--port <PORT>`: Port to listen on, on 127.0.0.1. 0 picks a free one. Default `0`.
-- `--open`: Open the page in the browser.
+- `--port <PORT>`: Port to listen on, on 127.0.0.1. 0 picks a free one. Not with --sign-in, whose settings file says where to listen. Default `0`.
+- `--open`: Open the page in the browser. Not with --sign-in.
 - `--sign-in <FILE>`: On an org node: serve the console to the people the organisation's sign-in admits, per this settings file (docs/guides/org/console.md), instead of on this machine with a token.
 
 ## `noosphere messages`

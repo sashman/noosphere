@@ -57,8 +57,8 @@ of Claude Code or Codex. The run may only read the project, and only what
 its [read rules](../guides/nodes/ambassador.md#what-an-ambassador-may-read)
 show: it gets no file tools of its own, only Noosphere's, which answer from
 the files the rules leave shown. It loads no hooks, user settings or MCP
-servers, and must answer in a fixed shape: nothing, a finding or an ask,
-plus a note for its own person. A judgement takes seconds and a few cents
+servers, and must answer in a fixed shape: nothing, a finding (of a known
+kind) or an ask, plus a note for its own person. A judgement takes seconds and a few cents
 ([Cost](../guides/nodes/ambassador.md#cost)).
 
 **The process sends, not the model.** The model only fills in the shape;

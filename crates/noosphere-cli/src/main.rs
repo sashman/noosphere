@@ -3,6 +3,7 @@
 
 mod ambassador;
 mod beads;
+mod browser;
 mod cert;
 mod console;
 #[cfg(test)]
@@ -369,11 +370,12 @@ enum Command {
     /// recorded, live. Read-only. Prints the page's address, with a token
     /// that changes each run; requests without it are refused.
     Console {
-        /// Port to listen on, on 127.0.0.1. 0 picks a free one.
-        #[arg(long, default_value_t = 0)]
+        /// Port to listen on, on 127.0.0.1. 0 picks a free one. Not with
+        /// --sign-in, whose settings file says where to listen.
+        #[arg(long, default_value_t = 0, conflicts_with = "sign_in")]
         port: u16,
-        /// Open the page in the browser.
-        #[arg(long)]
+        /// Open the page in the browser. Not with --sign-in.
+        #[arg(long, conflicts_with = "sign_in")]
         open: bool,
         /// On an org node: serve the console to the people the
         /// organisation's sign-in admits, per this settings file
@@ -1453,6 +1455,17 @@ mod tests {
         );
     }
     use super::*;
+
+    #[test]
+    fn console_sign_in_takes_neither_port_nor_open() {
+        for flag in [&["--port", "1"][..], &["--open"][..]] {
+            let mut args = vec!["noosphere", "console", "--sign-in", "x"];
+            args.extend_from_slice(flag);
+            assert!(Cli::try_parse_from(args).is_err(), "{flag:?}");
+        }
+        assert!(Cli::try_parse_from(["noosphere", "console", "--sign-in", "x"]).is_ok());
+        assert!(Cli::try_parse_from(["noosphere", "console", "--port", "1", "--open"]).is_ok());
+    }
 
     fn link_args(args: &[&str]) -> LinkArgs {
         let mut all = vec!["noosphere", "node"];

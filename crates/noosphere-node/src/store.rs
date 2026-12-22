@@ -196,7 +196,8 @@ impl FileStore {
     fn rewrite(&mut self) -> std::io::Result<()> {
         let tmp = self.path.with_extension("tmp");
         {
-            let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+            let mut w =
+                std::io::BufWriter::new(noosphere_transport::private::create_private(&tmp)?);
             for e in &self.mem.log {
                 serde_json::to_writer(&mut w, &Line::Envelope(e.clone()))?;
                 w.write_all(b"\n")?;
@@ -214,7 +215,7 @@ impl FileStore {
             w.flush()?;
         }
         std::fs::rename(&tmp, &self.path)?;
-        self.out = Some(std::fs::OpenOptions::new().append(true).open(&self.path)?);
+        self.out = Some(noosphere_transport::private::append_private(&self.path)?);
         self.stale = 0;
         Ok(())
     }

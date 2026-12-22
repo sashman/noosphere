@@ -507,11 +507,7 @@ pub async fn run(socket: PathBuf, port: u16, open: bool, sign_in: Option<PathBuf
     println!("The console is at {url}");
     println!("Read-only, on this machine only. Stop it with Ctrl-C.");
     if open {
-        let _ = std::process::Command::new("xdg-open")
-            .arg(&url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        crate::browser::open(&url);
     }
     let app = router(socket, token, hosts);
     tokio::select! {

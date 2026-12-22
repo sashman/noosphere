@@ -58,12 +58,17 @@ it cannot see.
 
 Hidden, whatever else says:
 
-- secrets and keys: `.env` and `.env.*`, `*.pem`, `*.key`, `id_rsa*` and
-  the other SSH key names, `.netrc`, `.npmrc`, `.pypirc`,
-  `credentials.json`, `*.tfstate`, cloud and SSH folders, and
+- secrets and keys: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p8`,
+  `*.age`, `id_rsa*` and the other SSH key names, `.netrc`, `.npmrc`,
+  `.pypirc`, `.vault-token`, `credentials.json`, `*-credentials.json`,
+  `service-account*.json`, `secrets.json` and `secrets.yaml` (and `.yml`,
+  `.toml`, `.env`), cloud, Kubernetes and SSH folders, `kubeconfig*`, and
   `.claude/settings.local.json`;
-- `.git/` and `.noosphereignore` itself;
-- links, which are never followed.
+- Terraform's state and variables: `*.tfstate`, `*.tfvars` and
+  `.terraform/`;
+- `.git`, a folder or a worktree's file, and `.noosphereignore` itself;
+- links, which are never followed, also when one is put in place of a
+  file or folder while the run reads.
 
 Then, as you choose:
 

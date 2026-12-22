@@ -119,6 +119,11 @@ pub async fn call(client: &mut Client<UnixStream>, req: Request) -> Result<Respo
 
 static HARNESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// Set on the headless agent runs Noosphere starts itself (topic
+/// extraction, the ambassador's), so Noosphere's hooks, if the run loads
+/// them, do nothing.
+pub const HEADLESS: &str = "NOOSPHERE_HEADLESS";
+
 /// Names the harness this process runs for, so joins declare it. The hooks
 /// set it from `--agent`; the MCP server from `NOOSPHERE_HARNESS`. A process
 /// that never sets it (the CLI, the ambassador) declares none, and the node

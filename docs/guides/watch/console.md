@@ -19,14 +19,17 @@ noosphere console --open
 # Read-only, on this machine only. Stop it with Ctrl-C.
 ```
 
-`--open` opens the page in your browser; without it, open the printed address
-yourself. It runs until you stop it.
+`--open` opens the page in your browser (`open` on macOS, `xdg-open`
+elsewhere, with a hint if that cannot start); without it, open the printed
+address yourself. It runs until you stop it.
 
 - **On this machine only, behind a token.** It listens on 127.0.0.1, and
   the address carries a random token that changes each run; a request
   without it, or from another site, is refused. The checks are in
   [Local surfaces](../../security/local.md#the-console).
 - **`--port`** picks the port; by default (`0`) it takes a free one.
+  Neither `--port` nor `--open` goes with `--sign-in`, whose settings file
+  says where the org console listens.
 - **Another node.** `--socket` points it at a node on another socket, such as
   an org node on the same machine.
 

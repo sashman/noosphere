@@ -26,6 +26,7 @@ base64 = "0.22"
 jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
 ed25519-dalek = "2"
