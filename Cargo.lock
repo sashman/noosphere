@@ -1421,9 +1421,12 @@ version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "clap",
+ "ed25519-dalek",
  "futures-util",
  "getrandom 0.3.4",
+ "jsonwebtoken",
  "noosphere-client",
  "noosphere-core",
  "noosphere-node",

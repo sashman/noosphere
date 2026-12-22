@@ -2,6 +2,7 @@
 //! messages per participant. Storage and the relevance check sit behind
 //! traits so that each environment can supply its own.
 
+pub mod cert;
 pub mod identity;
 pub mod journal;
 mod link;
@@ -157,6 +158,8 @@ pub struct NodeBuilder {
     trust: Option<Arc<dyn IdentitySource>>,
     own_changes: Vec<identity::KeyChange>,
     take_key_changes: bool,
+    own_cert: Option<cert::NodeCert>,
+    enroller: Option<Arc<dyn cert::Enroller>>,
     hub: bool,
     advertise: Option<String>,
     poll_every: Duration,
@@ -214,6 +217,8 @@ impl Default for NodeBuilder {
             trust: None,
             own_changes: Vec::new(),
             take_key_changes: true,
+            own_cert: None,
+            enroller: None,
             hub: false,
             advertise: None,
             poll_every: Duration::from_secs(5),
@@ -284,6 +289,19 @@ impl NodeBuilder {
     /// the trust list by hand.
     pub fn take_key_changes(mut self, take: bool) -> Self {
         self.take_key_changes = take;
+        self
+    }
+    /// This node's certificate from its organisation (`noosphere enroll`),
+    /// shown to each node it links with, so nodes that trust the
+    /// organisation's key trust this one.
+    pub fn own_cert(mut self, cert: Option<cert::NodeCert>) -> Self {
+        self.own_cert = cert;
+        self
+    }
+    /// Enrolls nodes: answers `enroll` on the link listener with a
+    /// certificate when the sign-in token checks out.
+    pub fn enroller(mut self, enroller: Arc<dyn cert::Enroller>) -> Self {
+        self.enroller = Some(enroller);
         self
     }
     /// Makes this an org node: it also passes on what linked nodes send it
@@ -366,6 +384,8 @@ impl NodeBuilder {
             trust: self.trust,
             own_changes: self.own_changes,
             take_key_changes: self.take_key_changes,
+            own_cert: self.own_cert,
+            enroller: self.enroller,
             trust_epoch: tokio::sync::watch::Sender::new(0),
             parked: std::sync::atomic::AtomicUsize::new(0),
             hub: self.hub,
@@ -421,6 +441,8 @@ pub struct Node {
     trust: Option<Arc<dyn IdentitySource>>,
     own_changes: Vec<identity::KeyChange>,
     take_key_changes: bool,
+    own_cert: Option<cert::NodeCert>,
+    enroller: Option<Arc<dyn cert::Enroller>>,
     /// Counts changes to who is trusted, so refused links waiting on it
     /// can be told.
     trust_epoch: tokio::sync::watch::Sender<u64>,
@@ -853,6 +875,9 @@ impl Node {
             }
             Request::Hello { .. }
             | Request::KeyChanges { .. }
+            | Request::Certificates { .. }
+            | Request::EnrollInfo
+            | Request::Enroll { .. }
             | Request::Link { .. }
             | Request::Relay { .. }
             | Request::Fetch { .. }

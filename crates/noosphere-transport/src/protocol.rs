@@ -48,6 +48,57 @@ fn no_changes(changes: &[KeyChange]) -> bool {
     changes.is_empty()
 }
 
+/// Whose node a certificate is for: a person's, or a service's (a CI
+/// runner, a cloud agent) that a team owns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CertKind {
+    Person,
+    Service,
+}
+
+/// An organisation's word that `key` is node `node`, belonging to
+/// `subject` (a person, or for a service node the team that owns it),
+/// until `not_after`, in seconds since 1970. `issuer` is the organisation's
+/// signing key and `sig` its signature over the rest
+/// (`noosphere-node-cert-v1`, then the other fields as canonical JSON).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NodeCert {
+    pub node: String,
+    pub key: String,
+    pub kind: CertKind,
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    /// An org node: it may hold and pass on what is addressed to other
+    /// people's participants.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub org: bool,
+    pub issued: u64,
+    pub not_after: u64,
+    pub issuer: String,
+    pub sig: String,
+}
+
+fn no_certs(certs: &[NodeCert]) -> bool {
+    certs.is_empty()
+}
+
+/// What an org node that enrolls nodes tells one about to: where to sign
+/// in, and its own certificate, so the new node can check it is talking
+/// to its organisation's node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnrollInfo {
+    /// The identity provider's issuer URL, as in its ID tokens.
+    pub issuer: String,
+    pub client_id: String,
+    /// The scopes to ask for at sign-in.
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert: Option<NodeCert>,
+}
+
 /// An envelope before the node gives it an id and a time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
@@ -110,6 +161,22 @@ pub enum Request {
     /// Passes on key changes over a link, as soon as a node takes them.
     /// Answered with [`Response::Noted`].
     KeyChanges { changes: Vec<KeyChange> },
+    /// Asks an org node, before any link, where to sign in to enroll.
+    /// Answered with [`Response::EnrollInfo`].
+    EnrollInfo,
+    /// Asks an org node, before any link, for a certificate for `key` as
+    /// node `node`: `token` is an ID token from the organisation's identity
+    /// provider (or, for a service node, its platform's workload token).
+    /// The connection must be encrypted to `key`. Answered with
+    /// [`Response::Enrolled`].
+    Enroll {
+        node: String,
+        key: String,
+        token: String,
+    },
+    /// Passes on node certificates over a link, as soon as a node takes
+    /// them. Answered with [`Response::Noted`].
+    Certificates { certs: Vec<NodeCert> },
     /// Completes a link from another node, after `hello`. `key` is the
     /// calling node's public key and `proof` its signature over this node's
     /// nonce; `addr` is where the calling node listens, so this node can
@@ -124,6 +191,10 @@ pub enum Request {
         /// so a node that trusts an earlier key can take the new one.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changes: Vec<KeyChange>,
+        /// The node certificates the calling node knows of, its own first,
+        /// so a node that trusts the organisation's signing key trusts it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        certs: Vec<NodeCert>,
     },
     /// Passes on an envelope. `origin` is the node it was published on and
     /// `signature` that node's signature over it, so a node in between can
@@ -337,6 +408,14 @@ pub enum Response {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         release: Option<String>,
     },
+    /// Answers `enroll-info`.
+    EnrollInfo {
+        info: Box<EnrollInfo>,
+    },
+    /// Answers `enroll`: the new certificate.
+    Enrolled {
+        cert: Box<NodeCert>,
+    },
     /// Answers `restart`: the release the node runs now, before it starts
     /// again.
     Restarting {
@@ -401,6 +480,9 @@ pub enum Response {
         /// responses small.
         #[serde(default, skip_serializing_if = "no_changes")]
         changes: Box<Vec<KeyChange>>,
+        /// The node certificates this node knows of, as in `link`.
+        #[serde(default, skip_serializing_if = "no_certs")]
+        certs: Box<Vec<NodeCert>>,
     },
     Linked {
         node: String,

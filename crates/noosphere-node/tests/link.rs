@@ -626,6 +626,7 @@ async fn link_as(c: &mut Client<BoxStream>, node: &str, key: &NodeKey, to: &str)
         key: key.public(),
         proof: key.sign(&noosphere_node::identity::dial_message(&nonce, node, to)),
         changes: vec![],
+        certs: vec![],
     })
     .await
     .unwrap()
@@ -2303,4 +2304,189 @@ async fn a_refused_node_links_as_soon_as_it_is_trusted() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// A node that trusts whoever holds a certificate from the organisation's
+/// signing key, listed in `issuers`, and shows its own certificate `cert`.
+#[allow(clippy::too_many_arguments)]
+async fn start_certified(
+    name: &str,
+    key: NodeKey,
+    cert: noosphere_node::cert::NodeCert,
+    issuers: &std::path::Path,
+    dir: &std::path::Path,
+    peers: &[&str],
+    listen: bool,
+    hub: bool,
+) -> Started {
+    let source = Arc::new(
+        noosphere_node::cert::CertTrust::open(
+            issuers,
+            Some(dir.join(format!("{name}-certs.jsonl"))),
+            None,
+        )
+        .unwrap(),
+    );
+    let links = if listen {
+        Some(TcpAcceptor::bind("127.0.0.1:0").await.unwrap())
+    } else {
+        None
+    };
+    let link_addr = links
+        .as_ref()
+        .map(|l| l.local_addr().unwrap().to_string())
+        .unwrap_or_default();
+    let node = Node::builder()
+        .name(name)
+        .person(cert.subject.clone())
+        .key(key)
+        .trust(source)
+        .own_cert(Some(cert))
+        .hub(hub)
+        .poll_every(Duration::from_millis(50))
+        .build();
+    node.watch_trust(Duration::from_millis(100));
+    let (local, acceptor) = memory::pair();
+    let mut tasks = vec![tokio::spawn(serve(node.clone(), acceptor)).abort_handle()];
+    if let Some(links) = links {
+        tasks.push(tokio::spawn(serve_links(node.clone(), links)).abort_handle());
+    }
+    for p in peers {
+        node.link(p);
+    }
+    Started {
+        node,
+        local,
+        link_addr,
+        tasks,
+    }
+}
+
+fn certify(
+    org: &NodeKey,
+    name: &str,
+    key: &NodeKey,
+    subject: &str,
+    life_secs: u64,
+    is_org: bool,
+) -> noosphere_node::cert::NodeCert {
+    let now = noosphere_node::cert::now_secs();
+    noosphere_node::cert::issue(
+        org,
+        noosphere_node::cert::CertRequest {
+            node: name.into(),
+            key: key.public(),
+            kind: noosphere_node::cert::CertKind::Person,
+            subject: subject.into(),
+            groups: vec![],
+            org: is_org,
+            issued: now,
+            not_after: now + life_secs,
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn nodes_with_the_organisations_certificates_link_without_a_trust_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let signing = NodeKey::generate();
+    let issuers = dir.path().join("org-ca");
+    std::fs::write(&issuers, format!("{} acme\n", signing.public())).unwrap();
+    let (hub_key, ann_key, ben_key, eve_key) = (
+        NodeKey::generate(),
+        NodeKey::generate(),
+        NodeKey::generate(),
+        NodeKey::generate(),
+    );
+    let hub_cert = certify(&signing, "org", &hub_key, "platform", 3600, true);
+    let ann_cert = certify(&signing, "ann", &ann_key, "ann", 3600, false);
+    // Ben's certificate runs out in a few seconds.
+    let ben_cert = certify(&signing, "ben", &ben_key, "ben", 6, false);
+    // Eve's is signed by a key that is not the organisation's.
+    let eve_cert = certify(&NodeKey::generate(), "eve", &eve_key, "eve", 3600, false);
+
+    let d = dir.path();
+    let hub = start_certified("org", hub_key, hub_cert, &issuers, d, &[], true, true).await;
+    let ann = start_certified(
+        "ann",
+        ann_key,
+        ann_cert,
+        &issuers,
+        d,
+        &[&hub.link_addr],
+        false,
+        false,
+    )
+    .await;
+    let ben = start_certified(
+        "ben",
+        ben_key,
+        ben_cert,
+        &issuers,
+        d,
+        &[&hub.link_addr],
+        false,
+        false,
+    )
+    .await;
+    let eve = start_certified(
+        "eve",
+        eve_key,
+        eve_cert,
+        &issuers,
+        d,
+        &[&hub.link_addr],
+        false,
+        false,
+    )
+    .await;
+    until_links(&hub.node, 2).await;
+    until_links(&ann.node, 1).await;
+    until_links(&ben.node, 1).await;
+
+    // Ann's node learned Ben's certificate through the org node, and lists
+    // his participant.
+    let mut carol = join(&ben.local, "carol").await;
+    let mut alice = join_with(
+        &ann.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    until_listed(&mut alice, "ben/ben/carol", "ben").await;
+    // What Ben's node signs is checked on Ann's against his certificate.
+    publish(
+        &mut carol,
+        draft(
+            "carol",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    let got = inbox(&mut alice, "alice", 2_000, None).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].envelope.from.as_str(), "ben/ben/carol");
+
+    // Eve never links: no one trusts the key that signed her certificate.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(eve.node.links().is_empty());
+    assert_eq!(hub.node.links().len(), 2);
+
+    // Ben's certificate expires: the org node closes his link, and he
+    // cannot link again until he holds a new one.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while hub.node.links().len() != 1 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ben's link stayed open"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(ben.node.links().is_empty());
+    assert_eq!(ann.node.links().len(), 1);
 }

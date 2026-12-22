@@ -9,7 +9,8 @@
 //! [`IdentitySource`]. The default is a [`TrustList`]: a file listing each
 //! trusted node's public key, the person it belongs to, and its name. Other
 //! sources (Tailscale identity, SSO, a code host's organisation) can take its
-//! place.
+//! place; [`crate::cert::CertTrust`] trusts nodes the organisation signed
+//! a certificate for.
 
 use std::path::Path;
 
@@ -264,7 +265,7 @@ pub fn envelope_bytes(envelope: &Envelope) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn canonical(v: &serde_json::Value, out: &mut String) {
+pub(crate) fn canonical(v: &serde_json::Value, out: &mut String) {
     use serde_json::Value;
     match v {
         Value::Object(map) => {
@@ -398,6 +399,15 @@ pub trait IdentitySource: Send + Sync {
     fn take_key_change(&self, _change: &KeyChange) -> KeyChangeOutcome {
         KeyChangeOutcome::Unsupported
     }
+    /// The node certificates this source has taken, to pass on.
+    fn certificates(&self) -> Vec<crate::cert::NodeCert> {
+        Vec::new()
+    }
+    /// Shown a node's certificate: trusts the node with its key if the
+    /// organisation's key signed it (the `idp` source, [`crate::cert`]).
+    fn take_certificate(&self, _cert: &crate::cert::NodeCert) -> crate::cert::CertOutcome {
+        crate::cert::CertOutcome::Unsupported
+    }
 }
 
 /// The default identity source: a list of trusted node keys.
@@ -412,7 +422,7 @@ pub struct TrustList {
     from: String,
 }
 
-fn valid_name(s: &str) -> bool {
+pub(crate) fn valid_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 48
         && s.chars()

@@ -61,6 +61,7 @@ use noosphere_transport::{
 use serde::{Deserialize, Serialize};
 
 use crate::NodeKey;
+use crate::cert::{CertOutcome, NodeCert};
 use crate::identity::{self, KeyChange, KeyChangeOutcome, NodeIdentity};
 use crate::{Node, not_joined};
 
@@ -70,6 +71,8 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most key changes taken from one handshake or message.
 const MAX_KEY_CHANGES: usize = 256;
+/// The most certificates taken from one handshake or message.
+const MAX_CERTS: usize = 4096;
 /// The most refused link connections held open at once, to tell their
 /// nodes when the trust list changes.
 const MAX_PARKED: usize = 64;
@@ -343,6 +346,9 @@ struct PeerState {
     /// The key the peer linked with, so a link whose key is taken off the
     /// trust list can be closed.
     key: Option<String>,
+    /// The peer showed certificates in its handshake, so it takes them in
+    /// a `certificates` request too (an older node would refuse one).
+    certs: bool,
 }
 
 /// Orders links by when they came up.
@@ -713,6 +719,23 @@ impl Node {
         let Some(conn) = peer.conn() else {
             return;
         };
+        // What this node took while the handshake was under way was passed
+        // on before this link was up: send everything once more.
+        let certs = if peer.st().certs {
+            self.known_certificates()
+        } else {
+            Vec::new()
+        };
+        let changes = self.known_key_changes();
+        let first = conn.clone();
+        tokio::spawn(async move {
+            if !certs.is_empty() {
+                let _ = first.request(Request::Certificates { certs }).await;
+            }
+            if !changes.is_empty() {
+                let _ = first.request(Request::KeyChanges { changes }).await;
+            }
+        });
         while !self.links_stopped() && self.poll(peer).await && self.catch_up(peer).await {
             tokio::select! {
                 _ = tokio::time::sleep(self.poll_every) => {}
@@ -917,6 +940,66 @@ impl Node {
         self.trust_changed().await;
     }
 
+    /// The node certificates this node knows of: its own first, then those
+    /// it took.
+    pub(crate) fn known_certificates(&self) -> Vec<NodeCert> {
+        let mut all: Vec<NodeCert> = self.own_cert.iter().cloned().collect();
+        if let Some(trust) = &self.trust {
+            all.extend(
+                trust
+                    .certificates()
+                    .into_iter()
+                    .filter(|c| Some(c) != self.own_cert.as_ref()),
+            );
+        }
+        all
+    }
+
+    /// Takes the certificates `from` showed this node that the
+    /// organisation's key signed, and passes the new ones on to its other
+    /// links.
+    async fn take_certificates(&self, mut certs: Vec<NodeCert>, from: &str) {
+        let Some(trust) = &self.trust else {
+            return;
+        };
+        certs.truncate(MAX_CERTS);
+        let mut taken = Vec::new();
+        for cert in certs {
+            match trust.take_certificate(&cert) {
+                CertOutcome::Taken => {
+                    tracing::info!(node = %cert.node, subject = %cert.subject, %from, "took a node certificate");
+                    self.note_node(
+                        "trust",
+                        serde_json::json!({"certificate": cert.node, "subject": cert.subject, "kind": cert.kind, "until": cert.not_after, "from": from}),
+                    );
+                    taken.push(cert);
+                }
+                CertOutcome::Refused(e) => {
+                    tracing::debug!(node = %cert.node, %from, error = %e, "a certificate that does not check out");
+                }
+                CertOutcome::Known | CertOutcome::Unsupported => {}
+            }
+        }
+        if taken.is_empty() {
+            return;
+        }
+        for p in self.linked_peers() {
+            if p.name().as_deref() == Some(from) {
+                continue;
+            }
+            if !p.st().certs {
+                continue;
+            }
+            if let Some(conn) = p.conn() {
+                let certs = taken.clone();
+                tokio::spawn(async move {
+                    let _ = conn.request(Request::Certificates { certs }).await;
+                });
+            }
+        }
+        self.trust_changed().await;
+    }
+
     /// Holds a refused link connection open until this node's trust list
     /// changes, then says so, so the other node links again at once
     /// instead of at its next retry.
@@ -1000,14 +1083,15 @@ impl Node {
             })
             .await
             .map_err(|e| failed(e.to_string()))?;
-        let (name, their_key, proof, theirs, changes) = match reply {
+        let (name, their_key, proof, theirs, changes, certs) = match reply {
             Response::Challenge {
                 node,
                 key,
                 proof,
                 nonce,
                 changes,
-            } => (node, key, proof, nonce, *changes),
+                certs,
+            } => (node, key, proof, nonce, *changes, *certs),
             Response::Error { message, .. } => return Err(failed(message)),
             other => return Err(failed(format!("unexpected answer {other:?}"))),
         };
@@ -1018,6 +1102,8 @@ impl Node {
             );
         };
         self.take_key_changes(changes, &name).await;
+        let shows_certs = !certs.is_empty();
+        self.take_certificates(certs, &name).await;
         match trust.by_key(&their_key) {
             Some(id) if id.node == name => {}
             Some(id) => {
@@ -1063,6 +1149,7 @@ impl Node {
                 key: key.public(),
                 proof: key.sign(&identity::dial_message(&theirs, &self.name, &name)),
                 changes: self.known_key_changes(),
+                certs: self.known_certificates(),
             })
             .await
             .map_err(|e| failed(e.to_string()))?;
@@ -1097,6 +1184,7 @@ impl Node {
             st.superseded = false;
             st.name = Some(name.clone());
             st.linked = true;
+            st.certs = shows_certs;
             st.linked_at = next_link_order();
             st.key = Some(their_key.clone());
         }
@@ -1804,6 +1892,7 @@ impl Node {
         name: String,
         addr: Option<String>,
         key: String,
+        certs: bool,
         conn: ServerConn<BoxStream>,
     ) {
         let peer = Arc::new(Peer::new(
@@ -1818,6 +1907,7 @@ impl Node {
             st.linked = true;
             st.linked_at = next_link_order();
             st.key = Some(key);
+            st.certs = certs;
         }
         peer.set_conn(Some(two_way));
         self.peers
@@ -1840,6 +1930,19 @@ impl Node {
     /// Answers one step of a link's handshake.
     async fn handle_link(self: &Arc<Self>, request: Request, link: &mut LinkState) -> Response {
         match (request, &*link) {
+            (Request::EnrollInfo, LinkState::New { .. }) => match &self.enroller {
+                Some(e) => {
+                    let mut info = e.info();
+                    info.cert = self.own_cert.clone();
+                    Response::EnrollInfo {
+                        info: Box::new(info),
+                    }
+                }
+                None => Response::error(ErrorCode::Unauthorized, "this node does not enroll nodes"),
+            },
+            (Request::Enroll { node, key, token }, LinkState::New { remote }) => {
+                self.answer_enroll(&node, &key, &token, *remote).await
+            }
             (Request::Hello { node, nonce }, LinkState::New { remote }) => {
                 let (Some(key), Some(_)) = (&self.key, &self.trust) else {
                     return Response::error(ErrorCode::Unauthorized, "this node takes no links");
@@ -1857,6 +1960,7 @@ impl Node {
                     proof,
                     nonce: ours,
                     changes: Box::new(self.known_key_changes()),
+                    certs: Box::new(self.known_certificates()),
                 }
             }
             (
@@ -1866,6 +1970,7 @@ impl Node {
                     key,
                     proof,
                     changes,
+                    certs,
                 },
                 LinkState::Challenged {
                     node: said,
@@ -1881,6 +1986,8 @@ impl Node {
                 };
                 let trust = self.trust.as_ref().expect("checked at hello");
                 self.take_key_changes(changes, &node).await;
+                let shows_certs = !certs.is_empty();
+                self.take_certificates(certs, &node).await;
                 let who = match trust.by_key(&key) {
                     Some(id) if id.node == node && &node == said => id,
                     _ => {
@@ -1934,7 +2041,12 @@ impl Node {
                     "link",
                     serde_json::json!({"node": node, "person": who.person, "state": "linked", "dialled": false, "org": who.org}),
                 );
-                *link = LinkState::Linked { node, addr, key };
+                *link = LinkState::Linked {
+                    node,
+                    addr,
+                    key,
+                    certs: shows_certs,
+                };
                 Response::Linked {
                     node: self.name.clone(),
                 }
@@ -1943,6 +2055,53 @@ impl Node {
                 ErrorCode::Unauthorized,
                 "send hello, then link, before anything else",
             ),
+        }
+    }
+
+    /// Signs a certificate for `key` as `node` if the enroller takes
+    /// `token`, takes it, and passes it on.
+    async fn answer_enroll(
+        &self,
+        node: &str,
+        key: &str,
+        token: &str,
+        remote: [u8; 32],
+    ) -> Response {
+        let Some(enroller) = &self.enroller else {
+            return Response::error(ErrorCode::Unauthorized, "this node does not enroll nodes");
+        };
+        let refuse = |reason: String| {
+            tracing::warn!(%node, %reason, "enrollment refused");
+            self.note_node(
+                "enroll",
+                serde_json::json!({"node": node, "state": "refused", "reason": reason}),
+            );
+            Response::error(ErrorCode::Unauthorized, reason)
+        };
+        // Whoever enrolls a key must hold it: the connection is encrypted
+        // to it.
+        if identity::link_public(key) != Some(remote) {
+            return refuse("the connection is not encrypted to that key".into());
+        }
+        let cert = match enroller.enroll(token, node, key).await {
+            Ok(cert) => cert,
+            Err(e) => return refuse(e),
+        };
+        let who = crate::cert::identity_of(&cert);
+        // A node name belongs to one person or team at a time.
+        if let Some((_, held)) = self.trust.as_ref().and_then(|t| t.by_name(node))
+            && held.person != who.person
+        {
+            return refuse(format!("node name {node} belongs to {}", held.person));
+        }
+        tracing::info!(%node, person = %who.person, until = cert.not_after, "enrolled");
+        self.note_node(
+            "enroll",
+            serde_json::json!({"node": node, "person": who.person, "kind": cert.kind, "state": "enrolled", "until": cert.not_after}),
+        );
+        self.take_certificates(vec![cert.clone()], node).await;
+        Response::Enrolled {
+            cert: Box::new(cert),
         }
     }
 
@@ -1966,6 +2125,10 @@ impl Node {
             Request::CatchUp { after } => self.answer_catch_up(after, from),
             Request::KeyChanges { changes } => {
                 self.take_key_changes(changes, from).await;
+                Response::Noted { seq: 0 }
+            }
+            Request::Certificates { certs } => {
+                self.take_certificates(certs, from).await;
                 Response::Noted { seq: 0 }
             }
             _ => Response::error(
@@ -2000,6 +2163,7 @@ enum LinkState {
         node: String,
         addr: Option<String>,
         key: String,
+        certs: bool,
     },
     /// The other node's key is not trusted here.
     Refused,
@@ -2108,9 +2272,10 @@ pub async fn serve_links<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::
                 node: name,
                 addr,
                 key,
+                certs,
             } = link
             {
-                node.run_accepted(name, addr, key, conn).await;
+                node.run_accepted(name, addr, key, certs, conn).await;
             }
         });
     }

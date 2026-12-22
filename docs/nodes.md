@@ -42,6 +42,9 @@ noosphere identity --hub --name org --person platform --key-file ~/.config/noosp
 
 ## 2. Share the trust list
 
+With an identity provider, nodes can be trusted through it instead, and no
+list is shared: see [Sign-in](sign-in.md).
+
 Collect every node's line into `~/.config/noosphere/trusted-nodes` on every
 machine (or point to another file with `--trust`). A node refuses a link from
 any key that is not on its list under the name it claims. Distribute the list

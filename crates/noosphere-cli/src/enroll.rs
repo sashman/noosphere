@@ -1,0 +1,1198 @@
+//! Enrollment: a node gets its certificate by its person signing in with
+//! the organisation's identity provider (DESIGN.md, Sign-in).
+//!
+//! The org node runs with `--enroll <settings>`: it checks OIDC ID tokens
+//! against the provider's published keys and signs certificates.
+//! `noosphere enroll --org <host:port>` on the new node asks the org node
+//! where to sign in, signs the person in with the OAuth device flow (works
+//! over SSH and on machines with no browser), and sends the ID token over
+//! the encrypted link connection, which is encrypted to the node's own key,
+//! so a token cannot be used for a key its sender does not hold.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use jsonwebtoken::jwk::JwkSet;
+use jsonwebtoken::{Algorithm, DecodingKey, Validation};
+use noosphere_node::NodeKey;
+use noosphere_node::cert::{self, CertKind, CertRequest, EnrollInfo, Enroller, NodeCert, Signer};
+use noosphere_transport::{Request, Response};
+use serde::Deserialize;
+
+/// The org node's enrollment settings (`noosphere node --enroll <file>`),
+/// a JSON file at the org layer.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct EnrollConfig {
+    /// The identity provider's issuer URL, exactly as its tokens have it.
+    pub issuer: String,
+    /// The OAuth client registered for Noosphere at the provider, allowed
+    /// the device flow.
+    pub client_id: String,
+    #[serde(default = "default_scopes")]
+    pub scopes: Vec<String>,
+    /// The group a person must be in to enroll a node. `null` lets anyone
+    /// the provider signs in enroll.
+    #[serde(default = "default_group")]
+    pub required_group: Option<String>,
+    /// The claim that lists the person's groups.
+    #[serde(default = "default_groups_claim")]
+    pub groups_claim: String,
+    /// The claims to name the person by, first found wins; an email
+    /// address gives its part before the `@`.
+    #[serde(default = "default_name_claims")]
+    pub name_claims: Vec<String>,
+    /// How long a person's node certificate lasts, in hours.
+    #[serde(default = "default_person_hours")]
+    pub person_hours: u64,
+    /// The organisation's signing key (`noosphere cert init`). Relative
+    /// paths are read from the settings file's folder.
+    pub signing_key: PathBuf,
+    /// Where the provider publishes its keys, if not in its discovery
+    /// document.
+    #[serde(default)]
+    pub jwks_uri: Option<String>,
+    /// Rules for service nodes (CI runners, cloud agents) that enroll with
+    /// their platform's workload token instead of a person's sign-in.
+    #[serde(default)]
+    pub services: Vec<ServiceRule>,
+}
+
+fn default_scopes() -> Vec<String> {
+    ["openid", "profile", "email", "offline_access"]
+        .map(String::from)
+        .to_vec()
+}
+fn default_group() -> Option<String> {
+    Some("noosphere-members".into())
+}
+fn default_groups_claim() -> String {
+    "groups".into()
+}
+fn default_name_claims() -> Vec<String> {
+    ["preferred_username", "email"].map(String::from).to_vec()
+}
+fn default_person_hours() -> u64 {
+    crate::cert::PERSON_HOURS
+}
+
+/// Signing algorithms taken from a provider. Never `none` or a shared
+/// secret.
+const ALGORITHMS: &[Algorithm] = &[
+    Algorithm::RS256,
+    Algorithm::RS384,
+    Algorithm::RS512,
+    Algorithm::PS256,
+    Algorithm::PS384,
+    Algorithm::PS512,
+    Algorithm::ES256,
+    Algorithm::ES384,
+    Algorithm::EdDSA,
+];
+
+/// How long the provider's keys are kept before they are read again.
+const JWKS_FOR: Duration = Duration::from_secs(600);
+
+/// Checks ID tokens from one OIDC provider and signs certificates.
+/// One token issuer: where its keys are, and the keys last read.
+struct Issuer {
+    issuer: String,
+    audience: String,
+    jwks_uri: Mutex<Option<String>>,
+    jwks: tokio::sync::Mutex<Option<(JwkSet, Instant)>>,
+}
+
+impl Issuer {
+    fn new(issuer: &str, audience: &str, jwks_uri: Option<String>) -> Self {
+        Self {
+            issuer: issuer.to_owned(),
+            audience: audience.to_owned(),
+            jwks_uri: Mutex::new(jwks_uri),
+            jwks: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn jwks_uri(&self, http: &reqwest::Client) -> Result<String, String> {
+        if let Some(uri) = self
+            .jwks_uri
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Ok(uri);
+        }
+        let found = discover(http, &self.issuer).await?;
+        let uri = found
+            .jwks_uri
+            .ok_or("the issuer's discovery document names no jwks_uri")?;
+        *self.jwks_uri.lock().unwrap_or_else(|e| e.into_inner()) = Some(uri.clone());
+        Ok(uri)
+    }
+
+    /// The issuer's keys, read again when stale or when a token names a
+    /// key not among them (the issuer rotated its keys).
+    async fn key_for(
+        &self,
+        http: &reqwest::Client,
+        kid: Option<&str>,
+    ) -> Result<jsonwebtoken::jwk::Jwk, String> {
+        let mut cached = self.jwks.lock().await;
+        for fresh in [false, true] {
+            let stale = cached
+                .as_ref()
+                .is_none_or(|(_, at)| at.elapsed() > JWKS_FOR);
+            if fresh || stale {
+                let uri = self.jwks_uri(http).await?;
+                let set: JwkSet = get_json(http, &uri).await?;
+                *cached = Some((set, Instant::now()));
+            }
+            let (set, _) = cached.as_ref().expect("just read");
+            let found = match kid {
+                Some(kid) => set.find(kid).cloned(),
+                None if set.keys.len() == 1 => set.keys.first().cloned(),
+                None => None,
+            };
+            if let Some(jwk) = found {
+                return Ok(jwk);
+            }
+            if fresh || stale {
+                break;
+            }
+        }
+        Err("the token is signed with a key its issuer does not publish".into())
+    }
+
+    /// The claims of `token`, if this issuer signed it for this audience
+    /// and it has not expired.
+    async fn check(
+        &self,
+        http: &reqwest::Client,
+        token: &str,
+    ) -> Result<serde_json::Value, String> {
+        let header =
+            jsonwebtoken::decode_header(token).map_err(|e| format!("not a signed token: {e}"))?;
+        if !ALGORITHMS.contains(&header.alg) {
+            return Err(format!("tokens signed with {:?} are not taken", header.alg));
+        }
+        let jwk = self.key_for(http, header.kid.as_deref()).await?;
+        let key = DecodingKey::from_jwk(&jwk).map_err(|e| format!("the issuer's key: {e}"))?;
+        let mut validation = Validation::new(header.alg);
+        validation.set_issuer(&[&self.issuer]);
+        validation.set_audience(&[&self.audience]);
+        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        validation.leeway = 60;
+        let data = jsonwebtoken::decode::<serde_json::Value>(token, &key, &validation)
+            .map_err(|e| format!("the token does not check out: {e}"))?;
+        Ok(data.claims)
+    }
+}
+
+/// A rule for enrolling service nodes with a workload token: a token from
+/// `issuer` for `audience` whose claims match `claims` enrolls a node of
+/// team `team`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ServiceRule {
+    /// Such as `https://token.actions.githubusercontent.com`.
+    pub issuer: String,
+    #[serde(default = "default_audience")]
+    pub audience: String,
+    /// Claims the token must have, by name or, starting with `/`, a JSON
+    /// pointer (`/kubernetes.io/namespace`). A value ending in `*` matches
+    /// any value starting with the rest. At least one is required.
+    pub claims: std::collections::BTreeMap<String, String>,
+    /// The team that owns the node: a group at the identity provider.
+    pub team: String,
+    /// The node's name must start with this, so a service cannot take a
+    /// person's node name.
+    #[serde(default)]
+    pub node_prefix: String,
+    /// How long its certificate lasts, in hours.
+    #[serde(default = "default_service_hours")]
+    pub hours: u64,
+    #[serde(default)]
+    pub jwks_uri: Option<String>,
+}
+
+fn default_audience() -> String {
+    "noosphere".into()
+}
+fn default_service_hours() -> u64 {
+    crate::cert::SERVICE_HOURS
+}
+
+impl ServiceRule {
+    /// Whether `claims` match every claim this rule names.
+    fn matches(&self, claims: &serde_json::Value) -> bool {
+        !self.claims.is_empty()
+            && self.claims.iter().all(|(name, want)| {
+                let got = if name.starts_with('/') {
+                    claims.pointer(name)
+                } else {
+                    claims.get(name)
+                };
+                let got = match got {
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    Some(v @ (serde_json::Value::Bool(_) | serde_json::Value::Number(_))) => {
+                        v.to_string()
+                    }
+                    _ => return false,
+                };
+                match want.strip_suffix('*') {
+                    Some(prefix) => got.starts_with(prefix),
+                    None => &got == want,
+                }
+            })
+    }
+}
+
+/// Checks ID tokens from the organisation's OIDC provider, and workload
+/// tokens under service rules, and signs certificates.
+pub struct OidcEnroller {
+    config: EnrollConfig,
+    signer: Box<dyn Signer>,
+    http: reqwest::Client,
+    people: Issuer,
+    services: Vec<(ServiceRule, Issuer)>,
+}
+
+impl OidcEnroller {
+    pub fn new(config: EnrollConfig, signer: Box<dyn Signer>) -> Self {
+        let people = Issuer::new(&config.issuer, &config.client_id, config.jwks_uri.clone());
+        let services = config
+            .services
+            .iter()
+            .map(|r| {
+                (
+                    r.clone(),
+                    Issuer::new(&r.issuer, &r.audience, r.jwks_uri.clone()),
+                )
+            })
+            .collect();
+        Self {
+            config,
+            signer,
+            http: http_client(),
+            people,
+            services,
+        }
+    }
+
+    /// Reads the settings at `path`, and the signing key they name.
+    pub fn from_file(path: &Path) -> Result<Self> {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut config: EnrollConfig = serde_json::from_str(&text)
+            .with_context(|| format!("{} is not valid enrollment settings", path.display()))?;
+        if config.signing_key.is_relative()
+            && let Some(dir) = path.parent()
+        {
+            config.signing_key = dir.join(&config.signing_key);
+        }
+        if !config.signing_key.exists() {
+            bail!(
+                "{} holds no signing key; `noosphere cert init --signing-key {0}` makes one",
+                config.signing_key.display()
+            );
+        }
+        for rule in &config.services {
+            if rule.claims.is_empty() {
+                bail!(
+                    "the service rule for team {} names no claims: it would take any token from {}",
+                    rule.team,
+                    rule.issuer
+                );
+            }
+        }
+        let key = NodeKey::load_or_create(&config.signing_key)
+            .with_context(|| format!("reading {}", config.signing_key.display()))?;
+        Ok(Self::new(config, Box::new(key)))
+    }
+
+    /// Who `claims` name, and their groups, if they may enroll a node.
+    fn person(&self, claims: &serde_json::Value) -> Result<(String, Vec<String>), String> {
+        let groups = string_list(&claims[&self.config.groups_claim]);
+        if let Some(required) = &self.config.required_group
+            && !groups.contains(required)
+        {
+            return Err(format!("not in group {required}"));
+        }
+        let name = self
+            .config
+            .name_claims
+            .iter()
+            .find_map(|c| claims[c].as_str())
+            .map(person_name)
+            .filter(|n| !n.is_empty())
+            .ok_or("the token names no one Noosphere can use")?;
+        Ok((name, groups))
+    }
+
+    /// What `token` enrolls `node` as: a person's node, or a service node
+    /// of a team, and for how long.
+    async fn subject(
+        &self,
+        token: &str,
+        node: &str,
+    ) -> Result<(CertKind, String, Vec<String>, u64), String> {
+        let issuer = unverified_issuer(token)?;
+        if issuer == self.config.issuer {
+            let claims = self.people.check(&self.http, token).await?;
+            let (person, groups) = self.person(&claims)?;
+            return Ok((CertKind::Person, person, groups, self.config.person_hours));
+        }
+        let mut last = None;
+        for (rule, keys) in self.services.iter().filter(|(r, _)| r.issuer == issuer) {
+            let claims = match keys.check(&self.http, token).await {
+                Ok(c) => c,
+                Err(e) => {
+                    last = Some(e);
+                    continue;
+                }
+            };
+            if !rule.matches(&claims) {
+                last = Some("no service rule matches the token's claims".into());
+                continue;
+            }
+            if !node.starts_with(&rule.node_prefix) {
+                last = Some(format!(
+                    "team {}'s service nodes are named {}…",
+                    rule.team, rule.node_prefix
+                ));
+                continue;
+            }
+            return Ok((CertKind::Service, rule.team.clone(), vec![], rule.hours));
+        }
+        Err(last.unwrap_or_else(|| format!("tokens from {issuer} enroll no nodes here")))
+    }
+}
+
+/// The issuer a token claims, before it is checked: only to pick which
+/// issuer's keys to check it with.
+fn unverified_issuer(token: &str) -> Result<String, String> {
+    use base64::Engine;
+    let payload = token.split('.').nth(1).ok_or("not a signed token")?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .map_err(|_| "not a signed token")?;
+    let claims: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| "not a signed token")?;
+    claims["iss"]
+        .as_str()
+        .map(String::from)
+        .ok_or_else(|| "the token names no issuer".into())
+}
+
+impl Enroller for OidcEnroller {
+    fn info(&self) -> EnrollInfo {
+        EnrollInfo {
+            issuer: self.config.issuer.clone(),
+            client_id: self.config.client_id.clone(),
+            scopes: self.config.scopes.clone(),
+            cert: None,
+        }
+    }
+
+    fn enroll<'a>(
+        &'a self,
+        token: &'a str,
+        node: &'a str,
+        key: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<NodeCert, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let (kind, subject, mut groups, hours) = self.subject(token, node).await?;
+            groups.truncate(64);
+            groups.retain(|g| g.len() <= 128);
+            let now = cert::now_secs();
+            cert::issue(
+                self.signer.as_ref(),
+                CertRequest {
+                    node: node.to_owned(),
+                    key: key.to_owned(),
+                    kind,
+                    subject,
+                    groups,
+                    org: false,
+                    issued: now,
+                    not_after: now + hours * 3600,
+                },
+            )
+        })
+    }
+}
+
+/// A claim that holds a list of strings, or one.
+fn string_list(v: &serde_json::Value) -> Vec<String> {
+    match v {
+        serde_json::Value::Array(items) => items
+            .iter()
+            .filter_map(|i| i.as_str().map(String::from))
+            .collect(),
+        serde_json::Value::String(s) => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+/// A person's name as it goes in ids: `Ann.Lee@acme.com` gives `ann.lee`.
+pub fn person_name(claim: &str) -> String {
+    let local = claim.split('@').next().unwrap_or_default();
+    let mut out: String = local
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    out.truncate(48);
+    out
+}
+
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!("noosphere/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("an HTTP client")
+}
+
+async fn get_json<T: serde::de::DeserializeOwned>(
+    http: &reqwest::Client,
+    url: &str,
+) -> Result<T, String> {
+    http.get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("reading {url}: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("reading {url}: {e}"))
+}
+
+/// The parts of a provider's discovery document Noosphere uses.
+#[derive(Debug, Deserialize)]
+struct Discovery {
+    #[serde(default)]
+    jwks_uri: Option<String>,
+    #[serde(default)]
+    device_authorization_endpoint: Option<String>,
+    #[serde(default)]
+    token_endpoint: Option<String>,
+}
+
+async fn discover(http: &reqwest::Client, issuer: &str) -> Result<Discovery, String> {
+    let url = format!(
+        "{}/.well-known/openid-configuration",
+        issuer.trim_end_matches('/')
+    );
+    get_json(http, &url).await
+}
+
+/// `noosphere enroll`.
+#[derive(clap::Args, Debug)]
+pub struct Args {
+    /// The org node's link address, host:port.
+    #[arg(long)]
+    pub org: String,
+    /// Use this ID token instead of signing in: a file, or `-` for stdin.
+    #[arg(long)]
+    pub token_file: Option<PathBuf>,
+    /// Print the sign-in link only; do not try to open a browser.
+    #[arg(long)]
+    pub no_browser: bool,
+    /// Enroll as a service node with the token of the platform this runs
+    /// on, instead of a person signing in. `github-actions` asks the job's
+    /// OIDC token service (the workflow needs `permissions: id-token:
+    /// write`). On Kubernetes, use --token-file with a projected service
+    /// account token.
+    #[arg(long, value_enum)]
+    pub workload: Option<Workload>,
+    /// The audience to ask the platform's token for; the org node's service
+    /// rule names the same.
+    #[arg(long, default_value = "noosphere")]
+    pub audience: String,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Workload {
+    GithubActions,
+}
+
+/// A GitHub Actions job's OIDC token for `audience`.
+async fn github_actions_token(audience: &str) -> Result<String> {
+    let url = std::env::var("ACTIONS_ID_TOKEN_REQUEST_URL").context(
+        "ACTIONS_ID_TOKEN_REQUEST_URL is not set: is this a GitHub Actions job with `id-token: write`?",
+    )?;
+    let bearer = std::env::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+        .context("ACTIONS_ID_TOKEN_REQUEST_TOKEN is not set")?;
+    #[derive(Deserialize)]
+    struct Answer {
+        value: String,
+    }
+    let answer: Answer = http_client()
+        .get(&url)
+        .query(&[("audience", audience)])
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .context("asking GitHub for the job's token")?
+        .json()
+        .await
+        .context("reading the job's token")?;
+    Ok(answer.value)
+}
+
+/// What the client needs to enroll: its key and name, where its
+/// organisation keys are, and where to keep the certificate.
+pub struct Enrollee<'a> {
+    pub key: &'a NodeKey,
+    pub node: String,
+    pub org_ca: PathBuf,
+    pub cert_path: PathBuf,
+    /// Where to keep the refresh token for renewing, readable only by its
+    /// owner.
+    pub refresh_path: PathBuf,
+}
+
+/// Enrolls this node with the org node at `args.org`, and saves the
+/// certificate.
+pub async fn run(args: &Args, me: Enrollee<'_>) -> Result<NodeCert> {
+    let issuers = std::fs::read_to_string(&me.org_ca)
+        .map_err(|e| e.to_string())
+        .and_then(|t| cert::parse_issuers(&t))
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "{}: {e}\nPut the organisation's key there first: your organisation gives it out \
+                 (`noosphere cert init` prints it), so this node can tell its org node from an impostor.",
+                me.org_ca.display()
+            )
+        })?;
+    let (mut client, remote) = noosphere_node::dial_encrypted(&args.org, me.key)
+        .await
+        .map_err(|e| anyhow::anyhow!("reaching {}: {e}", args.org))?;
+    let info = match client.request(Request::EnrollInfo).await? {
+        Response::EnrollInfo { info } => *info,
+        Response::Error { message, .. } => bail!("{}: {message}", args.org),
+        other => bail!("{}: unexpected answer {other:?}", args.org),
+    };
+    // The org node must prove it is one: a certificate from the
+    // organisation's key, marked org, for the key the connection is
+    // encrypted to. Only then does a sign-in token go to it.
+    let org_cert = info.cert.as_ref().context(
+        "the org node shows no certificate of its own, so it cannot be told from an impostor",
+    )?;
+    cert::verify_cert(org_cert, &issuers, cert::now_secs())
+        .map_err(|e| anyhow::anyhow!("the org node's certificate: {e}"))?;
+    if !org_cert.org || noosphere_node::identity::link_public(&org_cert.key) != Some(remote) {
+        bail!("{} is not the org node its certificate names", args.org);
+    }
+    let token = match (&args.token_file, args.workload) {
+        (Some(path), _) => read_token(path)?,
+        (None, Some(Workload::GithubActions)) => github_actions_token(&args.audience).await?,
+        (None, None) => {
+            let signed_in = device_sign_in(&info, !args.no_browser).await?;
+            if let Some(refresh) = &signed_in.refresh_token {
+                write_private(&me.refresh_path, refresh)
+                    .with_context(|| format!("writing {}", me.refresh_path.display()))?;
+            }
+            signed_in.id_token
+        }
+    };
+    let cert = match client
+        .request(Request::Enroll {
+            node: me.node.clone(),
+            key: me.key.public(),
+            token,
+        })
+        .await?
+    {
+        Response::Enrolled { cert } => *cert,
+        Response::Error { message, .. } => bail!("{} refused: {message}", args.org),
+        other => bail!("{}: unexpected answer {other:?}", args.org),
+    };
+    if cert.key != me.key.public() || cert.node != me.node {
+        bail!("the org node signed a certificate for another node");
+    }
+    cert::verify_cert(&cert, &issuers, cert::now_secs())
+        .map_err(|e| anyhow::anyhow!("the new certificate: {e}"))?;
+    if let Some(dir) = me.cert_path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&me.cert_path, serde_json::to_string_pretty(&cert)? + "\n")
+        .with_context(|| format!("writing {}", me.cert_path.display()))?;
+    Ok(cert)
+}
+
+fn read_token(path: &Path) -> Result<String> {
+    let text = if path == Path::new("-") {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
+        s
+    } else {
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
+    };
+    Ok(text.trim().to_owned())
+}
+
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(path)?, text.as_bytes())
+}
+
+/// What a sign-in gives.
+pub struct SignedIn {
+    pub id_token: String,
+    pub refresh_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DeviceCode {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    #[serde(default)]
+    verification_uri_complete: Option<String>,
+    #[serde(default = "five")]
+    interval: u64,
+    #[serde(default = "ten_minutes")]
+    expires_in: u64,
+}
+fn five() -> u64 {
+    5
+}
+fn ten_minutes() -> u64 {
+    600
+}
+
+#[derive(Deserialize)]
+struct TokenAnswer {
+    #[serde(default)]
+    id_token: Option<String>,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// Signs the person in with the OAuth 2.0 device flow (RFC 8628): prints a
+/// link and a code, and waits while they sign in with a browser anywhere.
+/// A provider that wants a client secret even here gets
+/// `$NOOSPHERE_OIDC_CLIENT_SECRET`.
+pub async fn device_sign_in(info: &EnrollInfo, open_browser: bool) -> Result<SignedIn> {
+    let http = http_client();
+    let found = discover(&http, &info.issuer)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let device_url = found.device_authorization_endpoint.context(
+        "the identity provider offers no device sign-in (device_authorization_endpoint)",
+    )?;
+    let token_url = found
+        .token_endpoint
+        .context("the identity provider names no token endpoint")?;
+    let secret = std::env::var("NOOSPHERE_OIDC_CLIENT_SECRET").ok();
+    let mut form = vec![
+        ("client_id", info.client_id.clone()),
+        ("scope", info.scopes.join(" ")),
+    ];
+    if let Some(s) = &secret {
+        form.push(("client_secret", s.clone()));
+    }
+    let code: DeviceCode = http
+        .post(&device_url)
+        .form(&form)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .with_context(|| format!("asking {device_url} for a sign-in code"))?
+        .json()
+        .await
+        .context("reading the sign-in code")?;
+    let link = code
+        .verification_uri_complete
+        .clone()
+        .unwrap_or_else(|| code.verification_uri.clone());
+    eprintln!(
+        "Sign in at {link}\nand enter the code {} if asked. Waiting…",
+        code.user_code
+    );
+    if open_browser {
+        let _ = std::process::Command::new(if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        })
+        .arg(&link)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    }
+    let deadline = Instant::now() + Duration::from_secs(code.expires_in);
+    let mut interval = code.interval.max(1);
+    let mut form = vec![
+        (
+            "grant_type",
+            "urn:ietf:params:oauth:grant-type:device_code".to_string(),
+        ),
+        ("device_code", code.device_code.clone()),
+        ("client_id", info.client_id.clone()),
+    ];
+    if let Some(s) = &secret {
+        form.push(("client_secret", s.clone()));
+    }
+    loop {
+        if Instant::now() > deadline {
+            bail!("the sign-in code expired; run `noosphere enroll` again");
+        }
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+        let answer: TokenAnswer = http
+            .post(&token_url)
+            .form(&form)
+            .send()
+            .await
+            .with_context(|| format!("asking {token_url} for the token"))?
+            .json()
+            .await
+            .context("reading the token answer")?;
+        match (answer.id_token, answer.error.as_deref()) {
+            (Some(id_token), _) => {
+                return Ok(SignedIn {
+                    id_token,
+                    refresh_token: answer.refresh_token,
+                });
+            }
+            (None, Some("authorization_pending")) => {}
+            (None, Some("slow_down")) => interval += 5,
+            (None, Some("access_denied")) => bail!("the sign-in was declined"),
+            (None, Some("expired_token")) => {
+                bail!("the sign-in code expired; run `noosphere enroll` again")
+            }
+            (None, Some(e)) => bail!("the identity provider said: {e}"),
+            (None, None) => {
+                bail!("the identity provider gave no ID token: is `openid` among the scopes?")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
+    use std::sync::Arc;
+
+    /// A stand-in identity provider: discovery, keys, the device flow, and
+    /// ID tokens signed with an Ed25519 key made here.
+    struct FakeIdp {
+        url: String,
+        encoding: jsonwebtoken::EncodingKey,
+    }
+
+    impl FakeIdp {
+        async fn start(claims: serde_json::Value) -> Self {
+            let mut seed = [0u8; 32];
+            getrandom::fill(&mut seed).unwrap();
+            let signing = ed25519_dalek::SigningKey::from_bytes(&seed);
+            // PKCS#8 for an Ed25519 key: a fixed prefix, then the seed.
+            let mut der = hex("302e020100300506032b657004220420");
+            der.extend_from_slice(&seed);
+            let encoding = jsonwebtoken::EncodingKey::from_ed_der(&der);
+            let jwks = serde_json::json!({"keys": [{
+                "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "kid": "k1",
+                "x": B64URL.encode(signing.verifying_key().to_bytes()),
+            }]});
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let polls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let token = sign(&encoding, &url, claims);
+            let base = url.clone();
+            let app = axum::Router::new()
+                .route(
+                    "/.well-known/openid-configuration",
+                    axum::routing::get(move || {
+                        let b = base.clone();
+                        async move {
+                            axum::Json(serde_json::json!({
+                                "issuer": b,
+                                "jwks_uri": format!("{b}/keys"),
+                                "device_authorization_endpoint": format!("{b}/device"),
+                                "token_endpoint": format!("{b}/token"),
+                            }))
+                        }
+                    }),
+                )
+                .route(
+                    "/keys",
+                    axum::routing::get(move || {
+                        let j = jwks.clone();
+                        async move { axum::Json(j) }
+                    }),
+                )
+                .route(
+                    "/device",
+                    axum::routing::post(|| async {
+                        axum::Json(serde_json::json!({
+                            "device_code": "dc", "user_code": "ABCD-EFGH",
+                            "verification_uri": "http://idp.invalid/device", "interval": 1,
+                            "expires_in": 30,
+                        }))
+                    }),
+                )
+                .route(
+                    "/token",
+                    axum::routing::post(move || {
+                        let (polls, token) = (polls.clone(), token.clone());
+                        async move {
+                            // The person signs in while the node waits.
+                            if polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                                axum::Json(serde_json::json!({"error": "authorization_pending"}))
+                            } else {
+                                axum::Json(serde_json::json!({
+                                    "id_token": token, "refresh_token": "r1", "token_type": "Bearer",
+                                }))
+                            }
+                        }
+                    }),
+                );
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            Self { url, encoding }
+        }
+    }
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn sign(
+        key: &jsonwebtoken::EncodingKey,
+        issuer: &str,
+        mut claims: serde_json::Value,
+    ) -> String {
+        let now = cert::now_secs();
+        let defaults = serde_json::json!({
+            "iss": issuer, "aud": "noosphere", "sub": "u-1", "iat": now, "exp": now + 300,
+        });
+        for (k, v) in defaults.as_object().unwrap() {
+            if claims.get(k).is_none() {
+                claims[k] = v.clone();
+            }
+        }
+        let mut header = jsonwebtoken::Header::new(Algorithm::EdDSA);
+        header.kid = Some("k1".into());
+        jsonwebtoken::encode(&header, &claims, key).unwrap()
+    }
+
+    fn config(issuer: &str, dir: &Path) -> EnrollConfig {
+        EnrollConfig {
+            issuer: issuer.into(),
+            client_id: "noosphere".into(),
+            scopes: default_scopes(),
+            required_group: default_group(),
+            groups_claim: default_groups_claim(),
+            name_claims: default_name_claims(),
+            person_hours: 168,
+            signing_key: dir.join("signing-key"),
+            jwks_uri: None,
+            services: vec![],
+        }
+    }
+
+    /// An org node that enrolls with `idp`, and the line for `org-ca`.
+    async fn org_node(idp: &FakeIdp, dir: &Path) -> (Arc<noosphere_node::Node>, String, PathBuf) {
+        org_node_with(idp, dir, vec![]).await
+    }
+
+    async fn org_node_with(
+        idp: &FakeIdp,
+        dir: &Path,
+        services: Vec<ServiceRule>,
+    ) -> (Arc<noosphere_node::Node>, String, PathBuf) {
+        let signing = NodeKey::load_or_create(&dir.join("signing-key")).unwrap();
+        let org_ca = dir.join("org-ca");
+        std::fs::write(&org_ca, format!("{} acme\n", signing.public())).unwrap();
+        let org_key = NodeKey::generate();
+        let now = cert::now_secs();
+        let org_cert = cert::issue(
+            &signing,
+            CertRequest {
+                node: "org".into(),
+                key: org_key.public(),
+                kind: CertKind::Person,
+                subject: "platform".into(),
+                groups: vec![],
+                org: true,
+                issued: now,
+                not_after: now + 3600,
+            },
+        )
+        .unwrap();
+        let trust =
+            cert::CertTrust::open(&org_ca, Some(dir.join("org-certs.jsonl")), None).unwrap();
+        let mut settings = config(&idp.url, dir);
+        settings.services = services;
+        let enroller = OidcEnroller::new(settings, Box::new(signing));
+        let node = noosphere_node::Node::builder()
+            .name("org")
+            .person("platform")
+            .key(org_key)
+            .trust(Arc::new(trust))
+            .own_cert(Some(org_cert))
+            .enroller(Arc::new(enroller))
+            .hub(true)
+            .build();
+        let links = noosphere_transport::tcp::TcpAcceptor::bind("127.0.0.1:0")
+            .await
+            .unwrap();
+        let addr = links.local_addr().unwrap().to_string();
+        tokio::spawn(noosphere_node::serve_links(node.clone(), links));
+        (node, addr, org_ca)
+    }
+
+    fn enrollee<'a>(key: &'a NodeKey, dir: &Path, org_ca: &Path) -> Enrollee<'a> {
+        Enrollee {
+            key,
+            node: "laptop".into(),
+            org_ca: org_ca.to_owned(),
+            cert_path: dir.join("laptop.cert"),
+            refresh_path: dir.join("laptop.refresh-token"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_in_the_group_signs_in_and_gets_a_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = FakeIdp::start(serde_json::json!({
+            "preferred_username": "Ann.Lee@acme.example", "groups": ["noosphere-members", "eng"],
+        }))
+        .await;
+        let (org, addr, org_ca) = org_node(&idp, dir.path()).await;
+        let key = NodeKey::generate();
+        let args = Args {
+            org: addr,
+            token_file: None,
+            no_browser: true,
+            workload: None,
+            audience: default_audience(),
+        };
+        let cert = run(&args, enrollee(&key, dir.path(), &org_ca))
+            .await
+            .unwrap();
+        assert_eq!(cert.subject, "ann.lee");
+        assert_eq!(cert.node, "laptop");
+        assert_eq!(cert.kind, CertKind::Person);
+        assert!(cert.groups.contains(&"eng".to_string()));
+        assert!(cert.not_after - cert.issued == 168 * 3600);
+        // Saved, with the refresh token kept privately for renewal.
+        assert_eq!(
+            cert::read_cert(&dir.path().join("laptop.cert")).unwrap(),
+            cert
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("laptop.refresh-token")).unwrap(),
+            "r1"
+        );
+        // The org node trusts the new node at once: it links with the
+        // certificate and nothing else.
+        let trust = cert::CertTrust::open(&org_ca, None, None).unwrap();
+        let laptop = noosphere_node::Node::builder()
+            .name("laptop")
+            .person("ann.lee")
+            .key(key)
+            .trust(Arc::new(trust))
+            .own_cert(Some(cert))
+            .build();
+        laptop.link(&args.org);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while org.links().len() != 1 {
+            assert!(Instant::now() < deadline, "the enrolled node never linked");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn tokens_that_do_not_check_out_get_no_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = FakeIdp::start(serde_json::json!({"preferred_username": "ann"})).await;
+        let (_org, addr, org_ca) = org_node(&idp, dir.path()).await;
+        let key = NodeKey::generate();
+        let try_token = |token: String| {
+            let path = dir.path().join("token");
+            std::fs::write(&path, token).unwrap();
+            Args {
+                org: addr.clone(),
+                token_file: Some(path),
+                no_browser: true,
+                workload: None,
+                audience: default_audience(),
+            }
+        };
+        let refused = |r: Result<NodeCert>| r.unwrap_err().to_string();
+
+        // Not in the group.
+        let args = try_token(sign(
+            &idp.encoding,
+            &idp.url,
+            serde_json::json!({"preferred_username": "ann"}),
+        ));
+        let e = refused(run(&args, enrollee(&key, dir.path(), &org_ca)).await);
+        assert!(e.contains("not in group noosphere-members"), "{e}");
+
+        let member = |extra: serde_json::Value| {
+            let mut c =
+                serde_json::json!({"preferred_username": "ann", "groups": ["noosphere-members"]});
+            for (k, v) in extra.as_object().unwrap() {
+                c[k] = v.clone();
+            }
+            c
+        };
+        // For another client.
+        let args = try_token(sign(
+            &idp.encoding,
+            &idp.url,
+            member(serde_json::json!({"aud": "someone-else"})),
+        ));
+        let e = refused(run(&args, enrollee(&key, dir.path(), &org_ca)).await);
+        assert!(e.contains("does not check out"), "{e}");
+        // Expired.
+        let args = try_token(sign(
+            &idp.encoding,
+            &idp.url,
+            member(serde_json::json!({"exp": 1000})),
+        ));
+        let e = refused(run(&args, enrollee(&key, dir.path(), &org_ca)).await);
+        assert!(e.contains("does not check out"), "{e}");
+        // From another issuer.
+        let args = try_token(sign(
+            &idp.encoding,
+            "https://evil.example",
+            member(serde_json::json!({})),
+        ));
+        let e = refused(run(&args, enrollee(&key, dir.path(), &org_ca)).await);
+        assert!(e.contains("enroll no nodes here"), "{e}");
+        // Signed by a key the provider does not publish.
+        let other = FakeIdp::start(serde_json::json!({})).await;
+        let args = try_token(sign(
+            &other.encoding,
+            &idp.url,
+            member(serde_json::json!({})),
+        ));
+        let e = refused(run(&args, enrollee(&key, dir.path(), &org_ca)).await);
+        assert!(e.contains("does not check out"), "{e}");
+        // Unsigned.
+        let unsigned = format!(
+            "{}.{}.",
+            B64URL.encode(r#"{"alg":"none"}"#),
+            B64URL.encode(member(serde_json::json!({})).to_string())
+        );
+        let args = try_token(unsigned);
+        let e = refused(run(&args, enrollee(&key, dir.path(), &org_ca)).await);
+        assert!(e.contains("refused"), "{e}");
+
+        // And a good one works.
+        let args = try_token(sign(&idp.encoding, &idp.url, member(serde_json::json!({}))));
+        run(&args, enrollee(&key, dir.path(), &org_ca))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_node_does_not_send_its_token_to_an_impostor() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = FakeIdp::start(serde_json::json!({})).await;
+        let (_org, addr, _) = org_node(&idp, dir.path()).await;
+        // This node was given another organisation's key.
+        let elsewhere = dir.path().join("other-ca");
+        std::fs::write(&elsewhere, format!("{}\n", NodeKey::generate().public())).unwrap();
+        let key = NodeKey::generate();
+        let args = Args {
+            org: addr,
+            token_file: None,
+            no_browser: true,
+            workload: None,
+            audience: default_audience(),
+        };
+        let e = run(&args, enrollee(&key, dir.path(), &elsewhere))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("org node's certificate"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_ci_job_enrolls_a_service_node_its_team_owns() {
+        let dir = tempfile::tempdir().unwrap();
+        let people = FakeIdp::start(serde_json::json!({})).await;
+        let ci = FakeIdp::start(serde_json::json!({})).await;
+        let rule = ServiceRule {
+            issuer: ci.url.clone(),
+            audience: "noosphere".into(),
+            claims: [
+                ("repository".to_string(), "acme/payments".to_string()),
+                ("ref".to_string(), "refs/heads/*".to_string()),
+            ]
+            .into(),
+            team: "payments".into(),
+            node_prefix: "ci-".into(),
+            hours: 24,
+            jwks_uri: None,
+        };
+        let (_org, addr, org_ca) = org_node_with(&people, dir.path(), vec![rule]).await;
+        let key = NodeKey::generate();
+        let job = |claims: serde_json::Value, node: &str| {
+            let path = dir.path().join("token");
+            std::fs::write(&path, sign(&ci.encoding, &ci.url, claims)).unwrap();
+            let args = Args {
+                org: addr.clone(),
+                token_file: Some(path),
+                no_browser: true,
+                workload: None,
+                audience: default_audience(),
+            };
+            let mut me = enrollee(&key, dir.path(), &org_ca);
+            me.node = node.into();
+            (args, me)
+        };
+        let main = serde_json::json!({"repository": "acme/payments", "ref": "refs/heads/main"});
+
+        let (args, me) = job(main.clone(), "ci-payments");
+        let cert = run(&args, me).await.unwrap();
+        assert_eq!(cert.kind, CertKind::Service);
+        assert_eq!(cert.subject, "payments");
+        assert_eq!(cert.not_after - cert.issued, 24 * 3600);
+        assert_eq!(cert::identity_of(&cert).person, "team:payments");
+
+        // Another repository, or a name outside the team's, gets nothing.
+        let (args, me) = job(
+            serde_json::json!({"repository": "acme/other", "ref": "refs/heads/main"}),
+            "ci-payments",
+        );
+        let e = run(&args, me).await.unwrap_err().to_string();
+        assert!(e.contains("no service rule matches"), "{e}");
+        let (args, me) = job(main, "laptop");
+        let e = run(&args, me).await.unwrap_err().to_string();
+        assert!(e.contains("named ci-"), "{e}");
+    }
+
+    #[test]
+    fn names_from_the_provider_become_ids() {
+        assert_eq!(person_name("Ann.Lee@acme.example"), "ann.lee");
+        assert_eq!(person_name("o'brien"), "o-brien");
+        assert_eq!(person_name("ann"), "ann");
+    }
+}

@@ -29,6 +29,17 @@ pub struct LinkFrame {
     pub response: Option<Response>,
 }
 
+/// A frame whose request or response this node cannot read.
+#[derive(Deserialize)]
+struct UnknownFrame {
+    v: u32,
+    id: u64,
+    #[serde(default)]
+    request: Option<serde_json::Value>,
+    #[serde(default)]
+    response: Option<serde_json::Value>,
+}
+
 /// Answers the requests the other node sends.
 pub type Handler =
     Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Response> + Send>> + Send + Sync>;
@@ -150,8 +161,41 @@ async fn read_loop(
                 Ok(Some(f)) => f,
                 Ok(None) => break,
                 Err(TransportError::Decode(e)) => {
-                    tracing::debug!(error = %e, "unreadable link frame; closing");
-                    break;
+                    // A request or response this node does not know, from a
+                    // newer node: answer it or fail it, and keep the link.
+                    match serde_json::from_slice::<UnknownFrame>(&buf) {
+                        Ok(f) if f.v == PROTOCOL_VERSION && f.request.is_some() => {
+                            tracing::debug!(error = %e, "a request this node does not know");
+                            let _ = write(
+                                &writer,
+                                &LinkFrame {
+                                    v: PROTOCOL_VERSION,
+                                    id: f.id,
+                                    request: None,
+                                    response: Some(Response::error(
+                                        crate::protocol::ErrorCode::BadRequest,
+                                        "this node does not know that request: it runs an older noosphere",
+                                    )),
+                                },
+                            )
+                            .await;
+                            continue;
+                        }
+                        Ok(f) if f.v == PROTOCOL_VERSION && f.response.is_some() => {
+                            tracing::debug!(error = %e, "an answer this node cannot read");
+                            if let Some(tx) = lock(&pending).remove(&f.id) {
+                                let _ = tx.send(Response::error(
+                                    crate::protocol::ErrorCode::Internal,
+                                    "the other node's answer cannot be read here: it runs a newer noosphere",
+                                ));
+                            }
+                            continue;
+                        }
+                        _ => {
+                            tracing::debug!(error = %e, "unreadable link frame; closing");
+                            break;
+                        }
+                    }
                 }
                 Err(e) => {
                     tracing::debug!(error = %e, "link connection dropped");
@@ -235,6 +279,46 @@ mod tests {
                 }
             })
         })
+    }
+
+    #[tokio::test]
+    async fn a_request_this_node_does_not_know_is_answered_and_the_link_stays() {
+        use tokio::io::AsyncBufReadExt;
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let (br, bw) = tokio::io::split(Box::new(b) as BoxStream);
+        let _b = TwoWay::start(BufReader::new(br), bw, answers(PROTOCOL_VERSION));
+        let (ar, mut aw) = tokio::io::split(a);
+        let mut ar = BufReader::new(ar);
+        // A newer node asks something this one has never heard of.
+        aw.write_all(b"{\"v\":1,\"id\":7,\"request\":{\"op\":\"from-the-future\",\"x\":1}}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        ar.read_line(&mut line).await.unwrap();
+        let frame: LinkFrame = serde_json::from_str(&line).unwrap();
+        assert_eq!(frame.id, 7);
+        assert!(
+            matches!(
+                frame.response,
+                Some(Response::Error {
+                    code: ErrorCode::BadRequest,
+                    ..
+                })
+            ),
+            "{line}"
+        );
+        // And the link still answers what it knows.
+        aw.write_all(b"{\"v\":1,\"id\":8,\"request\":{\"op\":\"ping\"}}\n")
+            .await
+            .unwrap();
+        line.clear();
+        ar.read_line(&mut line).await.unwrap();
+        let frame: LinkFrame = serde_json::from_str(&line).unwrap();
+        assert_eq!(frame.id, 8);
+        assert!(
+            matches!(frame.response, Some(Response::Pong { .. })),
+            "{line}"
+        );
     }
 
     #[tokio::test]

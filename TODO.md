@@ -112,6 +112,35 @@ test 14; `docs/hosted-factories.md`). Left:
 - [ ] The startup gap: until the judge first takes its seat, the adapter's
       own loop may collect an intent meant for it.
 
+## Sign-in (DESIGN.md, Sign-in; `docs/sign-in.md`)
+
+Built: certificates, `--trust-source idp`, `noosphere cert`, `noosphere
+enroll` (people by the device flow, service nodes by workload token). Left,
+in order:
+
+- [ ] Renewal: the node renews with its refresh token (people) or a fresh
+      workload token (services) before its certificate expires, and says
+      "sign in again" in sessions and on the console when it cannot.
+- [ ] Revocation: a signed, numbered revocation list the org node passes on;
+      links close within seconds. Revoke when the provider removes a person
+      or a team's group is emptied: a group poll (default every 5 min), then
+      SCIM where offered.
+- [ ] The signing key off the org node: a `Signer` in a cloud KMS, and one
+      over PKCS#11 for a hardware key; `enroll-approval: manual` for an
+      organisation with neither.
+- [ ] Roles from groups (member, observer, admin), with group names in the
+      enrollment settings. A service node can never be an admin.
+- [ ] Service nodes: approvals (the send dialog, findings) go to the owning
+      team's members; `send-replies: false` by default on service nodes; the
+      console labels them "service, owned by <team>".
+- [ ] The fallback for a service with no workload identity: `noosphere
+      enroll --service --owner <team>` with a one-time join token.
+- [ ] Trust another organisation's signing key for named groups.
+- [ ] Field test: a scratch Keycloak or Dex, two machines, and one service
+      node enrolled from a CI token. Check an Entra ID and a Google client
+      too (Google wants a client secret for the device flow).
+- [ ] The console shows key conflicts and certificate expiry.
+
 ## Org console sign-in (`noosphere console` on an org node)
 
 The console serves loopback only, behind a random token (DESIGN.md,

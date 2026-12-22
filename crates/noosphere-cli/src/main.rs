@@ -3,7 +3,9 @@
 
 mod ambassador;
 mod beads;
+mod cert;
 mod console;
+mod enroll;
 mod factory;
 mod hook;
 mod hosted;
@@ -86,6 +88,27 @@ struct LinkArgs {
     /// the trust list by hand.
     #[arg(long, value_enum, default_value = "on")]
     take_key_changes: Switch,
+    /// Where trust comes from. `file`: the trust list names every trusted
+    /// key. `idp`: a node is trusted while it holds a certificate signed by
+    /// the organisation's key (`--org-ca`), issued at sign-in
+    /// (`noosphere enroll`) or by `noosphere cert issue`; a trust list,
+    /// if present, still counts and comes first.
+    #[arg(long, value_enum, default_value = "file")]
+    trust_source: TrustSource,
+    /// The organisation's signing keys, one public key per line, for
+    /// `--trust-source idp`. Defaults to ~/.config/noosphere/org-ca.
+    #[arg(long)]
+    org_ca: Option<PathBuf>,
+    /// This node's certificate, for `--trust-source idp`. Defaults to next
+    /// to the key, as node-key.cert.
+    #[arg(long)]
+    cert: Option<PathBuf>,
+    /// Enroll nodes whose person signs in with the organisation's identity
+    /// provider: a JSON file naming the provider, the client, the group
+    /// that may enroll and the signing key (docs/sign-in.md). Org nodes
+    /// only.
+    #[arg(long)]
+    enroll: Option<PathBuf>,
     /// Run as an org node: pass on what linked nodes send to the other
     /// linked nodes, so each person's node need only link here.
     #[arg(long)]
@@ -134,6 +157,12 @@ enum Report {
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum TrustSource {
+    File,
+    Idp,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 enum Switch {
     On,
     Off,
@@ -160,6 +189,21 @@ impl LinkArgs {
         self.key_file
             .clone()
             .unwrap_or_else(|| config_dir().join("node-key"))
+    }
+    fn org_ca_path(&self) -> PathBuf {
+        self.org_ca
+            .clone()
+            .unwrap_or_else(|| config_dir().join("org-ca"))
+    }
+    fn cert_path(&self) -> PathBuf {
+        self.cert
+            .clone()
+            .unwrap_or_else(|| self.key_path().with_extension("cert"))
+    }
+    fn trust_path(&self) -> PathBuf {
+        self.trust
+            .clone()
+            .unwrap_or_else(|| config_dir().join("trusted-nodes"))
     }
     /// Where `noosphere identity --rotate` records this node's key changes.
     fn key_changes_path(&self) -> PathBuf {
@@ -190,6 +234,21 @@ enum Command {
         /// took it. Restart the node afterwards.
         #[arg(long)]
         rotate: bool,
+    },
+    /// Gets this node a certificate from its org node, by its person
+    /// signing in with the organisation's identity provider. Saved where
+    /// --cert points; restart the node afterwards.
+    Enroll {
+        #[command(flatten)]
+        links: LinkArgs,
+        #[command(flatten)]
+        args: enroll::Args,
+    },
+    /// Node certificates: the organisation's word that a key is a node of
+    /// one of its people or teams (`--trust-source idp`).
+    Cert {
+        #[command(subcommand)]
+        command: cert::Command,
     },
     /// Checks an A2A Agent Card: whether it is signed, by which node, and
     /// whether that node is in the trust list. Takes the card's URL, a
@@ -414,6 +473,32 @@ async fn main() -> Result<()> {
                 serde_json::from_str(&s).context("the request is not a gate request")?;
             println!("{}", noosphere_client::gate::handle(&project, &ask).await);
             return Ok(());
+        }
+        Command::Enroll { links, args } => {
+            let key_path = links.key_path();
+            let key = NodeKey::load_or_create(&key_path)
+                .with_context(|| format!("reading {}", key_path.display()))?;
+            let cert_path = links.cert_path();
+            let cert = enroll::run(
+                args,
+                enroll::Enrollee {
+                    key: &key,
+                    node: links.node_name(),
+                    org_ca: links.org_ca_path(),
+                    cert_path: cert_path.clone(),
+                    refresh_path: key_path.with_extension("refresh-token"),
+                },
+            )
+            .await?;
+            eprintln!("Saved the certificate in {}.", cert_path.display());
+            println!("{}", cert::describe(&cert, &links.org_ca_path()));
+            eprintln!(
+                "Run the node with --trust-source idp (restart it if it runs) to link with it."
+            );
+            return Ok(());
+        }
+        Command::Cert { command } => {
+            return cert::run(command, config_dir().join("org-ca"));
         }
         Command::Card { source, trust } => {
             let card = read_card(source).await?;
@@ -686,6 +771,8 @@ async fn main() -> Result<()> {
         | Command::Console { .. }
         | Command::Card { .. }
         | Command::Identity { .. }
+        | Command::Cert { .. }
+        | Command::Enroll { .. }
         | Command::Upgrade(_)
         | Command::Hook { .. }
         | Command::Ambassador
@@ -698,6 +785,47 @@ async fn main() -> Result<()> {
         | Command::Gate => unreachable!(),
     }
     Ok(())
+}
+
+/// This node's certificate, checked: it must be for this node's key and
+/// name, and signed by the organisation. Without one the node runs, but
+/// only nodes that list it in a trust list link to it.
+fn own_certificate(
+    links: &LinkArgs,
+    key: &NodeKey,
+    source: &noosphere_node::cert::CertTrust,
+) -> Result<Option<noosphere_node::cert::NodeCert>> {
+    let path = links.cert_path();
+    if !path.exists() {
+        tracing::warn!(
+            cert = %path.display(),
+            "this node has no certificate: `noosphere enroll` gets one; until then only nodes that list it in a trust list link to it"
+        );
+        return Ok(None);
+    }
+    let cert = noosphere_node::cert::read_cert(&path).map_err(anyhow::Error::msg)?;
+    if cert.key != key.public() {
+        bail!(
+            "{} is for another key; this node's key is {}",
+            path.display(),
+            key.public()
+        );
+    }
+    if cert.node != links.node_name() {
+        bail!(
+            "{} is for node {}, but this node is called {}",
+            path.display(),
+            cert.node,
+            links.node_name()
+        );
+    }
+    match source.take_certificate(&cert) {
+        noosphere_node::cert::CertOutcome::Refused(e) => {
+            tracing::warn!(cert = %path.display(), error = %e, "this node's certificate is not valid: `noosphere enroll` gets a new one");
+            Ok(None)
+        }
+        _ => Ok(Some(cert)),
+    }
 }
 
 /// Reads an A2A card from a URL, a site, or a file.
@@ -860,30 +988,64 @@ async fn run_node(
         let key_path = links.key_path();
         let key = NodeKey::load_or_create(&key_path)
             .with_context(|| format!("reading {}", key_path.display()))?;
-        let trust_path = links
-            .trust
-            .clone()
-            .unwrap_or_else(|| config_dir().join("trusted-nodes"));
-        let trust = TrustFile::open(&trust_path).map_err(anyhow::Error::msg)?;
-        if trust.is_empty() {
-            bail!("{} lists no trusted nodes", trust_path.display());
-        }
+        let trust_path = links.trust_path();
+        let mut own_cert = None;
+        let trust: std::sync::Arc<dyn IdentitySource> = match links.trust_source {
+            TrustSource::File => {
+                let trust = TrustFile::open(&trust_path).map_err(anyhow::Error::msg)?;
+                if trust.is_empty() {
+                    bail!("{} lists no trusted nodes", trust_path.display());
+                }
+                std::sync::Arc::new(trust)
+            }
+            TrustSource::Idp => {
+                let overrides = if trust_path.exists() {
+                    Some(TrustFile::open(&trust_path).map_err(anyhow::Error::msg)?)
+                } else {
+                    None
+                };
+                let source = noosphere_node::cert::CertTrust::open(
+                    &links.org_ca_path(),
+                    Some(key_path.with_extension("certs.jsonl")),
+                    overrides,
+                )
+                .map_err(anyhow::Error::msg)?;
+                own_cert = own_certificate(&links, &key, &source)?;
+                std::sync::Arc::new(source)
+            }
+        };
         tracing::info!(key = %key.public(), trust = %trust.describe(), "identity");
         let marked = trust
             .by_name(&links.node_name())
             .is_some_and(|(_, id)| id.org);
         if links.hub && !marked {
             tracing::warn!(
-                "{} is not marked `org` in {}; other nodes will not give it what is addressed to others' participants",
+                "{} is not marked `org` in its trust list or certificate; other nodes will not give it what is addressed to others' participants",
                 links.node_name(),
-                trust_path.display()
             );
+        }
+        if let Some(cert) = &own_cert {
+            // Other nodes name this node's participants after its
+            // certificate, so it does too.
+            let person = noosphere_node::cert::identity_of(cert).person;
+            if links.person.as_ref().is_some_and(|p| p != &person) {
+                tracing::warn!(%person, "--person differs from the certificate; using the certificate's");
+            }
+            builder = builder.person(person);
         }
         // Next to the key: how far this node got in each linked node's log.
         let cursors = key_path.with_extension("cursors.json");
+        if let Some(path) = &links.enroll {
+            let enroller = enroll::OidcEnroller::from_file(path)?;
+            if !links.hub {
+                tracing::warn!("--enroll without --hub: people usually enroll with their org node");
+            }
+            builder = builder.enroller(std::sync::Arc::new(enroller));
+        }
         builder = builder
             .key(key)
-            .trust(std::sync::Arc::new(trust))
+            .trust(trust)
+            .own_cert(own_cert)
             .own_key_changes(noosphere_node::identity::read_key_changes(
                 &links.key_changes_path(),
             ))
