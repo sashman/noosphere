@@ -17,8 +17,13 @@ pub struct ProjectConfig {
     /// Human-readable name; defaults to the participant id.
     #[serde(default)]
     pub name: Option<String>,
+    /// What this project works on, in a sentence. With the `purpose-from:
+    /// agent` setting, the starting point for the one an agent keeps.
     #[serde(default)]
     pub purpose: Option<String>,
+    /// The folder holding `.noosphere.json`, when it was read from one.
+    #[serde(skip)]
+    pub dir: Option<PathBuf>,
     /// The repository this project is, as others would name it.
     #[serde(default)]
     pub repo: Option<String>,
@@ -221,10 +226,12 @@ impl ProjectConfig {
             path: path.to_owned(),
             source,
         })?;
-        serde_json::from_str(&text).map_err(|source| ProjectError::Parse {
+        let mut cfg: Self = serde_json::from_str(&text).map_err(|source| ProjectError::Parse {
             path: path.to_owned(),
             source,
-        })
+        })?;
+        cfg.dir = path.parent().map(Path::to_path_buf);
+        Ok(cfg)
     }
 
     /// Searches `start` and its ancestors for the project file.

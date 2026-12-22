@@ -117,6 +117,36 @@ overlap, an incompatibility, something to reuse) or answers the peer's
 question. Anything else goes only into the note. Replies go only to the
 sender, are capped in length, and are copied to the factory's people.
 
+## A purpose that keeps up
+
+A project's `purpose` in `.noosphere.json` is what other machines' relevance
+checks match against, and a project's work moves on while the sentence
+stays. With `"purpose-from": "agent"` in its settings (or in the user or
+org layer, for every project), an agent keeps it instead:
+
+- **Who works it out:** a headless run with the ambassador's engine and
+  model, reading the project the way a judgement does (only what the
+  [read rules](#what-an-ambassador-may-read) show), given the purpose as
+  written and the latest commit subjects. It answers with one sentence of at
+  most 240 characters: what the project owns and what it is changing now.
+- **When:** the running ambassador checks each hour, and works it out again
+  once it is older than `purpose-refresh-hours` (24) and the project has new
+  commits; outside git, by age alone. Then it joins again, so the new
+  purpose is in force at once. Without an ambassador, run
+  `noosphere purpose --refresh`, from a scheduled job or a git hook.
+- **Where it is kept:** `.noosphere/purpose.json` in the project. Every
+  join (the session's hooks, the ambassador, adapters) presents it while
+  `purpose-from` is `agent`; set it back to `file` and the written purpose
+  is in force again.
+
+`noosphere purpose` shows the purpose in force, where it came from and how
+old it is. The ambassador prints each new one.
+
+It leaves the machine like the written one does, so its rules tell it to
+leave out secrets, people's names and customers.
+<strong class="st">Limit.</strong> A hosted factory's adapter does not
+keep a purpose: it has no project folder to read.
+
 ## Cost
 
 Measured on the demo: about 7 to 8 seconds and 3 to 4 US cents per message

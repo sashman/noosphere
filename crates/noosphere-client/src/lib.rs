@@ -14,6 +14,7 @@ pub mod linear;
 pub mod observe;
 pub mod openrig;
 pub mod project;
+pub mod purpose;
 pub mod queue;
 pub mod readable;
 pub mod topics;
@@ -189,8 +190,26 @@ impl Connection {
         let _ = tokio::time::timeout(REPORT_WITHIN, self.call(req)).await;
     }
 
-    /// Joins, or refreshes presence and settings if already joined.
+    /// Joins, or refreshes presence and settings if already joined. With
+    /// `purpose-from: agent` in force (the org layer can set it, so only the
+    /// node knows), it joins again with the purpose an agent worked out, if
+    /// there is one yet.
     pub async fn join(&mut self, project: &ProjectConfig) -> Result<Resolved, ClientError> {
+        let resolved = self.join_with(project, project.purpose.clone()).await?;
+        if resolved.config.purpose_from == noosphere_core::PurposeFrom::Agent
+            && let Some(kept) = project.dir.as_deref().and_then(purpose::Kept::load)
+            && Some(&kept.purpose) != project.purpose.as_ref()
+        {
+            return self.join_with(project, Some(kept.purpose)).await;
+        }
+        Ok(resolved)
+    }
+
+    async fn join_with(
+        &mut self,
+        project: &ProjectConfig,
+        purpose: Option<String>,
+    ) -> Result<Resolved, ClientError> {
         let mut layers = Layers::new();
         if let Some(user) = project::user_layer() {
             layers.set(Layer::User, user);
@@ -201,7 +220,7 @@ impl Connection {
                 participant: self.me.clone(),
                 presence: Presence {
                     name: project.display_name(),
-                    purpose: project.purpose.clone(),
+                    purpose,
                     repos: project.repo.iter().cloned().collect(),
                     uses: project.uses.clone(),
                     owner: project.owner.clone(),

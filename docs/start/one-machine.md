@@ -35,7 +35,10 @@ EOF
 ```
 
 The `purpose` and `repo` are how the node decides whether one project's work
-concerns another. Every key is in [Configuration](../reference/config.md).
+concerns another. A project's work moves on; to have an agent keep its
+purpose up to date instead, set `"purpose-from": "agent"` in its settings
+([A purpose that keeps up](../guides/nodes/ambassador.md#a-purpose-that-keeps-up)).
+Every key is in [Configuration](../reference/config.md).
 
 ## 3. Join
 

@@ -418,6 +418,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Shows this project's purpose and where it comes from. With
+    /// `purpose-from: agent`, `--refresh` works it out again now with a
+    /// headless run (the ambassador's engine, reading what the read rules
+    /// show), keeps it, and joins with it; the ambassador does this by
+    /// itself as the project changes.
+    Purpose {
+        /// Work it out again now, even if it is fresh.
+        #[arg(long)]
+        refresh: bool,
+    },
     /// Answers the mesh for this project in the background: judges each
     /// intent and ask with a headless Claude Code run, replies, and leaves
     /// notes for the human's session. Runs until stopped.
@@ -568,6 +578,7 @@ async fn main() -> Result<()> {
             return console::run(cli.socket(), *port, *open, sign_in.clone()).await;
         }
         Command::Ambassador => return run_ambassador(&cli).await,
+        Command::Purpose { refresh } => return run_purpose(&cli, *refresh).await,
         Command::Rig => {
             let (file, project) = cli.project_found()?;
             return rig::run(file, project).await;
@@ -894,6 +905,7 @@ async fn main() -> Result<()> {
         | Command::Upgrade(_)
         | Command::Hook { .. }
         | Command::Ambassador
+        | Command::Purpose { .. }
         | Command::Rig
         | Command::Beads
         | Command::Github
@@ -1034,6 +1046,67 @@ fn stopped() -> Result<impl Future<Output = ()>> {
             _ = hup.recv() => {}
         }
     })
+}
+
+async fn run_purpose(cli: &Cli, refresh: bool) -> Result<()> {
+    let dir = match &cli.project {
+        Some(p) => p.clone(),
+        None => std::env::current_dir()?,
+    };
+    let (path, mut project) = ProjectConfig::find(&dir)?;
+    if let Some(s) = &cli.socket {
+        project.socket = Some(s.clone());
+    }
+    let root = ambassador::project_root(&path);
+    let mut conn = Connection::open(&project).await?;
+    let resolved = conn.join(&project).await?;
+    let config = &resolved.config;
+    let kept = noosphere_client::purpose::Kept::load(&root);
+    let agent = config.purpose_from == noosphere_core::PurposeFrom::Agent;
+    if refresh {
+        if !agent {
+            bail!(
+                "purpose-from is `file`: the purpose is the one in {}. Set \"purpose-from\": \"agent\" in its settings to have an agent keep it",
+                path.display()
+            );
+        }
+        let judge = ambassador::AgentJudge::new(project.ambassador.clone(), root.clone());
+        ambassador::Judge::take_settings(&judge, config);
+        eprintln!(
+            "working out the purpose with `{}`…",
+            project.ambassador.command()
+        );
+        if let Some(k) = judge
+            .refresh_purpose(&project, config.purpose_refresh_hours, true)
+            .await?
+        {
+            conn.join(&project).await?;
+            println!(
+                "{}\n(worked out now; kept in {})",
+                k.purpose,
+                noosphere_client::purpose::path(&root).display()
+            );
+        }
+        return Ok(());
+    }
+    match (agent, kept) {
+        (true, Some(k)) => println!(
+            "{}\n(from an agent, {}; refreshed when older than {} h and the project has changed)",
+            k.purpose,
+            ago(k.at_ms),
+            config.purpose_refresh_hours
+        ),
+        (true, None) => println!(
+            "{}\n(purpose-from is `agent`, but no agent has worked it out yet: run `noosphere purpose --refresh`, or start `noosphere ambassador`)",
+            project.purpose.as_deref().unwrap_or("(none)")
+        ),
+        (false, _) => println!(
+            "{}\n(from {})",
+            project.purpose.as_deref().unwrap_or("(none)"),
+            path.display()
+        ),
+    }
+    Ok(())
 }
 
 async fn run_ambassador(cli: &Cli) -> Result<()> {

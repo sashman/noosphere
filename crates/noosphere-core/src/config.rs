@@ -86,6 +86,19 @@ pub enum WokenTurn {
     Full,
 }
 
+/// Where a participant's purpose, the sentence others' relevance checks
+/// match against, comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PurposeFrom {
+    /// `purpose` in `.noosphere.json`, as written.
+    File,
+    /// A headless agent run that reads the project and its recent commits,
+    /// kept fresh as the project changes; `purpose` in the file is its
+    /// starting point, and stands until the first run.
+    Agent,
+}
+
 /// How much of a participant's plans leaves its machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -120,6 +133,8 @@ pub struct PartialConfig {
     pub share_plans: Option<SharePlans>,
     pub read_ignore: Option<Vec<String>>,
     pub read_gitignore: Option<bool>,
+    pub purpose_from: Option<PurposeFrom>,
+    pub purpose_refresh_hours: Option<u32>,
 }
 
 /// Fully resolved settings, with nothing left unset.
@@ -158,6 +173,11 @@ pub struct Config {
     pub read_ignore: Vec<String>,
     /// Whether those runs also skip what git ignores.
     pub read_gitignore: bool,
+    /// Where the participant's purpose comes from.
+    pub purpose_from: PurposeFrom,
+    /// With `purpose_from: agent`, how old the purpose may get before it is
+    /// worked out again, if the project has changed since.
+    pub purpose_refresh_hours: u32,
 }
 
 impl Default for Config {
@@ -183,6 +203,8 @@ impl Default for Config {
             share_plans: SharePlans::OnMatch,
             read_ignore: Vec::new(),
             read_gitignore: true,
+            purpose_from: PurposeFrom::File,
+            purpose_refresh_hours: 24,
         }
     }
 }
@@ -198,6 +220,8 @@ pub enum ConfigError {
         "{layer:?} layer: read-ignore pattern {pattern:?} shows a path; settings only hide, so put it in the project's .noosphereignore"
     )]
     ReadIgnoreShows { layer: Layer, pattern: String },
+    #[error("{layer:?} layer: purpose-refresh-hours must be at least 1")]
+    PurposeRefreshZero { layer: Layer },
 }
 
 /// Longest wait window accepted. Claude Code hooks time out after 600 s by
@@ -264,6 +288,9 @@ impl Layers {
                     layer: *layer,
                     pattern: bad.clone(),
                 });
+            }
+            if p.purpose_refresh_hours == Some(0) {
+                return Err(ConfigError::PurposeRefreshZero { layer: *layer });
             }
             if let Some(w) = p.wait_window_secs
                 && w > MAX_WAIT_WINDOW_SECS
@@ -333,6 +360,8 @@ impl Layers {
         pick!(relevance_threshold, "relevance-threshold");
         pick_opt!(relevance_hourly_budget, "relevance-hourly-budget");
         pick!(read_gitignore, "read-gitignore");
+        pick!(purpose_from, "purpose-from");
+        pick!(purpose_refresh_hours, "purpose-refresh-hours");
         // Every layer's patterns, the org's first: a layer adds to what is
         // hidden. The origin is the most specific layer that added any.
         let mut ignore_origin = Layer::Default;
@@ -406,7 +435,7 @@ mod tests {
         assert_eq!(r.config.session_sends, SessionSends::Ask);
         assert_eq!(r.config.woken_turn, WokenTurn::ReportOnly);
         assert_eq!(r.config.share_plans, SharePlans::OnMatch);
-        assert_eq!(r.origins.len(), 15, "every setting has an origin");
+        assert_eq!(r.origins.len(), 17, "every setting has an origin");
     }
 
     #[test]

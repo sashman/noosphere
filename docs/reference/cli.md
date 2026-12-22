@@ -40,6 +40,7 @@ Commands:
 - [`join`](#noosphere-join): Joins the mesh as this project's participant and shows the settings in force, with the layer each came from
 - [`intent`](#noosphere-intent): Publishes an intent as this project's participant
 - [`inbox`](#noosphere-inbox): Collects messages held for this project's participant
+- [`purpose`](#noosphere-purpose): Shows this project's purpose and where it comes from. With `purpose-from: agent`, `--refresh` works it out again now with a headless run (the ambassador's engine, reading what the read rules show), keeps it, and joins with it; the ambassador does this by itself as the project changes
 - [`ambassador`](#noosphere-ambassador): Answers the mesh for this project in the background: judges each intent and ask with a headless Claude Code run, replies, and leaves notes for the human's session. Runs until stopped
 - [`rig`](#noosphere-rig): Speaks for an OpenRig rig: raises new work and mesh messages with the rig's ambassador seat as work items, and holds new work while the seat asks the mesh. Needs an "openrig" section in .noosphere.json. Runs until stopped
 - [`beads`](#noosphere-beads): Speaks for a project whose work is kept in Beads: polls `bd` for new issues, raises each new piece of work with the ambassador as an issue assigned to it, and holds the work on it. Needs a "beads" section in .noosphere.json. Runs until stopped
@@ -342,6 +343,16 @@ noosphere inbox [OPTIONS]
 - `--wait <WAIT>`: Seconds to wait for something to arrive. Default `0`.
 - `--reply-to <REPLY_TO>`: Only replies to this message.
 - `--json`
+
+## `noosphere purpose`
+
+Shows this project's purpose and where it comes from. With `purpose-from: agent`, `--refresh` works it out again now with a headless run (the ambassador's engine, reading what the read rules show), keeps it, and joins with it; the ambassador does this by itself as the project changes.
+
+```text
+noosphere purpose [OPTIONS]
+```
+
+- `--refresh`: Work it out again now, even if it is fresh.
 
 ## `noosphere ambassador`
 

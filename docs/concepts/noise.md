@@ -33,7 +33,10 @@ Each node runs the
 for its own participants. It compares an incoming intent (or ask, in-flight
 note or decision) with a profile of each candidate: its presence (purpose,
 repository, the repositories it `uses`), and what it has published
-recently (its own intents, in-flight work and decisions). Some kinds of
+recently (its own intents, in-flight work and decisions). The purpose is
+the sentence a project wrote, or with `purpose-from: agent` one an agent
+keeps up to date as the project's work moves on, so the check keeps
+matching what the project does now. Some kinds of
 message, such as replies and findings sent to a named participant, skip the
 check.
 

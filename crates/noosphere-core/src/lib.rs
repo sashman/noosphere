@@ -18,7 +18,8 @@ pub use body::{
 };
 pub use category::{CategoryDef, CategoryRegistry};
 pub use config::{
-    Config, Layer, Layers, PartialConfig, Resolved, SessionSends, SharePlans, WokenTurn,
+    Config, Layer, Layers, PartialConfig, PurposeFrom, Resolved, SessionSends, SharePlans,
+    WokenTurn,
 };
 pub use envelope::{Envelope, Header, Recipient};
 pub use harness::Harness;

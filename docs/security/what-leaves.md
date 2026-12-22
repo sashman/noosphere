@@ -23,7 +23,8 @@ participants sees them:
 - **An ask**, in full.
 - **In-flight work and decisions**, in full.
 - **Who is on the node.** Each participating project's name, its purpose
-  if given, the repositories it works in and `uses`, its owner if given,
+  if given (with `purpose-from: agent`, the sentence an agent wrote from
+  what the read rules show of the project and its commit subjects), the repositories it works in and `uses`, its owner if given,
   its harness and what that can do, when it joined, how many messages wait
   for it, and whether a headless ambassador is answering for it.
 

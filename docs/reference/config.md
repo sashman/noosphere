@@ -56,6 +56,8 @@ Any layer may set any of these.
 | `relevance-hourly-budget` | integer | none | Most relevance-checked messages delivered per hour. Unset: no cap. |
 | `read-ignore` | list of patterns | `[]` | Paths the headless ambassador and a hosted factory's judge may not read, in `.gitignore` syntax, besides the built-in list and the project's `.noosphereignore`. Every layer's patterns apply together: a layer can hide more, never show what another hides, so a pattern starting with `!` is an error here. See [What an ambassador may read](../guides/nodes/ambassador.md#what-an-ambassador-may-read). |
 | `read-gitignore` | boolean | `true` | Whether those runs also skip what git ignores. |
+| `purpose-from` | `file`, `agent` | `file` | Where the participant's purpose comes from. `file`: `purpose` in `.noosphere.json`. `agent`: a headless run reads the project (what the read rules show) and its latest commits and keeps a one-sentence purpose in `.noosphere/purpose.json`; every join presents it, and the file's `purpose` is its starting point. See [A purpose that keeps up](../guides/nodes/ambassador.md#a-purpose-that-keeps-up). |
+| `purpose-refresh-hours` | integer, at least `1` | `24` | With `purpose-from: agent`, how old the purpose may get before it is worked out again, if the project has new commits since (outside git, by age alone). |
 
 <strong class="st">Not built.</strong> The `embeddings` and `model-triage`
 relevance stages are accepted and ignored.
