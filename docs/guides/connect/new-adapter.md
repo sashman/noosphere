@@ -49,6 +49,7 @@ hook can only be written in that language, as the gate shims are.
 |---|---|
 | `system()` | A short name that namespaces events and refs: `acme-jobs`. |
 | `ready()` | For a polled queue: events since the last call. Leave empty if you have a feed. |
+| `handled(event)` | Optional, for a polled queue: the driver dealt with an event from `ready()`. Mark it seen here, not in `ready()`, so an event whose announce failed comes again. |
 | `read(event)` | Turn one native event into `Seen::Work(WorkEvent)`, `Seen::Inside` (a step inside known work), `Seen::Released` (someone released a hold), or `Seen::Nothing`. |
 | `announce(work, on_new)` | Ask whoever speaks for the factory to tell the mesh. Return a handle; closing it releases held work. |
 | `hold(work, handle)` | Park the work with the factory's own block until the handle closes. |

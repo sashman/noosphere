@@ -1,0 +1,11 @@
+# Keeps the actions the workflows use, pinned to commit SHAs, up to date:
+# each bump changes the SHA and the tag in its trailing comment together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

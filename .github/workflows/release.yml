@@ -36,7 +36,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
     steps: &build-steps
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tag matches the crate version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -69,7 +69,7 @@ jobs:
         run: |
           "dist/noosphere-$TARGET/noosphere" --version
           "dist/noosphere-$TARGET/noosphere-mcp" --version
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: noosphere-${{ matrix.target }}
           path: dist/noosphere-${{ matrix.target }}.tar.gz
@@ -98,8 +98,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: noosphere-*-linux-*
           path: dist
@@ -110,16 +110,17 @@ jobs:
           (cd dist && sha256sum *.tar.gz install.sh > SHA256SUMS && cat SHA256SUMS)
       - name: Keep the dry run
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dry-run
           path: dist/
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           subject-path: |
             dist/*.tar.gz
             dist/install.sh
+            dist/SHA256SUMS
       - name: Create the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -131,7 +132,8 @@ jobs:
             --title "$GITHUB_REF_NAME" $pre
 
   # The macOS archives, added to the release made from the Linux ones:
-  # attested, uploaded, and SHA256SUMS written again to cover them.
+  # attested, uploaded, and SHA256SUMS written again (and attested again)
+  # to cover them.
   release-macos:
     needs: [release, build-macos]
     if: startsWith(github.ref, 'refs/tags/v')
@@ -141,8 +143,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: noosphere-*
           path: dist
@@ -151,9 +153,11 @@ jobs:
         run: |
           cp install.sh dist/
           (cd dist && sha256sum *.tar.gz install.sh > SHA256SUMS && cat SHA256SUMS)
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*-apple-darwin.tar.gz
+          subject-path: |
+            dist/*-apple-darwin.tar.gz
+            dist/SHA256SUMS
       - name: Add them to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -173,8 +177,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: noosphere-*-unknown-linux-musl
           path: dist
@@ -189,7 +193,7 @@ jobs:
           done
           ls -l bin/*
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -198,15 +202,15 @@ jobs:
             type=sha,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
           flavor: |
             latest=auto
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/container/Dockerfile
@@ -216,21 +220,22 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           sbom: true
           provenance: mode=max
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: startsWith(github.ref, 'refs/tags/v')
       - name: Sign the image
         if: startsWith(github.ref, 'refs/tags/v')
         run: cosign sign --yes "ghcr.io/${{ github.repository }}@${{ steps.push.outputs.digest }}"
 
   # The Helm chart, pushed to ghcr.io as an OCI chart once its image is
-  # there; then the same chart, packaged and rendered into one file for
-  # `kubectl apply`, attached to the release.
+  # there, then attested and signed by digest as the image is; then the
+  # same chart, packaged and rendered into one file for `kubectl apply`,
+  # attached to the release.
   chart:
     needs: image
     if: startsWith(github.ref, 'refs/tags/v')
@@ -238,26 +243,56 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - name: Chart version matches the tag
         run: |
           v=$(sed -n 's/^version: //p' deploy/helm/noosphere/Chart.yaml)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "chart version $v does not match $GITHUB_REF_NAME" >&2; exit 1; }
       - name: Push the chart
+        id: push
         run: |
           echo "${{ github.token }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm package deploy/helm/noosphere -d dist
           # ghcr sometimes answers the push's final tag step with "not found"
           # for the manifest it has just taken; pushing again succeeds.
           for try in 1 2 3; do
-            helm push dist/noosphere-*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts" && exit 0
+            if out=$(helm push dist/noosphere-*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts" 2>&1); then
+              echo "$out"
+              # "Pushed: ghcr.io/<owner>/charts/noosphere:<version>" and "Digest: sha256:…"
+              ref=$(echo "$out" | sed -n 's/^Pushed: //p')
+              digest=$(echo "$out" | sed -n 's/^Digest: //p')
+              [ -n "$ref" ] && [ -n "$digest" ] || { echo "helm push did not say what it pushed" >&2; exit 1; }
+              echo "name=${ref%:*}" >> "$GITHUB_OUTPUT"
+              echo "digest=$digest" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "$out" >&2
             echo "push failed (try $try); trying again in 15 seconds" >&2
             sleep 15
           done
           exit 1
-      - uses: actions/upload-artifact@v7
+      # cosign and the attestation push read Docker's credentials, not Helm's.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/noosphere-*.tgz
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the chart
+        run: cosign sign --yes "${{ steps.push.outputs.name }}@${{ steps.push.outputs.digest }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chart
           path: dist/noosphere-*.tgz
@@ -269,18 +304,27 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: chart
           path: dist
-      - name: Attach the chart, the rendered manifests and the Compose file
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Render the manifests and copy the Compose file
         run: |
           helm template noosphere deploy/helm/noosphere -n noosphere \
             -f deploy/kubernetes/values.yaml > dist/noosphere-org-node.yaml
           cp deploy/compose/compose.yaml dist/noosphere-compose.yaml
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/noosphere-org-node.yaml
+            dist/noosphere-compose.yaml
+      - name: Attach the chart, the rendered manifests and the Compose file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh release upload "$GITHUB_REF_NAME" dist/noosphere-org-node.yaml dist/noosphere-compose.yaml dist/noosphere-*.tgz

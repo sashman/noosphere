@@ -87,7 +87,7 @@ signing key and revocations files are wherever you put them:
 | `.mcp.json`, `.claude/settings.json`, `CLAUDE.md` | the OpenRig seat setup script | The seat's MCP server, settings and rules |
 | `.noosphere/purpose.json` | the ambassador or `noosphere purpose --refresh`, with `purpose-from: agent` | The purpose an agent worked out, when, and the commit the project was at |
 | `.noosphere/<system>-state.json` | adapters (`rig`, `beads` and others) | Where the adapter got to: the last event read, work raised, holds to end |
-| `.noosphere/<system>-targets.json` | hosted adapters and the A2A endpoint | Where each announced piece of work lives, and message ids already handled |
+| `.noosphere/<system>-targets.json` | hosted adapters and the A2A endpoint | Where each announced piece of work lives, and message ids already handled. Written whole to a temporary file and renamed, mode 0600; a file that does not parse is kept as `.json.bak` and logged |
 | `.noosphere/work/`, `.noosphere/inbox/`, `.noosphere/approvals/` | the OpenRig adapter | Notes, mesh messages and approval questions for rig work items, **with message text** |
 
 The setup scripts refuse to overwrite a file that exists, and write

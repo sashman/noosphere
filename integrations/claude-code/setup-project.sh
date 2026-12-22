@@ -6,6 +6,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
 . "$here/../find-bins.sh"
+_nf_check "The project folder" "$project"
 [ -f "$project/.noosphere.json" ] || { echo "Write $project/.noosphere.json first" >&2; exit 1; }
 for f in "$project/.mcp.json" "$project/.claude/settings.json"; do
   [ -e "$f" ] && { echo "$f exists; merge by hand from $here" >&2; exit 1; }

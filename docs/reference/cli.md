@@ -255,7 +255,7 @@ noosphere upgrade [OPTIONS]
 - `--restart <RESTART>`: After installing, restart the node on this socket (`node`), or leave running processes alone (`none`) One of `node`, `none`. Default `node`.
 - `--bin-dir <BIN_DIR>`: Where to put the binaries. Defaults to the folder this program is in.
 - `--share-dir <SHARE_DIR>`: Where to put the setup scripts. Defaults to $XDG_DATA_HOME/noosphere (~/.local/share/noosphere)
-- `--from <FROM>`: The releases page to download from. Default `https://github.com/sashman/noosphere/releases`.
+- `--from <FROM>`: The releases page to download from: https, or http only on this machine (localhost) Default `https://github.com/sashman/noosphere/releases`.
 - `--check`: Only say which release is installed, which is the latest, and which the node runs.
 - `--in-container`: Upgrade even inside a container (Kubernetes, Docker, Podman), where the files are replaced when the container next starts from its image: there, change the image's tag instead.
 

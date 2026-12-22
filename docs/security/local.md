@@ -115,7 +115,9 @@ write only inside the folder you give them: `.mcp.json`,
 and `.opencode/plugins/`; and the Noosphere section appended to
 `AGENTS.md` or written to a seat's `CLAUDE.md`. They refuse to overwrite a
 file that exists, and never touch `~/.claude`, `~/.codex` or
-`~/.config/opencode`. Codex loads them only for a project you trust, and
+`~/.config/opencode`. They refuse a path with whitespace or any of
+`| & " ' \` rather than write it into config, and hook commands quote the
+binary's path. Codex loads them only for a project you trust, and
 asks you to trust each new hook.
 
 `install.sh` writes only to its two install folders

@@ -33,7 +33,10 @@ release's `SHA256SUMS` and, when `gh` is signed in, its build provenance
 checksum is always checked). It then puts `noosphere` and
 `noosphere-mcp` next to the running program (`--bin-dir` for elsewhere), each
 renamed into place so nothing running is disturbed, and the setup scripts in
-`~/.local/share/noosphere` (`--share-dir` for elsewhere).
+`~/.local/share/noosphere` (`--share-dir` for elsewhere), replacing the
+`integrations` folder there only if a Noosphere install wrote it. As with
+`install.sh`, `--from` must be https, or http on this machine, and
+redirects never leave https.
 
 A build newer than the latest release (one you built from source) is left
 alone unless you name a `--version`.

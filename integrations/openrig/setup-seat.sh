@@ -8,6 +8,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 seat=$(cd "$1" && pwd)
 . "$here/../find-bins.sh"
+_nf_check "The seat's folder" "$seat"
 grep -q '"openrig"' "$seat/.noosphere.json" 2>/dev/null || {
   echo "Write $seat/.noosphere.json first, with an \"openrig\" section (rig, seat, human)" >&2; exit 1; }
 for f in "$seat/.mcp.json" "$seat/.claude/settings.json" "$seat/CLAUDE.md"; do

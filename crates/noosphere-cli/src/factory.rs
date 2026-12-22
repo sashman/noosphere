@@ -107,7 +107,11 @@ impl<Q: WorkQueue> Factory<Q> {
             .iter()
             .find_map(|k| ev[*k].as_str())
             .unwrap_or("an event");
-        match queue::process(&self.queue, self.on_new, &known, ev).await {
+        let outcome = queue::process(&self.queue, self.on_new, &known, ev).await;
+        if outcome.is_ok() {
+            self.queue.handled(ev).await;
+        }
+        match outcome {
             Ok(Outcome::Ignored) => {}
             Ok(Outcome::Inside(why)) => self.log(format!("{why}; observed")),
             Ok(Outcome::Released { handle, why }) => {

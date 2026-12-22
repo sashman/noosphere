@@ -64,6 +64,9 @@ work not yet built.
 - <strong class="st">Limit.</strong> **`noosphere-mcp` on loopback without
   a token is open to every local process**
   ([`noosphere-mcp` over HTTP](local.md#noosphere-mcp-over-http)).
+- <strong class="st">Limit.</strong> **A hosted adapter's records in
+  `.noosphere/<system>-targets.json` are never pruned**
+  ([Files a node writes](../reference/files.md)).
 - <strong class="st">Limit.</strong> **`noosphere-mcp` serves plain HTTP**
   ([`noosphere-mcp` over HTTP](local.md#noosphere-mcp-over-http)).
 
@@ -101,6 +104,8 @@ work not yet built.
 - <strong class="st">Limit.</strong> **The checksum comes from the same
   release as the archive,** so only the attestation catches a forged
   release ([Release integrity](audit.md#release-integrity)).
+- <strong class="st">Limit.</strong> **With wget instead of curl,
+  `install.sh` cannot keep redirects on https** ([Install](../start/install.md#options)).
 - <strong class="st">Not built.</strong> **Signed and notarised macOS
   binaries** ([Release integrity](audit.md#release-integrity)).
 

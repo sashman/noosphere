@@ -332,33 +332,52 @@ impl WorkQueue for DevinQueue {
     }
 
     /// The sessions not seen before, each with its prompt. The first poll
-    /// only takes note of the sessions already there.
+    /// only takes note of the sessions already there. A session counts as
+    /// seen once the driver has [`handled`](WorkQueue::handled) it, so one
+    /// that could not be announced (the mesh was away) comes again on the
+    /// next poll; the poll's cursor stays at or before it until then.
     async fn ready(&self) -> Result<Vec<Value>, String> {
         let st = self.state.get("poll");
         let first = st.is_none();
         let newest = st.as_ref().and_then(|s| s.newest);
         let sessions = self.sessions(newest).await?;
         let mut newest_now = newest;
+        // The oldest session given out but not yet handled.
+        let mut oldest_open: Option<i64> = None;
         let mut out = Vec::new();
         for s in sessions {
             let Some(id) = s["session_id"].as_str().map(str::to_owned) else {
                 continue;
             };
-            if let Some(c) = s["created_at"].as_i64() {
+            let created = s["created_at"].as_i64();
+            if let Some(c) = created {
                 newest_now = Some(newest_now.map_or(c, |n| n.max(c)));
             }
             if self.seen.get(&id).is_some() {
                 continue;
             }
-            self.seen.put(&id, true);
             if first {
+                self.seen.put(&id, true);
                 continue;
+            }
+            if let Some(c) = created {
+                oldest_open = Some(oldest_open.map_or(c, |o| o.min(c)));
             }
             let prompt = self.prompt(&id).await;
             out.push(json!({ "id": id, "session": s, "prompt": prompt }));
         }
-        self.state.put("poll", PollState { newest: newest_now });
+        let cursor = match (newest_now, oldest_open) {
+            (Some(n), Some(o)) => Some(n.min(o)),
+            (n, _) => n,
+        };
+        self.state.put("poll", PollState { newest: cursor });
         Ok(out)
+    }
+
+    async fn handled(&self, ev: &Value) {
+        if let Some(id) = ev["id"].as_str() {
+            self.seen.put(id, true);
+        }
     }
 
     async fn read(&self, ev: &Value) -> Result<Seen, String> {
@@ -484,6 +503,59 @@ mod tests {
                 Seen::Nothing
             );
         }
+    }
+
+    /// A Devin API with one session in its organization.
+    async fn fake_devin() -> String {
+        use axum::{Json, Router, routing::get};
+        let app = Router::new()
+            .route(
+                "/organizations/org-1/sessions",
+                get(|| async {
+                    Json(json!({"items": [session(json!({}))], "has_next_page": false}))
+                }),
+            )
+            .route(
+                "/organizations/org-1/sessions/devin-abc/messages",
+                get(|| async {
+                    Json(json!({"items": [{"source": "user", "message": "Add refund webhooks."}]}))
+                }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_session_the_mesh_did_not_hear_of_comes_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = DevinConfig {
+            api: fake_devin().await,
+            org: Some("org-1".into()),
+            // Any variable that is set: the fake takes any token.
+            token_env: "PATH".into(),
+            ..Default::default()
+        };
+        // Not the first poll: the session is new.
+        Targets::load(dir.path(), "devin-state").put(
+            "poll",
+            PollState {
+                newest: Some(1_797_600_000),
+            },
+        );
+        let q = DevinQueue::new(cfg, Mesh::unreachable(), dir.path());
+        let ready = q.ready().await.unwrap();
+        assert_eq!(ready.len(), 1);
+        let known = Default::default();
+        let raised = crate::queue::process(&q, OnNewWork::Annotate, &known, &ready[0]).await;
+        assert!(raised.is_err(), "the mesh is away");
+        // Not handled: it comes again, and the cursor has not passed it.
+        let again = q.ready().await.unwrap();
+        assert_eq!(again.len(), 1);
+        assert!(q.state.get("poll").unwrap().newest <= Some(1_797_700_000));
+        q.handled(&again[0]).await;
+        assert!(q.ready().await.unwrap().is_empty());
     }
 
     #[test]
