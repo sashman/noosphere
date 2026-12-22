@@ -24,6 +24,7 @@ ENV NOOSPHERE_STATE_DIR=/var/lib/noosphere \
     NOOSPHERE_SOCKET=/var/lib/noosphere/node.sock \
     NOOSPHERE_LOG_FORMAT=json \
     NOOSPHERE_HEALTH=0.0.0.0:7478 \
+    NOOSPHERE_WAIT_FOR_LOCK=true \
     NOOSPHERE_NAME=org \
     NOOSPHERE_HUB=true \
     NOOSPHERE_LISTEN=0.0.0.0:7477 \

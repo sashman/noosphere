@@ -3,7 +3,7 @@ The org node `{{ .Values.node.name }}` ({{ .Values.node.person }}) is starting.
 
 1. Its line for trust lists (the key{{ if not .Values.key.existingSecret }}, made on first start{{ end }}):
 
-     kubectl -n {{ .Release.Namespace }} exec {{ $fullname }}-0 -c node -- noosphere identity
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ $fullname }} -c node -- noosphere identity
 
 2. Where people's nodes link to:
 
@@ -19,11 +19,20 @@ The org node `{{ .Values.node.name }}` ({{ .Values.node.person }}) is starting.
 
 3. Who is on the mesh:
 
-     kubectl -n {{ .Release.Namespace }} exec {{ $fullname }}-0 -c node -- noosphere participants
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ $fullname }} -c node -- noosphere participants
 {{- if .Values.console.enabled }}
 
 4. The console: {{ get .Values.console.settings "public-url" }}
 {{- end }}
 
-Upgrading is a new image tag: helm upgrade ... --set image.tag=<version>.
+{{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+
+The node's state is in the claim {{ $fullname }}-data, which `helm uninstall`
+keeps. Delete it by hand to remove what the org node held.
+{{- else if not .Values.persistence.enabled }}
+
+persistence.enabled is false: the node's state goes with the pod.
+{{- end }}
+
+Upgrading is a new chart version: helm upgrade ... --version <version>.
 The guide: https://sashman.github.io/noosphere/docs/guides/org/kubernetes.html

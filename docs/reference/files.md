@@ -37,6 +37,7 @@ Kubernetes Secret. The trust list's `.changes` file then goes in
 | `node-key.messages.jsonl` | `0600` | The message store: every message that passed through, **with its text**, and who collected it. A linking node only | Yes, with the node stopped; messages it held are lost, and some may be delivered again |
 | `node-key.relay-log.jsonl` | `0600` | What it passed on to other nodes, as signed messages, for catch-up (`--hold-hours`, 24). A linking node only | Yes, with the node stopped; nodes that were away miss what it held |
 | `node-key.cursors.json` | `0600` | How far it got in each linked node's log. A linking node only | Yes; it catches up from the start of each log, without duplicates |
+| `node-key.lock` | `0600`, empty | Locked while a node runs on this state, so a second node on the same key and state refuses to start (or, with `--wait-for-lock`, waits) | Yes; the lock is released when the node stops, however it stops |
 
 Files ending in `.tmp` beside these are written and renamed into place;
 one left behind by a crash can be deleted.

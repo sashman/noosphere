@@ -8,18 +8,21 @@ org node is and what the trust list holds.
 
 What you get, with the chart's defaults:
 
-- a StatefulSet of one pod running the image `ghcr.io/sashman/noosphere`
+- a Deployment of one pod running the image `ghcr.io/sashman/noosphere`
   (static binaries on distroless, as a non-root user, with a read-only root
   filesystem);
-- a 1 GiB volume for what the node keeps: the message store, journal, relay
-  log, certificates and audit journal;
+- a 1 GiB PersistentVolumeClaim, `noosphere-data`, for what the node keeps:
+  the message store, journal, relay log, certificates and audit journal. It is
+  kept when the release is uninstalled;
 - a `LoadBalancer` Service on port 7477 for links from people's nodes;
 - health checks on port 7478, JSON logs on stderr, and a NetworkPolicy.
 
 <strong class="st">Limit.</strong> One org node per mesh: the chart runs one
 replica, and running several behind one name is not built. A restart takes
 the node away for a few seconds; linked nodes link again on their own and
-catch up from its relay log.
+catch up from its relay log. Upgrades stop the old pod before starting the
+new one, and a node locks its state while it runs, so a pod started early
+waits for the old one rather than run beside it.
 
 ## 1. Make the key and the trust list
 
@@ -81,7 +84,9 @@ The ones most often changed:
 | `node.orgSettings` | none | The organisation layer of settings ([Configuration](../../reference/config.md)), as an object. |
 | `links.service.type` | `LoadBalancer` | `NodePort` or `ClusterIP` if something else carries the port. |
 | `links.service.loadBalancerSourceRanges` | none | The CIDRs that may open links, where the platform supports it. |
-| `persistence.size` | `1Gi` | The volume. |
+| `persistence.size`, `persistence.storageClass` | `1Gi`, the cluster's default | The claim the chart makes. |
+| `persistence.existingClaim` | none | A claim you made, such as one restored from a snapshot; the chart then makes none. |
+| `persistence.enabled` | `true` | `false` keeps the state in an `emptyDir`, gone with the pod. For trials only. |
 | `node.logFormat` | `json` | `text` for people reading `kubectl logs`. |
 
 Links are encrypted TCP (Noise), authenticated by key, not HTTP: give them a
@@ -93,7 +98,7 @@ platform's internal-load-balancer annotation in
 ## 3. Check it
 
 ```sh
-kubectl -n noosphere exec noosphere-0 -c node -- noosphere identity
+kubectl -n noosphere exec deploy/noosphere -c node -- noosphere identity
 kubectl -n noosphere get service noosphere-links
 ```
 
@@ -107,8 +112,8 @@ noosphere node --name laptop --person alice --peer org.example.com:7477
 and back in the cluster:
 
 ```sh
-kubectl -n noosphere exec noosphere-0 -c node -- noosphere participants
-kubectl -n noosphere logs noosphere-0 -c node
+kubectl -n noosphere exec deploy/noosphere -c node -- noosphere participants
+kubectl -n noosphere logs deploy/noosphere -c node
 ```
 
 Every `noosphere` command run with `kubectl exec` talks to the node in that
@@ -220,6 +225,11 @@ The pod restarts on the new image with its volume; linked nodes link again
 and catch up. Mixed releases from 0.2 link, so people's nodes need not move
 at the same time. `noosphere upgrade` refuses to run in a container, since the
 next restart would bring back the image's files.
+
+To remove it, `helm uninstall noosphere -n noosphere`. The claim
+`noosphere-data` stays, with the message store and audit journal on it, so
+installing again picks up where the node left off; delete the claim
+(`kubectl -n noosphere delete pvc noosphere-data`) to remove them too.
 
 ## 7. Check before you go wider
 

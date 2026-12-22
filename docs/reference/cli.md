@@ -61,6 +61,7 @@ noosphere node [OPTIONS]
 - `--org <ORG>`: JSON file with the organisation layer of settings. Also `$NOOSPHERE_ORG`.
 - `--health <HEALTH>`: Serve health checks over HTTP on this address, as host:port: `/livez` answers while the process runs, `/readyz` once the node listens. For Kubernetes probes. Off unless given. Also `$NOOSPHERE_HEALTH`.
 - `--log-format <LOG_FORMAT>`: How the node logs, to stderr: `text`, or `json` (one object a line) for a log collector. One of `text`, `json`. Default `text`. Also `$NOOSPHERE_LOG_FORMAT`.
+- `--wait-for-lock`: When another node already runs on this key's state, wait for it to stop instead of refusing to start. For a container platform that may start the new copy before the old one has stopped. Also `$NOOSPHERE_WAIT_FOR_LOCK`.
 - `--name <NAME>`: This node's name among linked nodes. Defaults to the host name. Also `$NOOSPHERE_NAME`.
 - `--listen <LISTEN>`: Where to listen for links from other nodes, as host:port. Use an address only trusted machines reach, such as a Tailscale address. Also `$NOOSPHERE_LISTEN`.
 - `--advertise <ADVERTISE>`: Where other nodes can reach the link listener, if not --listen. Shown in their logs and journals; they do not dial it. Also `$NOOSPHERE_ADVERTISE`.

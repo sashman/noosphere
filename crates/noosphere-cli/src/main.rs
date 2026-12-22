@@ -198,6 +198,7 @@ struct NodeRun<'a> {
     org: Option<&'a std::path::Path>,
     health: Option<&'a str>,
     log_format: LogFormat,
+    wait_for_lock: bool,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,6 +295,11 @@ enum Command {
         /// line) for a log collector.
         #[arg(long, value_enum, default_value = "text", env = "NOOSPHERE_LOG_FORMAT")]
         log_format: LogFormat,
+        /// When another node already runs on this key's state, wait for it
+        /// to stop instead of refusing to start. For a container platform
+        /// that may start the new copy before the old one has stopped.
+        #[arg(long, env = "NOOSPHERE_WAIT_FOR_LOCK")]
+        wait_for_lock: bool,
         #[command(flatten)]
         links: LinkArgs,
         #[command(flatten)]
@@ -536,6 +542,7 @@ async fn main() -> Result<()> {
             org,
             health,
             log_format,
+            wait_for_lock,
             links,
             journal,
         } => {
@@ -545,6 +552,7 @@ async fn main() -> Result<()> {
                     org: org.as_deref(),
                     health: health.as_deref(),
                     log_format: *log_format,
+                    wait_for_lock: *wait_for_lock,
                 },
                 links.clone(),
                 journal.clone(),
@@ -1063,6 +1071,39 @@ async fn run_ambassador(cli: &Cli) -> Result<()> {
     }
 }
 
+/// Takes the state folder's lock, so two nodes never write the same files;
+/// waits for it, logging now and then, if asked to.
+async fn lock_state(
+    path: &std::path::Path,
+    wait: bool,
+) -> Result<noosphere_transport::lock::StateLock> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
+    let mut waited = 0u64;
+    loop {
+        if let Some(lock) = noosphere_transport::lock::try_lock(path)
+            .with_context(|| format!("locking {}", path.display()))?
+        {
+            if waited > 0 {
+                tracing::info!(waited_secs = waited, "the other node stopped; starting");
+            }
+            return Ok(lock);
+        }
+        if !wait {
+            bail!(
+                "another node is running on this key's state ({} is locked); stop it first, or pass --wait-for-lock",
+                path.display()
+            );
+        }
+        if waited.is_multiple_of(10) {
+            tracing::info!(lock = %path.display(), "another node is running on this key's state; waiting for it to stop");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        waited += 1;
+    }
+}
+
 async fn run_node(
     socket: PathBuf,
     run: NodeRun<'_>,
@@ -1088,6 +1129,7 @@ async fn run_node(
     if let Some(dir) = &links.state_dir {
         std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
     }
+    let _lock = lock_state(&links.state_path("lock"), run.wait_for_lock).await?;
     // Read now: once `noosphere upgrade` replaces the file, this process's
     // own path names the old one, which is gone.
     let program = std::env::current_exe().context("finding this program's path")?;
@@ -1408,6 +1450,27 @@ mod tests {
                 arg.get_long().unwrap()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_second_node_on_one_state_refuses_or_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node-key.lock");
+        let first = lock_state(&path, false).await.unwrap();
+        let err = lock_state(&path, false).await.unwrap_err().to_string();
+        assert!(err.contains("another node is running"), "{err}");
+        let waiting = tokio::spawn({
+            let path = path.clone();
+            async move { lock_state(&path, true).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        assert!(!waiting.is_finished(), "it waits while the first runs");
+        drop(first);
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("it starts once the first stops")
+            .unwrap()
+            .unwrap();
     }
 
     #[test]

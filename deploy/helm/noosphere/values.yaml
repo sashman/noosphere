@@ -124,11 +124,18 @@ ingress:
 
 persistence:
   # The volume for the node's key (if made here), message store, journal,
-  # relay log, certificates and audit journal.
+  # relay log, certificates and audit journal: a PersistentVolumeClaim named
+  # <release>-noosphere-data, kept on `helm uninstall`.
+  enabled: true
+  # Use a claim you made instead, such as one restored from a snapshot. The
+  # chart then makes none.
+  existingClaim: ""
   size: 1Gi
   storageClass: ""
   accessModes: [ReadWriteOnce]
-  existingClaim: ""
+  annotations: {}
+  # enabled: false puts the state in an emptyDir: gone when the pod goes,
+  # with the node's key if it made it. For trials only.
 
 networkPolicy:
   enabled: true

@@ -14,21 +14,22 @@
 {{- $trustCm := .Values.trustExistingConfigMap | default $fullname }}
 {{- $hasTrust := or .Values.trust .Values.trustExistingConfigMap }}
 apiVersion: apps/v1
-kind: StatefulSet
+kind: Deployment
 metadata:
   name: {{ $fullname }}
   labels:
     {{- include "noosphere.labels" . | nindent 4 }}
 spec:
   # One org node per mesh: a second replica would be a second node with the
-  # same name. Running more than one is not built.
+  # same name and key. Running more than one is not built.
   replicas: 1
-  serviceName: {{ $fullname }}-headless
+  # Recreate stops the old pod before starting the new one, so two nodes
+  # never run on one key and one volume, even for a moment.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "noosphere.selectorLabels" . | nindent 6 }}
-  updateStrategy:
-    type: RollingUpdate
   template:
     metadata:
       labels:
@@ -108,6 +109,9 @@ spec:
             - {name: NOOSPHERE_JOURNAL_DAYS, value: {{ .Values.node.journalDays | quote }}}
             - {name: NOOSPHERE_LOG_FORMAT, value: {{ .Values.node.logFormat | quote }}}
             - {name: NOOSPHERE_HEALTH, value: "0.0.0.0:{{ .Values.health.port }}"}
+            # A replaced pod may start before the old one has stopped: wait
+            # for it rather than run two nodes on one state.
+            - {name: NOOSPHERE_WAIT_FOR_LOCK, value: "true"}
             - {name: HOME, value: /var/lib/noosphere}
             {{- with .Values.node.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -216,11 +220,13 @@ spec:
             secretName: {{ .Values.console.clientSecret.existingSecret }}
             defaultMode: 0440
         {{- end }}
-        {{- if .Values.persistence.existingClaim }}
         - name: state
+          {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
-            claimName: {{ .Values.persistence.existingClaim }}
-        {{- end }}
+            claimName: {{ include "noosphere.claimName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -233,19 +239,3 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-  {{- if not .Values.persistence.existingClaim }}
-  volumeClaimTemplates:
-    - metadata:
-        name: state
-        labels:
-          {{- include "noosphere.selectorLabels" . | nindent 10 }}
-      spec:
-        accessModes:
-          {{- toYaml .Values.persistence.accessModes | nindent 10 }}
-        {{- with .Values.persistence.storageClass }}
-        storageClassName: {{ . }}
-        {{- end }}
-        resources:
-          requests:
-            storage: {{ .Values.persistence.size }}
-  {{- end }}

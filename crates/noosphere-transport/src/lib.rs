@@ -7,6 +7,7 @@
 //! handling are shared, so a new transport (TCP, TLS, a cluster service)
 //! is a few dozen lines.
 
+pub mod lock;
 pub mod memory;
 pub mod noise;
 pub mod private;

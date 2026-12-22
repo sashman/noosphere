@@ -1,0 +1,25 @@
+{{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+# What the node keeps: its key (if made here), message store, journal, relay
+# log, certificates and audit journal. Kept on `helm uninstall`, so removing
+# the release never removes what the org node held; delete it by hand.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "noosphere.claimName" . }}
+  labels:
+    {{- include "noosphere.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- with .Values.persistence.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.persistence.accessModes | nindent 4 }}
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+{{- end }}

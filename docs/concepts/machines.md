@@ -15,6 +15,11 @@ nothing about them changes when the mesh spans machines: the same session
 works the same way whether its peers are on the same laptop or another
 continent.
 
+A node also holds its state alone: while it runs it locks a file in its
+state folder, so a second node started on the same key and state refuses to
+start, or with `--wait-for-lock` waits for the first to stop. On a cluster
+that is what keeps a replacement pod from running beside the old one.
+
 On other machines, a participant is known by its full id,
 `person/node/participant`, such as `alice/laptop/payments`.
 

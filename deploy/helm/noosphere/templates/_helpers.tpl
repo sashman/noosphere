@@ -60,3 +60,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 {{- toPrettyJson $s -}}
 {{- end -}}
+
+{{/* The state volume's claim: the one given, or the chart's own. */}}
+{{- define "noosphere.claimName" -}}
+{{- .Values.persistence.existingClaim | default (printf "%s-data" (include "noosphere.fullname" .)) -}}
+{{- end }}
