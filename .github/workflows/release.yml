@@ -19,8 +19,9 @@ env:
   CARGO_PROFILE_RELEASE_STRIP: "true"
 
 jobs:
-  # Linux and macOS build in two jobs with the same steps, so the image,
-  # which needs only the Linux binaries, does not wait for a macOS runner.
+  # Linux and macOS build in two jobs with the same steps, so nothing waits
+  # for a macOS runner: the release is made from the Linux archives, and the
+  # macOS archives are added to it when they are built.
   build-linux:
     name: build ${{ matrix.target }}
     strategy:
@@ -80,15 +81,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-apple-darwin, os: macos-15, run: true }
-          - { target: x86_64-apple-darwin, os: macos-15, run: false }
+          # Both on the Intel pool: arm64 macOS runners are often short,
+          # and an Intel Mac builds the arm64 binary too (it cannot run it).
+          - { target: x86_64-apple-darwin, os: macos-15-intel, run: true }
+          - { target: aarch64-apple-darwin, os: macos-15-intel, run: false }
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
     steps: *build-steps
 
   release:
-    needs: [build-linux, build-macos]
+    needs: build-linux
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -98,7 +101,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: noosphere-*
+          pattern: noosphere-*-linux-*
           path: dist
           merge-multiple: true
       - name: Checksums
@@ -126,6 +129,37 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
             --title "$GITHUB_REF_NAME" $pre
+
+  # The macOS archives, added to the release made from the Linux ones:
+  # attested, uploaded, and SHA256SUMS written again to cover them.
+  release-macos:
+    needs: [release, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: noosphere-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums, for every archive
+        run: |
+          cp install.sh dist/
+          (cd dist && sha256sum *.tar.gz install.sh > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*-apple-darwin.tar.gz
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" dist/*-apple-darwin.tar.gz
+          gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS --clobber
 
   # The container image, for running a node (usually the org node) on
   # Kubernetes or Docker: the Linux archives above, on distroless, for amd64

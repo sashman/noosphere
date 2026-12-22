@@ -22,6 +22,13 @@ every archive and of `install.sh`. Each file also has a GitHub
 build-provenance attestation, which says which workflow run built it from
 which commit.
 
+The release is published once the Linux archives are built; the macOS
+archives are added when their builds finish, usually minutes later, and
+`SHA256SUMS` is written again to cover them. Until then `install.sh` and
+`noosphere upgrade` on a Mac say to try again in a while. Why: macOS
+runners are sometimes scarce, and the Linux archives, the image and the
+chart need not wait for them.
+
 Each release also publishes, for running a node in a container:
 
 - the image `ghcr.io/sashman/noosphere:<version>` (and `:<major>.<minor>`,

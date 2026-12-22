@@ -222,7 +222,15 @@ async fn install(args: &Args, http: &reqwest::Client, from: &str, version: &str)
     let asset = asset()?;
     let base = format!("{from}/download/v{version}");
     println!("Downloading {asset} (v{version})");
-    let archive = download(http, &format!("{base}/{asset}")).await?;
+    let archive = download(http, &format!("{base}/{asset}"))
+        .await
+        .with_context(|| {
+            if asset.contains("apple-darwin") {
+                "a new release gets its macOS archives a little after the Linux ones; try again in a while"
+            } else {
+                "the release has no archive for this machine"
+            }
+        })?;
     let sums = String::from_utf8(download(http, &format!("{base}/SHA256SUMS")).await?)
         .context("SHA256SUMS is not text")?;
     let want =

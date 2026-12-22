@@ -67,7 +67,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 echo "Downloading $asset ($version)"
-fetch "$base/$asset" "$tmp/$asset" || die "could not download $base/$asset"
+if ! fetch "$base/$asset" "$tmp/$asset"; then
+  [ "$os" = apple-darwin ] && die "could not download $base/$asset: a new release gets its macOS archives a little after the Linux ones; try again in a while"
+  die "could not download $base/$asset"
+fi
 fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
 want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA256SUMS")
 [ -n "$want" ] || die "SHA256SUMS has no line for $asset"
