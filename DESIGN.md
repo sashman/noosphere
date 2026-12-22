@@ -118,6 +118,7 @@ How it works: [Across machines](docs/concepts/machines.md), [Trust and identity]
 - **The receiver decides:** every node runs its own relevance check.
 - **Interests leave a machine first, the plan only on a match (`share-plans: on-match`).** Evidence: the disclosure evaluation ([eval/disclosure](eval/disclosure), 24 plans, five receivers): a summary alone caught 7 of 14 findings; interests delivered 13 of 14; judging the full plan only where interests matched caught 13 of 14 while sending plan text to 34 of 120 receivers. `full` sends it everywhere; `never` is for a factory whose briefs must stay home.
 - **Offline machines catch up from a day's log and a saved cursor; a node remembers who joined it.** Evidence: field tests 9 and 10 (nothing twice); field test 15 (restarts kept projects on the mesh). The cursor moves past what was taken or can never be, not past what cannot be taken yet (an origin not trusted yet, a recipient not joined), which is asked for again for up to ten minutes. Whether a message was published here is read from its sender's id, never from the end of its message id, which two node names can share.
+- **What a catch-up cannot take yet is shown to the person, not only logged** (0.6.4, #38). `inbox`, `participants` and the console's Health view list it with the minutes left and, for an untrusted origin, the line to add; a `waiting` journal entry the first time, in its conversation, and `gave-up` when it is dropped. `caught-up` is written when its counts change, at most once a minute otherwise (`--caught-up-every`). Why: a reply from a node missing from the trust list was retried and dropped with only a log line, and the journal filled with identical `caught-up` entries.
 - **Accepted gaps:** plans readable at an org node in between, no check that an asker matched, every message to every node, no expiry ([Known gaps](docs/concepts/machines.md#known-gaps)).
 
 ### Links (0.2)
@@ -133,6 +134,7 @@ How it works: [Across machines](docs/concepts/machines.md), [Trust and identity]
 ### Keys
 
 - **The trust list is reread every few seconds,** so a node is added, replaced or removed by an edit.
+- **A name the trust list would refuse is refused where it is given** (0.6.4, #37): `identity`, `enroll` and a linked `node` check `--person` and `--name`, and `identity` parses its own line. The default person is `$USER` up to any `@`, and the command says when it changed `$USER`. Why: an email as `--person` printed a line that made the org node's whole list fail to parse. A node with no links only warns, since its names leave no machine.
 - **For a planned change the old key vouches for the new one (`noosphere identity --rotate`, built).** Why: otherwise someone edits every machine's list, and nothing says whose edit to believe. Limit: no help with a stolen key, since a thief can sign too.
 - **Two changes for one old key are a conflict: take neither, refuse the node, journal `key-conflict`** (built).
 - **For a lost or stolen key the organisation decides, with an admin-signed, numbered trust list (`noosphere trust add|replace|revoke`)** (designed, not built). Why: a stolen key must not replace itself, and copying lists by hand should go. Open then: who holds the admin key, whether revocation needs two admins; sign-in answered the first with "a KMS, or one admin's machine".
@@ -170,6 +172,7 @@ Designed 20 December 2026 from a survey of agent telemetry standards and of dash
 
 ### The console
 
+- **A direct ask is a conversation of its own in Conversations, with its answer** (0.6.4, #36). Its row names who it was sent to instead of how many it reached; direct intents stay out, since a plan goes to the mesh. Why: a person's first test after joining is often a direct ask, and the console showed nothing.
 - **A separate process on the node's socket,** so the node gains no HTTP.
 - **What needs a person comes first.** Evidence: every fleet view surveyed puts it on top (Claude Code's agent view, OpenRig's "Needs you", Gas Town's problems view).
 - **The record, not the delivery.** Why: a dashboard alone gets bypassed; one Gas Town user "found myself in tmux panes anyway".

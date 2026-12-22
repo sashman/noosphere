@@ -130,9 +130,16 @@ fn describe(e: &JournalEntry) -> String {
                 list(&d["to"]),
                 list(&d["reached"])
             ),
-            _ if d.get("refused").is_some() => {
-                format!("refused from {}: {}", s(&d["via"]), s(&d["refused"]))
-            }
+            _ if d.get("refused").is_some() => match d.get("from") {
+                Some(from) => format!(
+                    "{} from {} refused, passed on by {}: {}",
+                    s(&d["id"]),
+                    s(from),
+                    s(&d["via"]),
+                    s(&d["refused"])
+                ),
+                None => format!("refused from {}: {}", s(&d["via"]), s(&d["refused"])),
+            },
             _ => {
                 let via = if d["via"] == d["origin"] {
                     String::new()
@@ -246,6 +253,32 @@ fn describe(e: &JournalEntry) -> String {
                 Some("approved") => "approved by its person",
                 _ => "refused",
             }
+        ),
+        "waiting" => format!(
+            "{} from {}, offered by {}, waits: {}; dropped {} unless {}",
+            s(&d["id"]),
+            s(&d["from"]),
+            s(&d["via"]),
+            s(&d["reason"]),
+            d["drop_at_ms"]
+                .as_u64()
+                .map(|at| format!(
+                    "in {} min",
+                    at.saturating_sub(noosphere_client::now_ms())
+                        .div_ceil(60_000)
+                ))
+                .unwrap_or_else(|| "later".into()),
+            if d["untrusted"] == true {
+                format!("{}'s line goes in this node's trust list", s(&d["origin"]))
+            } else {
+                "it can be taken by then".into()
+            }
+        ),
+        "gave-up" => format!(
+            "{} from {} dropped after waiting: {}",
+            s(&d["id"]),
+            s(&d["from"]),
+            s(&d["reason"])
         ),
         other => format!("{other} {d}"),
     }

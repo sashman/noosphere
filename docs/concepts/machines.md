@@ -81,7 +81,10 @@ missed since a saved cursor. A node that was away, a message for someone who
 was away, and a machine just started all catch up, and nothing arrives
 twice. The cursor does not move past a message the node cannot take yet,
 such as one from a node whose certificate has not reached it: it asks again
-at each poll, for up to ten minutes.
+at each poll, for up to ten minutes, and then drops it with a `gave-up`
+journal entry. Meanwhile `noosphere inbox`, `noosphere participants` and the
+console's Health view say what waits, from whom, and when it will be
+dropped; for a node missing from the trust list, they say to add its line.
 
 ## Remembered participants
 

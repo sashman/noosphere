@@ -80,6 +80,7 @@ noosphere node [OPTIONS]
 - `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only. Also `$NOOSPHERE_ENROLL`.
 - `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here. Also `$NOOSPHERE_HUB`.
 - `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`. Also `$NOOSPHERE_HOLD_HOURS`.
+- `--caught-up-every <CAUGHT_UP_EVERY>`: How often, in seconds, to write a `caught-up` journal entry for a linked node while what it offers stays the same. A change is written at once. Default `60`. Also `$NOOSPHERE_CAUGHT_UP_EVERY`.
 - `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`. Also `$NOOSPHERE_LOG_MAX`.
 - `--journal <JOURNAL>`: Keep a journal of what happens around each message: who was checked and how they scored, what was passed on, fetched and collected. No message text goes in it. Kept next to the node key. One of `on`, `off`. Default `on`. Also `$NOOSPHERE_JOURNAL`.
 - `--journal-days <JOURNAL_DAYS>`: How many days the journal keeps. Default `7`. Also `$NOOSPHERE_JOURNAL_DAYS`.
@@ -112,6 +113,7 @@ noosphere identity [OPTIONS]
 - `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only. Also `$NOOSPHERE_ENROLL`.
 - `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here. Also `$NOOSPHERE_HUB`.
 - `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`. Also `$NOOSPHERE_HOLD_HOURS`.
+- `--caught-up-every <CAUGHT_UP_EVERY>`: How often, in seconds, to write a `caught-up` journal entry for a linked node while what it offers stays the same. A change is written at once. Default `60`. Also `$NOOSPHERE_CAUGHT_UP_EVERY`.
 - `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`. Also `$NOOSPHERE_LOG_MAX`.
 - `--rotate`: Replace this node's key pair with a new one, and sign a record with the old key saying so. Nodes that trust the old key take the new one when this node next links to them, or to an org node that took it. Restart the node afterwards.
 
@@ -140,6 +142,7 @@ noosphere enroll [OPTIONS]
 - `--enroll <ENROLL>`: Enroll nodes whose person signs in with the organisation's identity provider: a JSON file naming the provider, the client, the group that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes only. Also `$NOOSPHERE_ENROLL`.
 - `--hub`: Run as an org node: pass on what linked nodes send to the other linked nodes, so each person's node need only link here. Also `$NOOSPHERE_HUB`.
 - `--hold-hours <HOLD_HOURS>`: How long to keep what this node passes on, in hours, so linked nodes that were away get it when they link again. Default `24`. Also `$NOOSPHERE_HOLD_HOURS`.
+- `--caught-up-every <CAUGHT_UP_EVERY>`: How often, in seconds, to write a `caught-up` journal entry for a linked node while what it offers stays the same. A change is written at once. Default `60`. Also `$NOOSPHERE_CAUGHT_UP_EVERY`.
 - `--log-max <LOG_MAX>`: The most entries to keep of what this node passes on, however recent. Kept on disk next to the node key. Default `100000`. Also `$NOOSPHERE_LOG_MAX`.
 - `--org <ORG>`: The org node's link address, host:port.
 - `--renew`: Renew this node's certificate now, the way it enrolled (refresh token, token file or workload token), without signing in. A running node does this by itself two thirds of the way through.

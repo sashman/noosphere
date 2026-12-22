@@ -12,7 +12,12 @@ and [Identity and access](../security/identity.md).
 
 Every node has its own Ed25519 key pair, made the first time it is needed
 and never overwritten. `noosphere identity` prints the node's line: its
-public key, its person and its name. The
+public key, its person and its name. Person and node names use ASCII
+letters, digits, `-`, `_` and `.`, up to 48 characters; `identity`,
+`enroll` and a linked `node` refuse any other name, so a printed line
+always parses. Without `--person`, the person is `$USER` up to any `@`,
+less any other character: `ann.lee@acme.io` gives `ann.lee`, and the
+command says when it had to change `$USER`. The
 <dfn title="The file naming every trusted node's key, person and name">trust list</dfn>
 holds one such line for every node this node trusts, and a node refuses a
 link from any key that is not on its list under the name it claims. Even a

@@ -321,6 +321,12 @@ async fn read_all(socket: &std::path::Path) -> Result<Value> {
         NodeResponse::Participants { items } => serde_json::to_value(items)?,
         _ => json!([]),
     };
+    // What linked nodes offered and this node has not taken; a node older
+    // than 0.6.4 does not say.
+    let waiting = match call(&mut n, NodeRequest::Waiting).await {
+        Ok(NodeResponse::Waiting { items }) => serde_json::to_value(items)?,
+        _ => json!([]),
+    };
     Ok(json!({
         "node": node,
         "person": person,
@@ -332,6 +338,7 @@ async fn read_all(socket: &std::path::Path) -> Result<Value> {
         "journal": items,
         "messages": messages,
         "participants": participants,
+        "waiting": waiting,
     }))
 }
 

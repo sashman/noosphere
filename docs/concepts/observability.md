@@ -36,7 +36,9 @@ on disk next to its key: one line per event, kept for a few days. The kinds
 of event are an open set, named like categories. The node writes what it
 does to a message: `published`, `checked` (each participant considered,
 its score, the reasons and the outcome), `passed-on`, `plan-fetched`,
-`collected`, `link`, `caught-up`, `trust`, and `reported` on an org node.
+`collected`, `link`, `caught-up`, `waiting` and `gave-up` (what a linked
+node offered that this one could not take yet, and what it dropped),
+`trust`, and `reported` on an org node.
 Clients write what they did: `held` (a plan held and how the hold ended),
 `judged` (the headless ambassador), `shown` and `approval`. Every kind and
 its fields, where the file is and how long it is kept, are in
@@ -94,11 +96,11 @@ the node itself serves no HTTP.
 | View | Answers | For |
 |---|---|---|
 | Needs you | findings waiting for an answer, sends waiting for approval, what the ambassador handled alone | a person |
-| Conversations | one row per plan; a sequence diagram of what happened; who heard it, with scores and reasons | a person, an owner |
+| Conversations | one row per plan or direct ask; a sequence diagram of what happened; who heard it, with scores and reasons (a direct ask shows the one it was addressed to, and the answer) | a person, an owner |
 | Mesh | front doors grouped by machine, and a line for each pair that heard each other | everyone |
 | Noise | the funnel and the measures below | an owner, the organisation |
 | What left this machine | which plan texts were read on which machines and why; what was said on your behalf | an owner |
-| Health | the node, its links, each door and how fast it answers | an owner, the organisation |
+| Health | the node, its links, each door and how fast it answers; messages a link offered that the node cannot take yet, and what it dropped | an owner, the organisation |
 
 Its rules:
 

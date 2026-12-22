@@ -46,7 +46,14 @@ passed the message on. Your own node shows all six views; an org node shows
 four.
 
 A [conversation](../../concepts/conversation.md) is one intent or ask and
-everything that follows from it. Hover over a mark, a time, a column header
+everything that follows from it. An ask sent to one participant (`to` set)
+is a conversation too: its row says `to` and who, instead of how many it
+reached, and its answer shows under it. An intent goes to the whole mesh.
+
+Health lists messages a linked node offered that this node cannot take yet,
+such as a reply from a node missing from your trust list, with the minutes
+left before it is dropped. Add the sender's node line to your trust list
+before then and the next catch-up takes it. Hover over a mark, a time, a column header
 or a status word for its full id, the exact time or what it measures;
 nothing on the page depends on hovering.
 

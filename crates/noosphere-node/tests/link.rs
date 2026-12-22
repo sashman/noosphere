@@ -2867,6 +2867,15 @@ async fn catch_up_with(
     dir: &std::path::Path,
     bravo_line: Option<String>,
 ) -> (Started, Started, C, std::path::PathBuf) {
+    catch_up_at(dir, bravo_line, None).await
+}
+
+/// [`catch_up_with`], with charlie on `clock` if given.
+async fn catch_up_at(
+    dir: &std::path::Path,
+    bravo_line: Option<String>,
+    clock: Option<Arc<dyn noosphere_node::Clock>>,
+) -> (Started, Started, C, std::path::PathBuf) {
     let charlie_key = NodeKey::generate();
     let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
     o.list
@@ -2906,7 +2915,7 @@ async fn catch_up_with(
         .await;
     }
 
-    let node = Node::builder()
+    let mut builder = Node::builder()
         .name("charlie")
         .person("carl")
         .key(charlie_key)
@@ -2914,8 +2923,11 @@ async fn catch_up_with(
             noosphere_node::TrustFile::open(&trust_file).unwrap(),
         ))
         .cursor_file(dir.join("cursors.json"))
-        .poll_every(Duration::from_millis(50))
-        .build();
+        .poll_every(Duration::from_millis(50));
+    if let Some(clock) = clock {
+        builder = builder.clock(clock);
+    }
+    let node = builder.build();
     node.watch_trust(Duration::from_millis(100));
     let (local, acceptor) = memory::pair();
     let tasks = vec![tokio::spawn(serve(node.clone(), acceptor)).abort_handle()];
@@ -2936,6 +2948,17 @@ fn saved_cursors(path: &std::path::Path) -> serde_json::Map<String, serde_json::
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
+}
+
+async fn waiting(node: &Arc<Node>) -> Vec<noosphere_transport::protocol::WaitingItem> {
+    match node.handle(Request::Waiting).await {
+        Response::Waiting { items } => items,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn of_kind<'a>(entries: &'a [JournalEntry], kind: &str) -> Vec<&'a JournalEntry> {
+    entries.iter().filter(|e| e.kind == kind).collect()
 }
 
 fn summaries(got: &[Delivered]) -> Vec<String> {
@@ -2963,6 +2986,24 @@ async fn a_catch_up_waits_for_what_it_cannot_take_yet() {
         saved_cursors(&cursors).is_empty(),
         "the cursor did not move past it"
     );
+    // Charlie says what waits, and why, once in its journal, and does not
+    // write a `caught-up` entry at every poll.
+    let w = waiting(&_charlie.node).await;
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!((w[0].origin.as_str(), w[0].via.as_str()), ("bravo", "org"));
+    assert_eq!(w[0].from.as_str(), "bea/bravo/bob");
+    assert!(w[0].untrusted);
+    assert_eq!(w[0].drop_at_ms - w[0].since_ms, 600_000);
+    let entries = journal(&mut carol, None).await;
+    let noted = of_kind(&entries, "waiting");
+    assert_eq!(noted.len(), 1, "{noted:?}");
+    assert_eq!(noted[0].data["origin"], "bravo");
+    assert!(noted[0].conversation.is_some());
+    let caught = of_kind(&entries, "caught-up");
+    assert!(
+        (1..=3).contains(&caught.len()),
+        "one entry per change, not per poll: {caught:?}"
+    );
 
     // Charlie comes to trust bravo: its finding arrives at the next poll,
     // once, and the cursor moves on.
@@ -2979,8 +3020,52 @@ async fn a_catch_up_waits_for_what_it_cannot_take_yet() {
     let got = inbox_until(&mut carol, "carol", 1, 3_000).await;
     assert_eq!(summaries(&got), vec!["2"]);
     assert!(saved_cursors(&cursors).contains_key("org"));
+    assert!(waiting(&_charlie.node).await.is_empty());
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(inbox(&mut carol, "carol", 0, None).await.is_empty());
+}
+
+struct ManualClock(std::sync::atomic::AtomicU64);
+
+impl noosphere_node::Clock for ManualClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[tokio::test]
+async fn what_waits_too_long_is_dropped_and_journalled() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(ManualClock(
+        (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64)
+            .into(),
+    ));
+    let (_hub, charlie, mut carol, _) = catch_up_at(dir.path(), None, Some(clock.clone())).await;
+    inbox_until(&mut carol, "carol", 2, 3_000).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while waiting(&charlie.node).await.is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "nothing waits");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    clock
+        .0
+        .fetch_add(11 * 60_000, std::sync::atomic::Ordering::SeqCst);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let entries = journal(&mut carol, None).await;
+        if let [given] = of_kind(&entries, "gave-up")[..] {
+            assert_eq!(given.data["origin"], "bravo");
+            assert_eq!(given.data["untrusted"], true);
+            assert!(given.conversation.is_some());
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never gave up");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(waiting(&charlie.node).await.is_empty());
 }
 
 #[tokio::test]

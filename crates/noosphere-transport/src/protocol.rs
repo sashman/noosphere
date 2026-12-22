@@ -175,6 +175,10 @@ pub enum Request {
     },
     /// Lists the participants on the mesh.
     Participants,
+    /// Lists what linked nodes offered this node that it has not taken
+    /// yet, such as messages from a node its trust list does not name, and
+    /// when each will be dropped.
+    Waiting,
     /// Starts a link from another node: the first request on a link
     /// connection. The answer is a [`Response::Challenge`], which proves who
     /// this node is and gives the nonce the caller must sign.
@@ -364,6 +368,25 @@ pub struct Collected {
     pub at_ms: u64,
 }
 
+/// A message a linked node offered that this node cannot take yet, and
+/// asks for again until `drop_at_ms`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WaitingItem {
+    pub id: MessageId,
+    /// The conversation it belongs to, as far as this node knows.
+    pub conversation: MessageId,
+    pub from: ParticipantId,
+    /// The node it was published on, and the linked node that offered it.
+    pub origin: String,
+    pub via: String,
+    /// Why it was not taken.
+    pub reason: String,
+    /// Whether that is because this node does not trust `origin`.
+    pub untrusted: bool,
+    pub since_ms: u64,
+    pub drop_at_ms: u64,
+}
+
 /// What the node knows about one participant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParticipantInfo {
@@ -473,6 +496,10 @@ pub enum Response {
     },
     Participants {
         items: Vec<ParticipantInfo>,
+    },
+    /// Answers `waiting`.
+    Waiting {
+        items: Vec<WaitingItem>,
     },
     Messages {
         items: Vec<Logged>,

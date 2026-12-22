@@ -166,6 +166,7 @@ pub struct NodeBuilder {
     hub: bool,
     advertise: Option<String>,
     poll_every: Duration,
+    caught_up_every: Duration,
     relay_timeout: Duration,
     hold: Duration,
     cursor_file: Option<std::path::PathBuf>,
@@ -185,17 +186,45 @@ pub const DEFAULT_HOLD: Duration = Duration::from_secs(24 * 3600);
 
 /// The person running this process, for a node that is not told.
 pub fn user_name() -> String {
-    std::env::var("USER")
-        .or_else(|_| std::env::var("USERNAME"))
-        .ok()
-        .map(|s| {
-            s.chars()
-                .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
-                .collect::<String>()
-        })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "someone".into())
+    user_name_guess().0
 }
+
+/// [`user_name`], and the `$USER` it came from when that had to be changed
+/// to make a name trust lists take, so the person can be told.
+pub fn user_name_guess() -> (String, Option<String>) {
+    let raw = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_default();
+    let name = person_from_user(&raw);
+    let changed = (!raw.is_empty() && name != raw).then_some(raw);
+    (name, changed)
+}
+
+/// A person name from a login name: the part before any `@`, without the
+/// characters trust lists refuse, at most 48 long. `ann.lee@acme.com`
+/// gives `ann.lee`.
+pub fn person_from_user(user: &str) -> String {
+    let local = user.split('@').next().unwrap_or_default();
+    let mut name: String = local
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
+        .collect();
+    name.truncate(48);
+    if name.is_empty() {
+        "someone".into()
+    } else {
+        name
+    }
+}
+
+/// Whether a person or node name is one trust lists and certificates take.
+pub fn valid_name(name: &str) -> bool {
+    identity::valid_name(name)
+}
+
+/// What [`valid_name`] allows, for messages that refuse a name.
+pub const NAME_RULE: &str =
+    "person and node names may use ASCII letters, digits, '-', '_' and '.', up to 48 characters";
 
 /// The name of the machine, for a node that is not given one.
 pub fn host_name() -> String {
@@ -226,6 +255,7 @@ impl Default for NodeBuilder {
             hub: false,
             advertise: None,
             poll_every: Duration::from_secs(5),
+            caught_up_every: link::DEFAULT_CAUGHT_UP_EVERY,
             relay_timeout: Duration::from_secs(3),
             hold: DEFAULT_HOLD,
             cursor_file: None,
@@ -374,6 +404,12 @@ impl NodeBuilder {
         self.poll_every = every;
         self
     }
+    /// How often a `caught-up` journal entry is written for a linked node
+    /// while what it offers stays the same. A change is written at once.
+    pub fn caught_up_every(mut self, every: Duration) -> Self {
+        self.caught_up_every = every;
+        self
+    }
     pub fn build(self) -> Arc<Node> {
         let id_tag: String = self
             .name
@@ -402,6 +438,9 @@ impl NodeBuilder {
             hub: self.hub,
             advertise: self.advertise,
             poll_every: self.poll_every,
+            caught_up_every: self.caught_up_every,
+            caught_up_last: std::sync::Mutex::new(BTreeMap::new()),
+            waiting: std::sync::Mutex::new(BTreeMap::new()),
             relay_timeout: self.relay_timeout,
             hold: self.hold,
             relay_log: std::sync::Mutex::new(match &self.log_file {
@@ -467,6 +506,7 @@ pub struct Node {
     hub: bool,
     advertise: Option<String>,
     poll_every: Duration,
+    caught_up_every: Duration,
     relay_timeout: Duration,
     hold: Duration,
     /// What this node passes on to other nodes, for those that were away.
@@ -478,6 +518,11 @@ pub struct Node {
     /// this node cannot take yet: the cursor it is held at, and since when.
     catch_up_held:
         std::sync::Mutex<BTreeMap<String, (Option<noosphere_transport::protocol::Cursor>, u64)>>,
+    /// The last `caught-up` entry written for each linked node: offered,
+    /// taken, waiting, and when.
+    caught_up_last: std::sync::Mutex<BTreeMap<String, ([usize; 3], u64)>>,
+    /// What each linked node offered that this node has not taken yet.
+    waiting: std::sync::Mutex<BTreeMap<String, Vec<noosphere_transport::protocol::WaitingItem>>>,
     members_file: Option<std::path::PathBuf>,
     /// What was last written to the members file, so an unchanged join
     /// does not write it again.
@@ -887,6 +932,16 @@ impl Node {
                 seat,
                 peek,
             } => self.inbox(participant, wait_ms, reply_to, seat, peek).await,
+            Request::Waiting => Response::Waiting {
+                items: self
+                    .waiting
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .flatten()
+                    .cloned()
+                    .collect(),
+            },
             Request::Participants => {
                 let now = self.clock.now_ms();
                 let st = self.state.lock().await;
@@ -1747,5 +1802,24 @@ pub async fn serve<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::io::Re
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_login_name_becomes_a_person_trust_lists_take() {
+        assert_eq!(person_from_user("ann"), "ann");
+        assert_eq!(person_from_user("ann.lee@acme.io"), "ann.lee");
+        assert_eq!(person_from_user("ann lee"), "annlee");
+        assert_eq!(person_from_user("@acme.io"), "someone");
+        assert_eq!(person_from_user(&"a".repeat(60)).len(), 48);
+        for user in ["ann.lee@acme.io", "a b", "é", ""] {
+            assert!(valid_name(&person_from_user(user)), "{user:?}");
+        }
+        assert!(!valid_name("a@b.io"));
+        assert!(!valid_name("a b"));
     }
 }

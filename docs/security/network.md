@@ -91,7 +91,8 @@ were away can catch up. Its saved cursor moves past what it took and what
 it can never take (a bad signature, a body that does not match), but not
 past a message from a node it does not trust yet, whose certificate may
 still be on its way, or for someone not joined yet: that is asked for again
-at each poll, for up to ten minutes.
+at each poll, for up to ten minutes, then dropped with a `gave-up` journal
+entry. `noosphere inbox` and `noosphere participants` list what waits.
 
 ## Who may connect
 

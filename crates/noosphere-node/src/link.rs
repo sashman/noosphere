@@ -52,7 +52,7 @@ use std::time::Duration;
 
 use noosphere_core::category::defaults;
 use noosphere_core::{Envelope, Intent, MessageId, ParticipantId, Recipient, SharePlans};
-use noosphere_transport::protocol::{Cursor, ErrorCode, ParticipantInfo, Signed};
+use noosphere_transport::protocol::{Cursor, ErrorCode, ParticipantInfo, Signed, WaitingItem};
 use noosphere_transport::tcp::TcpDialer;
 use noosphere_transport::two_way::{Handler, TwoWay};
 use noosphere_transport::{
@@ -94,6 +94,9 @@ const PRE_PROOF_CERTS: usize = 4;
 /// (its origin's certificate has not arrived, its recipient has not
 /// joined) before it moves on without it.
 const CATCH_UP_RETRY_FOR: Duration = Duration::from_secs(10 * 60);
+/// How often a `caught-up` journal entry is written for a linked node while
+/// what it offers stays the same, unless told otherwise.
+pub const DEFAULT_CAUGHT_UP_EVERY: Duration = Duration::from_secs(60);
 /// The most refused link connections held open at once, to tell their
 /// nodes when the trust list changes.
 const MAX_PARKED: usize = 64;
@@ -1391,18 +1394,19 @@ impl Node {
             for s in items {
                 let id = s.envelope.id.clone();
                 let origin = s.origin.clone();
+                let from = s.envelope.from.clone();
+                let conversation = crate::conversation_of(&*self.state.lock().await, &s.envelope);
                 match self.take_missed(s, &name).await {
                     Missed::Taken => taken += 1,
                     Missed::Refused(why) => refused.push((id, origin, why)),
-                    Missed::NotYet(why) => not_yet.push((id, origin, why)),
+                    Missed::NotYet(why, untrusted) => {
+                        not_yet.push((id, origin, why, from, conversation, untrusted))
+                    }
                 }
             }
             if n > 0 {
                 tracing::debug!(peer = %name, offered = n, taken, "caught up");
-                self.note_node(
-                    "caught-up",
-                    serde_json::json!({"node": name, "offered": n, "taken": taken, "waiting": not_yet.len()}),
-                );
+                self.note_caught_up(&name, [n, taken, not_yet.len()]);
             }
             if !not_yet.is_empty() {
                 let now = self.clock.now_ms();
@@ -1414,17 +1418,41 @@ impl Node {
                     }
                     entry.1
                 };
-                if now.saturating_sub(since) < CATCH_UP_RETRY_FOR.as_millis() as u64 {
-                    for (id, origin, why) in &not_yet {
-                        tracing::debug!(peer = %name, %id, %origin, %why, "missed envelope not taken yet; asking again later");
-                    }
+                let retry = CATCH_UP_RETRY_FOR.as_millis() as u64;
+                let items: Vec<WaitingItem> = not_yet
+                    .into_iter()
+                    .map(
+                        |(id, origin, reason, from, conversation, untrusted)| WaitingItem {
+                            id,
+                            conversation,
+                            from,
+                            origin,
+                            via: name.clone(),
+                            reason,
+                            untrusted,
+                            since_ms: since,
+                            drop_at_ms: since + retry,
+                        },
+                    )
+                    .collect();
+                if now.saturating_sub(since) < retry {
+                    self.note_waiting(&name, items);
                     return true;
                 }
-                for (id, origin, why) in not_yet {
-                    tracing::warn!(peer = %name, %id, %origin, %why, "gave up on a missed envelope");
+                for w in items {
+                    tracing::warn!(peer = %name, id = %w.id, origin = %w.origin, why = %w.reason, "gave up on a missed envelope");
+                    self.note(
+                        "gave-up",
+                        &w.conversation,
+                        serde_json::json!({"id": w.id, "from": w.from, "origin": w.origin, "via": w.via, "reason": w.reason, "untrusted": w.untrusted, "waited_ms": now.saturating_sub(w.since_ms)}),
+                    );
                 }
             }
             self.catch_up_held
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&name);
+            self.waiting
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&name);
@@ -1438,6 +1466,49 @@ impl Node {
         }
     }
 
+    /// Writes a `caught-up` entry when what `node` offered changed, or at
+    /// most once per `caught_up_every` while it does not.
+    fn note_caught_up(&self, node: &str, counts: [usize; 3]) {
+        let now = self.clock.now_ms();
+        {
+            let mut last = self
+                .caught_up_last
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((was, at)) = last.get(node)
+                && *was == counts
+                && now.saturating_sub(*at) < self.caught_up_every.as_millis() as u64
+            {
+                return;
+            }
+            last.insert(node.to_owned(), (counts, now));
+        }
+        let [offered, taken, waiting] = counts;
+        self.note_node(
+            "caught-up",
+            serde_json::json!({"node": node, "offered": offered, "taken": taken, "waiting": waiting}),
+        );
+    }
+
+    /// Keeps what `node` offered and this node could not take yet, for
+    /// `noosphere waiting`, and journals each one the first time, in its
+    /// conversation, so `trace` and the console show it.
+    fn note_waiting(&self, node: &str, items: Vec<WaitingItem>) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        let before = waiting.get(node).cloned().unwrap_or_default();
+        for w in &items {
+            if !before.iter().any(|b| b.id == w.id) {
+                tracing::warn!(peer = %node, id = %w.id, origin = %w.origin, why = %w.reason, "a missed envelope is waiting");
+                self.note(
+                    "waiting",
+                    &w.conversation,
+                    serde_json::json!({"id": w.id, "from": w.from, "origin": w.origin, "via": w.via, "reason": w.reason, "untrusted": w.untrusted, "drop_at_ms": w.drop_at_ms}),
+                );
+            }
+        }
+        waiting.insert(node.to_owned(), items);
+    }
+
     /// Takes one envelope a catch-up offered, and says whether it may be
     /// taken later if not now.
     async fn take_missed(self: &Arc<Self>, s: Signed, hop: &str) -> Missed {
@@ -1449,7 +1520,7 @@ impl Node {
             .as_ref()
             .is_none_or(|t| t.by_name(&s.origin).is_none())
         {
-            return Missed::NotYet(format!("{} is not a trusted node yet", s.origin));
+            return Missed::NotYet(format!("{} is not a trusted node yet", s.origin), true);
         }
         match self
             .accept_relay(s.envelope, s.origin, s.signature, hop)
@@ -1458,7 +1529,7 @@ impl Node {
             Response::Error {
                 code: ErrorCode::NotJoined | ErrorCode::NotParticipating,
                 message,
-            } => Missed::NotYet(message),
+            } => Missed::NotYet(message, false),
             Response::Error { message, .. } => Missed::Refused(message),
             _ => Missed::Taken,
         }
@@ -1684,9 +1755,12 @@ impl Node {
         if let Err(r) = self.check_origin(&envelope, &origin, &signature) {
             tracing::warn!(node = %hop, %origin, id = %envelope.id, "relay refused");
             if let Response::Error { message, .. } = &r {
-                self.note_node(
+                // In the conversation it belongs to, so `trace` shows it there.
+                let conversation = crate::conversation_of(&*self.state.lock().await, &envelope);
+                self.note(
                     "passed-on",
-                    serde_json::json!({"id": envelope.id, "direction": "in", "via": hop, "origin": origin, "refused": message}),
+                    &conversation,
+                    serde_json::json!({"id": envelope.id, "direction": "in", "via": hop, "origin": origin, "from": envelope.from, "refused": message}),
                 );
             }
             return r;
@@ -2399,8 +2473,8 @@ enum Missed {
     Taken,
     /// Never: a bad signature, a body that does not match its category.
     Refused(String),
-    /// Not yet, and maybe later.
-    NotYet(String),
+    /// Not yet, and maybe later; true when its origin is not trusted.
+    NotYet(String, bool),
 }
 
 /// Why a link could not be opened.

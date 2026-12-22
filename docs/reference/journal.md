@@ -42,7 +42,7 @@ The kind's own fields follow at the same level. A data field named `seq`,
 
 Only the node writes these kinds; a client's `note` may not use them:
 `reported`, `published`, `checked`, `passed-on`, `plan-fetched`,
-`collected`, `link`, `caught-up`, `trust`. The node also writes `enroll`
+`collected`, `link`, `caught-up`, `waiting`, `gave-up`, `trust`. The node also writes `enroll`
 and `revoke`, which go to the audit journal as well.
 
 #### `published`
@@ -90,7 +90,7 @@ A message crossed a link.
 | `from`, `category`, `origin`, `via`, `delivered` | Incoming: the sender, category, the node it was published on, the node it came through, and the participants here it was delivered to. |
 | `to` | Incoming and addressed to one participant: that participant. |
 | `in_reply_to` | Incoming: the message it follows on from, if any. |
-| `refused` | An incoming message refused because its origin did not check out: why. Written without a conversation. |
+| `refused` | An incoming message refused because its origin did not check out: why. Written in the conversation it belongs to, as far as this node knows it, with `from`. |
 
 #### `plan-fetched`
 
@@ -140,6 +140,30 @@ No conversation.
 | `offered` | Messages it offered. |
 | `taken` | Messages taken here. |
 | `waiting` | Messages it cannot take yet (from a node it does not trust yet, or for someone not joined): it asks for them again at the next poll. |
+
+Written when these counts change, and otherwise at most once a minute per
+node (`--caught-up-every`).
+
+#### `waiting`
+
+A message a linked node offered that this node cannot take yet, written
+once, the first time, in the conversation it belongs to. The node asks for
+it again at each poll until `drop_at_ms`; `noosphere inbox`,
+`noosphere participants` and the console's Health view list it meanwhile.
+
+| Field | Meaning |
+|---|---|
+| `id`, `from` | The message and its sender. |
+| `origin`, `via` | The node it was published on, and the node that offered it. |
+| `reason` | Why it was not taken. |
+| `untrusted` | True when that is because this node's trust list does not name `origin`. |
+| `drop_at_ms` | When the node stops asking for it. |
+
+#### `gave-up`
+
+A `waiting` message the node stopped asking for, ten minutes after it was
+first offered. The same fields as `waiting`, with `waited_ms` instead of
+`drop_at_ms`. It is not taken unless it is sent again.
 
 #### `trust`
 

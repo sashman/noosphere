@@ -144,6 +144,11 @@ struct LinkArgs {
     /// nodes that were away get it when they link again.
     #[arg(long, default_value_t = 24, env = "NOOSPHERE_HOLD_HOURS")]
     hold_hours: u64,
+    /// How often, in seconds, to write a `caught-up` journal entry for a
+    /// linked node while what it offers stays the same. A change is
+    /// written at once.
+    #[arg(long, default_value_t = 60, env = "NOOSPHERE_CAUGHT_UP_EVERY")]
+    caught_up_every: u64,
     /// The most entries to keep of what this node passes on, however
     /// recent. Kept on disk next to the node key.
     #[arg(long, default_value_t = noosphere_node::DEFAULT_LOG_MAX, env = "NOOSPHERE_LOG_MAX")]
@@ -230,6 +235,34 @@ impl LinkArgs {
         self.person
             .clone()
             .unwrap_or_else(noosphere_node::user_name)
+    }
+    /// Refuses a person or node name that trust lists would refuse, so
+    /// `identity` never prints a line that breaks the list it is pasted
+    /// into.
+    fn check_names(&self) -> Result<()> {
+        let names = [
+            ("person", self.person(), "--person"),
+            ("node name", self.node_name(), "--name"),
+        ];
+        for (what, name, flag) in names {
+            if !noosphere_node::valid_name(&name) {
+                bail!(
+                    "{what} {name:?} cannot be used: {}; pass {flag} to choose another",
+                    noosphere_node::NAME_RULE
+                );
+            }
+        }
+        Ok(())
+    }
+    /// When the person was made from a `$USER` that had to change, says so.
+    fn person_note(&self) -> Option<String> {
+        if self.person.is_some() {
+            return None;
+        }
+        let (person, user) = noosphere_node::user_name_guess();
+        user.map(|user| {
+            format!("person {person:?} (from $USER {user:?}); pass --person to choose another")
+        })
     }
     fn key_path(&self) -> PathBuf {
         self.key_file
@@ -512,6 +545,49 @@ impl Cli {
     }
 }
 
+/// What linked nodes offered this node that it has not taken yet, for a
+/// person to act on before it is dropped. None when nothing waits, or the
+/// node is older than `waiting`.
+async fn waiting_note(
+    c: &mut noosphere_transport::Client<tokio::net::UnixStream>,
+) -> Option<String> {
+    let Ok(Response::Waiting { items }) = call(c, Request::Waiting).await else {
+        return None;
+    };
+    format_waiting(&items, noosphere_client::now_ms())
+}
+
+fn format_waiting(
+    items: &[noosphere_transport::protocol::WaitingItem],
+    now: u64,
+) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for w in items {
+        let mins = w.drop_at_ms.saturating_sub(now).div_ceil(60_000);
+        out.push_str(&format!(
+            "Waiting: {} from {} (node {}, via {}): {}; dropped in {mins} min.\n",
+            w.id, w.from, w.origin, w.via, w.reason
+        ));
+    }
+    let mut untrusted: Vec<&str> = items
+        .iter()
+        .filter(|w| w.untrusted)
+        .map(|w| w.origin.as_str())
+        .collect();
+    untrusted.dedup();
+    if !untrusted.is_empty() {
+        out.push_str(&format!(
+            "To take {}, add {}'s line (`noosphere identity` on it prints it) to this node's trust list.\n",
+            if items.len() == 1 { "it" } else { "them" },
+            untrusted.join("'s and ")
+        ));
+    }
+    Some(out)
+}
+
 fn ago(ms: u64) -> String {
     let s = noosphere_client::now_ms().saturating_sub(ms) / 1_000;
     match s {
@@ -599,6 +675,7 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         Command::Enroll { links, args } => {
+            links.check_names()?;
             let key_path = links.key_path();
             let key = NodeKey::load_or_create(&key_path)
                 .with_context(|| format!("reading {}", key_path.display()))?;
@@ -670,6 +747,10 @@ async fn main() -> Result<()> {
             return upgrade::run(args, cli.socket()).await;
         }
         Command::Identity { links, rotate } => {
+            links.check_names()?;
+            if let Some(note) = links.person_note() {
+                eprintln!("{note}");
+            }
             let path = links.key_path();
             if *rotate && !path.exists() {
                 bail!("{} holds no key to replace", path.display());
@@ -701,12 +782,14 @@ async fn main() -> Result<()> {
                 key = next;
             }
             let org = if links.hub { " org" } else { "" };
-            println!(
+            let line = format!(
                 "{} {} {}{org}",
                 key.public(),
                 links.person(),
                 links.node_name()
             );
+            noosphere_node::TrustList::parse(&line, "this line").map_err(anyhow::Error::msg)?;
+            println!("{line}");
             return Ok(());
         }
         _ => {}
@@ -728,6 +811,9 @@ async fn main() -> Result<()> {
         Command::Participants { json } => {
             let mut c = connect_anon(cli.socket()).await?;
             if let Response::Participants { items } = call(&mut c, Request::Participants).await? {
+                if !*json && let Some(note) = waiting_note(&mut c).await {
+                    eprint!("{note}");
+                }
                 if *json {
                     println!("{}", serde_json::to_string_pretty(&items)?);
                 } else if items.is_empty() {
@@ -889,6 +975,12 @@ async fn main() -> Result<()> {
             let reply_to = reply_to.as_deref().map(MessageId::new).transpose()?;
             let mut conn = Connection::open(&project).await?;
             let items = conn.inbox(wait.saturating_mul(1_000), reply_to).await?;
+            if !*json
+                && let Ok(mut c) = connect_anon(noosphere_client::socket_for(Some(&project))).await
+                && let Some(note) = waiting_note(&mut c).await
+            {
+                eprint!("{note}");
+            }
             if *json {
                 println!("{}", serde_json::to_string_pretty(&items)?);
             } else if items.is_empty() {
@@ -1197,6 +1289,17 @@ async fn run_node(
         LogFormat::Text => logs.init(),
         LogFormat::Json => logs.json().flatten_event(true).init(),
     }
+    if let Some(note) = links.person_note() {
+        tracing::warn!("{note}");
+    }
+    if let Err(e) = links.check_names() {
+        // Linked nodes find each other by these names in trust lists and
+        // certificates, which refuse them; a node on its own only shows them.
+        if links.listen.is_some() || !links.peers.is_empty() {
+            return Err(e);
+        }
+        tracing::warn!("{e:#}");
+    }
     let health = match run.health {
         Some(addr) => Some(health::Health::serve(addr).await?),
         None => None,
@@ -1223,6 +1326,7 @@ async fn run_node(
         .person(links.person())
         .hub(links.hub)
         .hold(std::time::Duration::from_secs(links.hold_hours * 3600))
+        .caught_up_every(std::time::Duration::from_secs(links.caught_up_every))
         .log_max(links.log_max);
     if linking {
         let key_path = links.key_path();
@@ -1445,6 +1549,31 @@ async fn run_node(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn what_waits_says_when_it_is_dropped_and_what_to_do() {
+        let item = |id: &str, untrusted| noosphere_transport::protocol::WaitingItem {
+            id: noosphere_core::MessageId::new(id).unwrap(),
+            conversation: noosphere_core::MessageId::new("c1").unwrap(),
+            from: noosphere_core::ParticipantId::new("bea/bravo/bob").unwrap(),
+            origin: "bravo".into(),
+            via: "org".into(),
+            reason: "bravo is not a trusted node yet".into(),
+            untrusted,
+            since_ms: 0,
+            drop_at_ms: 600_000,
+        };
+        assert_eq!(format_waiting(&[], 0), None);
+        let note = format_waiting(&[item("m1", true)], 120_000).unwrap();
+        assert!(
+            note.contains("m1 from bea/bravo/bob (node bravo, via org)"),
+            "{note}"
+        );
+        assert!(note.contains("dropped in 8 min"), "{note}");
+        assert!(note.contains("add bravo's line"), "{note}");
+        let note = format_waiting(&[item("m1", false)], 0).unwrap();
+        assert!(!note.contains("trust list"), "{note}");
+    }
     #[test]
     fn cli_reference_is_current() {
         use clap::CommandFactory;

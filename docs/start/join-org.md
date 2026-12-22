@@ -89,7 +89,10 @@ noosphere identity --name laptop --person alice
 ```
 
 The key pair is in `~/.config/noosphere/node-key`; only the public half is in
-the line. Send the line to your admin, who adds it to the org node's list.
+the line. Names use ASCII letters, digits, `-`, `_` and `.`: an email address
+is not a person name, so `--person alice@example.com` is refused. Without
+`--person` your login name is used, up to any `@`, and the command says if
+it had to change it. Send the line to your admin, who adds it to the org node's list.
 
 Save the trust list your admin sent you as `~/.config/noosphere/trusted-nodes`.
 It holds every node's line, not only the org node's

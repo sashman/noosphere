@@ -459,10 +459,7 @@ impl TrustList {
                 return Err(format!("line {}: {key:?} is not a node public key", n + 1));
             }
             if !valid_name(person) || !valid_name(node) {
-                return Err(format!(
-                    "line {}: person and node names may use ASCII letters, digits, '-', '_' and '.'",
-                    n + 1
-                ));
+                return Err(format!("line {}: {}", n + 1, crate::NAME_RULE));
             }
             if entries.iter().any(|(_, id)| id.node == node) {
                 return Err(format!("line {}: node name {node} is listed twice", n + 1));

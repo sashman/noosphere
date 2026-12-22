@@ -22,6 +22,8 @@ work not yet built.
   receivers** ([To every linked node](what-leaves.md#to-every-linked-node)).
 - <strong class="st">Limit.</strong> **A missed message a node still
   cannot take ten minutes into catching up is skipped,** with a warning
+  and a `gave-up` journal entry; until then `inbox`, `participants` and the
+  console say it waits
   ([What a link may do](network.md#what-a-link-may-do)).
 - <strong class="st">Limit.</strong> **Addressed messages are readable at
   the org node** ([Only to the one it is for](what-leaves.md#only-to-the-one-it-is-for)).
