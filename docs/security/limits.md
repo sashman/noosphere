@@ -63,7 +63,7 @@ the plan for them is in [Not built yet and open questions](../project/roadmap.md
 - <strong class="st">Limit.</strong> **Anything that can open the socket
   is every participant on the node.** The socket is `0600`; there is no
   check beyond that.
-- <strong class="st">Limit.</strong> **Files from 0.4 and earlier keep their
+- <strong class="st">Limit.</strong> **Files from 0.4.0 and earlier keep their
   old permissions.** Noosphere now writes every file `0600` and every folder
   `0700`, and makes the message store and journal private when the node
   opens them; other files an older release wrote, and the folder

@@ -154,7 +154,7 @@ Files an older release wrote may still be readable, and without
 where another user could make the folder first.
 
 **What stops them.** The file modes; `chmod -R go= ~/.config/noosphere`
-once after upgrading from 0.4 or earlier; and a private `$XDG_RUNTIME_DIR`
+once after upgrading from 0.4.0 or earlier; and a private `$XDG_RUNTIME_DIR`
 or `$NOOSPHERE_SOCKET`
 ([Local surfaces](local.md#files-and-their-modes)).
 
