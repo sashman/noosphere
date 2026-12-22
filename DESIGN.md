@@ -93,6 +93,7 @@ Researched 19 December 2026 across local orchestrators, hosted agents, tracker- 
 - **Findings advise; only the factory's own gates block,** where its owner wired them in. Why: every factory already has a way to hold work.
 - **Seven [patterns](docs/concepts/factories.md#the-patterns), each named for its seam.** What building them settled:
   - Mesh as a tool needs the AGENTS.md note as much as the server: without hooks, agents announce and check only if told.
+  - The setup scripts refuse a path with whitespace or `| & " ' \` rather than escape it into sed, JSON, TOML, JavaScript and shell at once, and quote the binary in hook commands (22 December 2026). Why: a refusal that names the path beats config that breaks silently; a serialiser-based `noosphere init-project` would lift it.
   - A work-queue adapter sees intent earliest; a hold may not end by itself (Beads), so there is a backstop; holding someone else's shared tracker changes their workflow, so Linear and GitHub annotate by default.
   - A vendor's session can be steered, never held. Of the vendor APIs checked on 20 December 2026 only Devin's was generally available; writing into a session can cost capacity, so only working sessions get messages by default.
   - A git-host app reaches widest and sees intent latest: on GitHub nothing holds work before code exists.

@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook session-start",
+            "command": "'NOOSPHERE_BIN' hook session-start",
             "timeout": 10
           }
         ]
@@ -22,7 +22,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook watch",
+            "command": "'NOOSPHERE_BIN' hook watch",
             "asyncRewake": true,
             "timeout": 3600
           }
@@ -34,7 +34,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook user-prompt-submit",
+            "command": "'NOOSPHERE_BIN' hook user-prompt-submit",
             "timeout": 10
           }
         ]
@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook stop",
+            "command": "'NOOSPHERE_BIN' hook stop",
             "timeout": 10
           }
         ]
@@ -54,7 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook watch",
+            "command": "'NOOSPHERE_BIN' hook watch",
             "asyncRewake": true,
             "timeout": 3600
           }
@@ -66,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook guard",
+            "command": "'NOOSPHERE_BIN' hook guard",
             "timeout": 5
           }
         ]
@@ -76,7 +76,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook pre-plan",
+            "command": "'NOOSPHERE_BIN' hook pre-plan",
             "timeout": 330
           }
         ]
@@ -87,7 +87,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "NOOSPHERE_BIN hook task-created",
+            "command": "'NOOSPHERE_BIN' hook task-created",
             "timeout": 10
           }
         ]

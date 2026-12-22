@@ -27,7 +27,12 @@ how each harness takes part is in [Inside a session](../../concepts/sessions.md)
    in `~/.local/share/noosphere/integrations/`; from a source checkout, in
    `integrations/`. Each one writes only inside the project folder and
    refuses to overwrite a file that is already there (merge by hand from the
-   templates next to the script in that case):
+   templates next to the script in that case). They also refuse, naming
+   it, a project folder, binary or socket path with whitespace or any of
+   `| & " ' \` in it, which they cannot write into JSON, TOML and hook
+   commands as it is; move the project or set `NOOSPHERE_BIN_DIR` to a
+   folder without them (common on macOS, where a home folder can have a
+   space):
 
    | Harness | Command | Writes |
    |---|---|---|
