@@ -115,7 +115,7 @@ How it works: [Across machines](docs/concepts/machines.md), [Trust and identity]
 - **Identity is a node key and a trust list by default, behind a trait; the origin node signs each envelope.** Why: a small team needs nothing more, a relay cannot change what it passes on, and an organisation can swap in its identity provider. Tailscale or code-host membership remain open as sources.
 - **The receiver decides:** every node runs its own relevance check.
 - **Interests leave a machine first, the plan only on a match (`share-plans: on-match`).** Evidence: the disclosure evaluation ([eval/disclosure](eval/disclosure), 24 plans, five receivers): a summary alone caught 7 of 14 findings; interests delivered 13 of 14; judging the full plan only where interests matched caught 13 of 14 while sending plan text to 34 of 120 receivers. `full` sends it everywhere; `never` is for a factory whose briefs must stay home.
-- **Offline machines catch up from a day's log and a saved cursor; a node remembers who joined it.** Evidence: field tests 9 and 10 (nothing twice); field test 15 (restarts kept projects on the mesh).
+- **Offline machines catch up from a day's log and a saved cursor; a node remembers who joined it.** Evidence: field tests 9 and 10 (nothing twice); field test 15 (restarts kept projects on the mesh). The cursor moves past what was taken or can never be, not past what cannot be taken yet (an origin not trusted yet, a recipient not joined), which is asked for again for up to ten minutes. Whether a message was published here is read from its sender's id, never from the end of its message id, which two node names can share.
 - **Accepted gaps:** plans readable at an org node in between, no check that an asker matched, every message to every node, no expiry ([Known gaps](docs/concepts/machines.md#known-gaps)).
 
 ### Links (0.2)
@@ -125,6 +125,7 @@ How it works: [Across machines](docs/concepts/machines.md), [Trust and identity]
 - **No plain mode.** Why: it would only be a way to leak plans by mistake, and encryption costs one handshake per link.
 - **Protocol 1 from 0.2 (0.1 spoke 0).** Mixed releases from 0.2 link, so an organisation can upgrade one machine at a time; one release everywhere is just simplest.
 - **A refused node is told when it becomes trusted** (connections kept, at most 64 for 10 minutes). Why: otherwise it waits for a retry that backs off to 30 s.
+- **Before a node proves its key it is shown, and may show, only what makes that key trusted: its own certificate and key changes.** The rest follows once linked (the `certificates` request older nodes already take). Connections not linked yet are capped (256) and must link within 30 seconds, a connection waiting to enroll within 30 minutes (64 at once); a failed `accept` never stops a listener. Why: the handshake had handed the roster to anyone and checked thousands of signatures before the proof (issues #9, #10, #13).
 - Evidence: `crates/noosphere-node/tests/link.rs` over real TCP (an unreachable node is a full member, one link kept, a wire tap sees no plan, summary, id or handshake text, a relayed handshake is refused), real processes against a 0.1.1 node, and field test 16.
 
 ### Keys

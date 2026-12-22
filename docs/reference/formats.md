@@ -277,3 +277,9 @@ Each conversations line:
 At `counts`, no message ids and no text are sent. The org node keeps a
 report's counts in its journal as a `reported` entry; see
 [Journal and audit entries](journal.md).
+
+An org node refuses a report whose fields have the wrong types, whose
+`level` is neither of the two, that carries `conversations` at `counts`, or
+that takes more than 512 KiB as JSON. A field missing (from an older node)
+reads as zero or empty, and a field not listed here is not kept in the
+journal.

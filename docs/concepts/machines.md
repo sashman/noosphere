@@ -74,7 +74,9 @@ Every node keeps a log on disk of what it passed on, for a day by default
 (`--hold-hours 24`). When it links again, a node asks each link for what it
 missed since a saved cursor. A node that was away, a message for someone who
 was away, and a machine just started all catch up, and nothing arrives
-twice.
+twice. The cursor does not move past a message the node cannot take yet,
+such as one from a node whose certificate has not reached it: it asks again
+at each poll, for up to ten minutes.
 
 ## Remembered participants
 

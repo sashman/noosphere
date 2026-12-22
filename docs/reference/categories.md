@@ -14,7 +14,7 @@ The fields every message has, whatever its category. They come from
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | message id | Set by the node. Up to 64 characters: ASCII letters, digits, `-`, `_`. |
-| `from` | participant id | The sender. Up to 128 characters: ASCII letters, digits, `-`, `_`, `.`, `/`, `:`, `@`. On another machine it reads `person/node/participant`. |
+| `from` | participant id | The sender. Up to 128 characters: ASCII letters, digits, `-`, `_`, `.`, `/`, `:`, `@`. On another machine it reads `person/node/participant`, which must fit in the same 128 characters: a node refuses a join whose id would not. |
 | `to` | recipient | `{"kind": "mesh"}` for every participant the relevance check lets it through to, or `{"kind": "participant", "id": "…"}` for one. |
 | `category` | category id | Which category the body belongs to. |
 | `concerns` | list of strings | Short names of what the message is about, used for matching. May be empty. |

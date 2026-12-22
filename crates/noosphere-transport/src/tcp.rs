@@ -61,7 +61,11 @@ impl Acceptor for TcpAcceptor {
 
     async fn accept(&mut self) -> io::Result<TcpStream> {
         let (s, _) = self.listener.accept().await?;
-        s.set_nodelay(true)?;
+        // Best effort: a peer that reset the connection already makes this
+        // fail on some systems, and that must not stop the listener.
+        if let Err(e) = s.set_nodelay(true) {
+            tracing::debug!(error = %e, "could not turn off Nagle on an accepted connection");
+        }
         Ok(s)
     }
 }
