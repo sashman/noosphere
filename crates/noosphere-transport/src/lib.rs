@@ -9,6 +9,7 @@
 
 pub mod memory;
 pub mod noise;
+pub mod private;
 pub mod protocol;
 pub mod tcp;
 pub mod two_way;

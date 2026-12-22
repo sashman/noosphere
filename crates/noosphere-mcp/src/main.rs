@@ -927,7 +927,7 @@ fn extension_settings() -> rmcp::model::JsonObject {
         "version": "0.1",
         "categories": ["intent", "ask", "finding", "receipt"],
         "progress": ["planned", "active", "changed", "proposed", "landed", "withdrawn"],
-        "spec": "https://github.com/sashman/noosphere/blob/main/docs/mcp.md",
+        "spec": "https://github.com/sashman/noosphere/blob/main/docs/guides/connect/mcp.md",
     });
     match v {
         serde_json::Value::Object(o) => o,
@@ -953,6 +953,8 @@ impl ServerHandler for Mesh {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // What it writes (A2A task state, replies) is its owner's alone.
+    noosphere_transport::private::keep_new_files_private();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(false)
@@ -1055,6 +1057,7 @@ async fn serve_http(
     let card_hosts = std::sync::Arc::new(hosts_for_card.clone());
     let jwks_project = project.clone();
     let jwks_hosts = card_hosts.clone();
+    let guard_hosts = card_hosts.clone();
     let app = axum::Router::new()
         .nest_service("/mcp", service)
         .route(
@@ -1111,14 +1114,15 @@ async fn serve_http(
                 },
             ),
         )
+        // Every route above checks Host, as rmcp does for /mcp, so a web page
+        // that rebinds its own name to this address cannot reach /gate or /a2a.
         .layer(axum::middleware::from_fn(
             move |req: axum::extract::Request, next: axum::middleware::Next| {
                 let token = token.clone();
+                let hosts = guard_hosts.clone();
                 async move {
-                    if let Some(t) = token.as_deref()
-                        && !bearer_matches(req.headers(), t)
-                    {
-                        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+                    if let Some(refused) = refuse(req.headers(), &hosts, token.as_deref()) {
+                        return refused.into_response();
                     }
                     next.run(req).await
                 }
@@ -1225,6 +1229,35 @@ fn host_allowed(host: &str, hosts: &[String]) -> bool {
 
 /// Whether the request carries `Authorization: Bearer <token>`, compared in
 /// constant time.
+/// Why a request to /mcp, /gate or /a2a is refused, if it is: a Host this
+/// server does not answer to (a page rebinding its name to this address), or
+/// a missing or wrong bearer token when one is set.
+fn refuse(
+    headers: &axum::http::HeaderMap,
+    hosts: &[String],
+    token: Option<&str>,
+) -> Option<(axum::http::StatusCode, &'static str)> {
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if !host_allowed(host, hosts) {
+        return Some((
+            axum::http::StatusCode::FORBIDDEN,
+            "unknown Host: use the listen address, or add it with --allow-host",
+        ));
+    }
+    if let Some(t) = token
+        && !bearer_matches(headers, t)
+    {
+        return Some((
+            axum::http::StatusCode::UNAUTHORIZED,
+            "a bearer token is required",
+        ));
+    }
+    None
+}
+
 fn bearer_matches(headers: &axum::http::HeaderMap, token: &str) -> bool {
     let Some(given) = headers
         .get(axum::http::header::AUTHORIZATION)
@@ -1238,7 +1271,57 @@ fn bearer_matches(headers: &axum::http::HeaderMap, token: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../noosphere-cli/src/docs.rs"]
+mod docs;
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_rebinding_its_name_to_this_address_is_refused() {
+        use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+        let hosts: Vec<String> = ["localhost", "127.0.0.1", "::1"].map(String::from).to_vec();
+        let with = |host: &str, auth: Option<&str>| {
+            let mut h = HeaderMap::new();
+            h.insert(header::HOST, HeaderValue::from_str(host).unwrap());
+            if let Some(a) = auth {
+                h.insert(header::AUTHORIZATION, HeaderValue::from_str(a).unwrap());
+            }
+            h
+        };
+        let code = |h: &HeaderMap, t: Option<&str>| super::refuse(h, &hosts, t).map(|r| r.0);
+        assert_eq!(code(&with("127.0.0.1:8787", None), None), None);
+        assert_eq!(code(&with("[::1]:8787", None), None), None);
+        assert_eq!(
+            code(&with("evil.example:8787", None), None),
+            Some(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(code(&HeaderMap::new(), None), Some(StatusCode::FORBIDDEN));
+        let token = "a-token-of-sixteen-chars";
+        assert_eq!(
+            code(&with("localhost:8787", None), Some(token)),
+            Some(StatusCode::UNAUTHORIZED)
+        );
+        let bearer = format!("Bearer {token}");
+        assert_eq!(
+            code(&with("localhost:8787", Some(&bearer)), Some(token)),
+            None
+        );
+        assert_eq!(
+            code(&with("evil.example", Some(&bearer)), Some(token)),
+            Some(StatusCode::FORBIDDEN),
+            "a token does not excuse an unknown Host"
+        );
+    }
+
+    #[test]
+    fn cli_reference_is_current() {
+        use clap::CommandFactory;
+        crate::docs::check_page(
+            env!("CARGO_MANIFEST_DIR"),
+            "noosphere-mcp",
+            super::Args::command(),
+        );
+    }
     use super::*;
 
     #[test]

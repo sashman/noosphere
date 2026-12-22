@@ -1,0 +1,40 @@
+/* Noosphere's colours and type: the source for the docs site, the overview
+   page (design/index.html) and the console (design/console.html), which keep
+   copies so each stays one file. `cargo test -p noosphere-docs` fails if a
+   copy drifts.
+   Blue is traffic on the mesh, orange is what reaches a person, red is an
+   error. Everything else is ink and slate, warnings included: they carry a
+   word, not a colour. Two fills mark a choice: --sel for the selected thing,
+   --press for the control that is on. */
+:root {
+  --bg: #ffffff;
+  --rail: #f5f6f8;
+  --ink: #131a29;
+  --ink2: #3b4558;
+  --muted: #5d687d;
+  --faint: #a7b0c0;
+  --line: #e2e5eb;
+  --hover: #f2f4f7;
+  --sel: #edf1fa;
+  --press: #e8ebf0;
+  --bar: #8a95aa;
+  --signal: #3454d1;
+  --finding: #b45309;
+  --warn: #3b4558;
+  --crit: #b42318;
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141c; --rail: #0b0f15; --ink: #e5e9f0; --ink2: #c1c8d5; --muted: #929cae; --faint: #4c5567; --line: #232a37;
+    --hover: #161c27; --sel: #18213a; --press: #1f2633; --bar: #69758c; --signal: #8ca4ff; --finding: #f0a04b; --warn: #c1c8d5; --crit: #ff8b80;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141c; --rail: #0b0f15; --ink: #e5e9f0; --ink2: #c1c8d5; --muted: #929cae; --faint: #4c5567; --line: #232a37;
+  --hover: #161c27; --sel: #18213a; --press: #1f2633; --bar: #69758c; --signal: #8ca4ff; --finding: #f0a04b; --warn: #c1c8d5; --crit: #ff8b80;
+  color-scheme: dark;
+}

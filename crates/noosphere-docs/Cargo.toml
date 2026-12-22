@@ -1,0 +1,16 @@
+[package]
+name = "noosphere-docs"
+description = "Keeps the docs in step with the code: links, the page map, generated references, the colour tokens, and which pages a code change should touch."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regex-lite.workspace = true
+anyhow.workspace = true
+
+[lints]
+workspace = true

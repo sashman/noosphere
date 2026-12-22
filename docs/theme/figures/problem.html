@@ -1,0 +1,69 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Three people, three factories</span>
+      <div class="seg" data-toggle="fig-mesh" data-attr="data-mode" role="group" aria-label="Compare">
+        <button type="button" value="silo" aria-pressed="false">Silos today</button>
+        <button type="button" value="mesh" aria-pressed="true">With Noosphere</button>
+      </div>
+    </div>
+    <div class="scroll">
+    <svg id="fig-mesh" data-mode="mesh" viewBox="0 0 960 440" role="img" aria-label="Three factories owned by Alice, Bob and Carol. As silos, Alice and Bob both build retry logic and neither knows. With Noosphere, each factory has an ambassador, the ambassadors are linked, and the overlap becomes a finding for both people.">
+      <!-- Alice -->
+      <use class="human" href="#human" x="40" y="20" width="30" height="33"/>
+      <text class="t" x="78" y="45">Alice's factory</text>
+      <rect class="boundary" x="40" y="70" width="260" height="190" rx="14"/>
+      <g class="only-mesh">
+        <path class="wire" d="M240 109L300 165M240 165H300M240 221L300 165"/>
+      </g>
+      <g class="chip hot"><rect x="60" y="92" width="180" height="34" rx="8"/><text x="74" y="114">retry library · in flight</text></g>
+      <g class="chip"><rect x="60" y="148" width="180" height="34" rx="8"/><text x="74" y="170">billing API</text></g>
+      <g class="chip"><rect x="60" y="204" width="180" height="34" rx="8"/><text x="74" y="226">ledger export</text></g>
+      <!-- Bob -->
+      <use class="human" href="#human" x="660" y="20" width="30" height="33"/>
+      <text class="t" x="698" y="45">Bob's factory</text>
+      <rect class="boundary" x="660" y="70" width="260" height="190" rx="14"/>
+      <g class="only-mesh">
+        <path class="wire" d="M720 109L660 165M720 165H660M720 221L660 165"/>
+      </g>
+      <g class="chip hot"><rect x="720" y="92" width="180" height="34" rx="8"/><text x="734" y="114">retry wrapper · planned</text></g>
+      <g class="chip"><rect x="720" y="148" width="180" height="34" rx="8"/><text x="734" y="170">HTTP client</text></g>
+      <g class="chip"><rect x="720" y="204" width="180" height="34" rx="8"/><text x="734" y="226">upload service</text></g>
+      <!-- Carol -->
+      <rect class="boundary" x="350" y="300" width="260" height="96" rx="14"/>
+      <g class="only-mesh">
+        <path class="wire" d="M420 344L480 300M540 344L480 300"/>
+      </g>
+      <g class="chip"><rect x="364" y="344" width="112" height="34" rx="8"/><text x="378" y="366">search index</text></g>
+      <g class="chip"><rect x="484" y="344" width="112" height="34" rx="8"/><text x="498" y="366">auth flow</text></g>
+      <use class="human" href="#human" x="350" y="404" width="26" height="29"/>
+      <text class="t" x="384" y="426">Carol's factory</text>
+      <!-- silo state -->
+      <g class="only-silo">
+        <text class="t f-text" x="480" y="158" text-anchor="middle">Same work, twice.</text>
+        <text class="s" x="480" y="180" text-anchor="middle">Neither factory knows.</text>
+      </g>
+      <!-- mesh state -->
+      <g class="only-mesh">
+        <path class="wire" d="M300 165H660M300 165L480 300M660 165L480 300"/>
+        <path class="flow" d="M660 165H300"/>
+        <path class="flow rev" d="M660 165H300" stroke-dashoffset="6"/>
+        <path class="flow" d="M300 165L480 300"/>
+        <path class="flow" d="M480 300L660 165"/>
+        <circle class="door" cx="300" cy="165" r="10"/>
+        <circle class="door" cx="660" cy="165" r="10"/>
+        <circle class="door" cx="480" cy="300" r="10"/>
+        <rect class="f-pill" x="402" y="112" width="156" height="30" rx="15"/>
+        <text class="f-text" x="480" y="132" text-anchor="middle" font-size="12.5">finding: overlap</text>
+        <circle cx="196" cy="41" r="4.5" fill="var(--finding)"/><text class="f-text" x="206" y="45" font-size="12">1 finding</text>
+        <circle cx="808" cy="41" r="4.5" fill="var(--finding)"/><text class="f-text" x="818" y="45" font-size="12">1 finding</text>
+        <!-- legend -->
+        <circle class="door" cx="52" cy="318" r="8"/><text class="s" x="72" y="322">ambassador: the front door</text>
+      </g>
+      <rect class="boundary" x="42" y="338" width="20" height="14" rx="4"/><text class="s" x="72" y="350">factory boundary</text>
+      <g class="chip hot"><rect x="42" y="366" width="20" height="14" rx="4"/></g><text class="s" x="72" y="378">the overlapping work</text>
+    </svg>
+    </div>
+    <figcaption>Switch between the two states. The factories and the work are the same in both; the mesh adds a front door on each factory and the links between them, which is enough to turn silent duplication into a finding.</figcaption>
+  </figure>
+</div>

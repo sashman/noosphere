@@ -5,7 +5,7 @@ Deferred work, with what it needs. DESIGN.md says why; this says what is left.
 ## GitHub App (`noosphere github`)
 
 Built and tested against recorded deliveries and a stand-in API (DESIGN.md,
-Pattern 4; setup in `docs/hosted-factories.md`). Left:
+Pattern 4; setup in `docs/guides/connect/hosted-factories.md`). Left:
 
 - [ ] Register a GitHub App (Issues, Pull requests and Checks: write; events
       Issues, Pull request, Check run) and install it on a test repository.
@@ -18,7 +18,7 @@ Pattern 4; setup in `docs/hosted-factories.md`). Left:
 ## Linear agent (`noosphere linear`)
 
 Built and tested against recorded deliveries and a stand-in API (DESIGN.md,
-Pattern 2; setup in `docs/hosted-factories.md`). Left:
+Pattern 2; setup in `docs/guides/connect/hosted-factories.md`). Left:
 
 - [ ] Create the OAuth app (`actor=app`, `app:assignable`, `app:mentionable`,
       webhooks for Issues and Agent session events) in a test workspace.
@@ -33,7 +33,7 @@ Pattern 2; setup in `docs/hosted-factories.md`). Left:
 ## Gate shims (`integrations/gate/`)
 
 Built and tested with each framework's run loop and a scripted model
-(DESIGN.md, Pattern 5; `docs/gate.md`). Left:
+(DESIGN.md, Pattern 5; `docs/guides/connect/gate.md`). Left:
 
 - [ ] Run each with a real model in a small agent, including a Claude Agent
       SDK `defer` resumed with `-p --resume`.
@@ -54,7 +54,7 @@ Left:
 - [ ] Settings changed in `.noosphere.json` take effect only when
       `noosphere-mcp` restarts (field test 13); read them per call, or say so.
 
-## Bridges (`integrations/bridge/`, `docs/bridges.md`)
+## Bridges (`integrations/bridge/`, `docs/guides/connect/bridges.md`)
 
 Example tested against a scratch node: announce, a repeated event published
 once, a finding back, the inbox, a withdrawal. Left:
@@ -67,7 +67,7 @@ once, a finding back, the inbox, a withdrawal. Left:
 ## Observer (`noosphere observe`)
 
 Built and tested with real headless Claude Code runs (protobuf and JSON),
-recorded spans and a CloudEvent (DESIGN.md, Pattern 7; `docs/observe.md`). Left:
+recorded spans and a CloudEvent (DESIGN.md, Pattern 7; `docs/guides/connect/observe.md`). Left:
 
 - [ ] Compressed OTLP exports (gzip); refused with a 415 now.
 - [ ] A framework's own exporter (OpenAI Agents SDK, LangGraph through
@@ -78,7 +78,7 @@ recorded spans and a CloudEvent (DESIGN.md, Pattern 7; `docs/observe.md`). Left:
 ## Devin (`noosphere devin`)
 
 Built and tested against a stand-in API (DESIGN.md, Pattern 3;
-`docs/devin.md`). Left:
+`docs/guides/connect/devin.md`). Left:
 
 - [ ] A live organization: needs a Devin service user, the owner's decision.
       Confirms `created_at`'s unit and what a finished session answers.
@@ -103,7 +103,7 @@ Build each when its API is generally available, as Devin's was:
 ## Judge for hosted factories (`judge` section)
 
 Built and tested with a real Claude judge against the Devin stand-in (field
-test 14; `docs/hosted-factories.md`). Left:
+test 14; `docs/guides/connect/hosted-factories.md`). Left:
 
 - [ ] Two hosted adapters on one repository (GitHub App and Devin) judging
       each other's work.
@@ -112,7 +112,7 @@ test 14; `docs/hosted-factories.md`). Left:
 - [ ] The startup gap: until the judge first takes its seat, the adapter's
       own loop may collect an intent meant for it.
 
-## Sign-in (DESIGN.md, Sign-in; `docs/sign-in.md`)
+## Sign-in (DESIGN.md, Sign-in; `docs/guides/org/sign-in.md`)
 
 Built: certificates, `--trust-source idp`, `noosphere cert`, `noosphere
 enroll` (people by the device flow, service nodes by workload token). Left,

@@ -1,0 +1,132 @@
+/* The docs site in Noosphere's visual language (Project › Visual language):
+   a record, not a dashboard. Rules and type instead of boxes, no accent bars,
+   colour only where it means something, status as a word.
+   Colours and type come from tokens.css; this file maps mdBook onto them.
+   Light or dark follows the system, as the console does: there is no picker. */
+
+.light, .rust, .coal, .navy, .ayu, html:not(.js) {
+  --fg: var(--ink);
+  --sidebar-bg: var(--rail);
+  --sidebar-fg: var(--ink2);
+  --sidebar-non-existant: var(--faint);
+  --sidebar-active: var(--signal);
+  --sidebar-spacer: var(--line);
+  --sidebar-header-border-color: var(--line);
+  --scrollbar: var(--bar);
+  --icons: var(--muted);
+  --icons-hover: var(--ink);
+  --links: var(--signal);
+  --inline-code-color: var(--ink);
+  --theme-popup-bg: var(--bg);
+  --theme-popup-border: var(--line);
+  --theme-hover: var(--hover);
+  --quote-bg: transparent;
+  --quote-border: transparent;
+  --warning-border: var(--line);
+  --table-border-color: var(--line);
+  --table-header-bg: transparent;
+  --table-alternate-bg: transparent;
+  --searchbar-border-color: var(--line);
+  --searchbar-bg: var(--bg);
+  --searchbar-fg: var(--ink);
+  --searchbar-shadow-color: transparent;
+  --searchresults-header-fg: var(--muted);
+  --searchresults-border-color: var(--line);
+  --searchresults-li-bg: var(--sel);
+  --search-mark-bg: var(--sel);
+  --footnote-highlight: var(--sel);
+  --overlay-bg: rgba(15, 20, 28, 0.35);
+  --blockquote-note-color: var(--ink2);
+  --blockquote-tip-color: var(--ink2);
+  --blockquote-important-color: var(--ink2);
+  --blockquote-warning-color: var(--warn);
+  --blockquote-caution-color: var(--warn);
+  --copy-button-filter: none;
+  --copy-button-filter-hover: none;
+  --mono-font: var(--font-mono);
+  --content-max-width: 760px;
+  --sidebar-target-width: 280px;
+  color-scheme: light dark;
+}
+
+/* There is one look, light or dark by the system. */
+#mdbook-theme-toggle, #mdbook-theme-list { display: none !important; }
+
+html { font-family: var(--font-body); color: var(--ink); background: var(--bg); }
+body { font-size: 1.6rem; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+.content { color: var(--ink); }
+.content main { padding-bottom: 4rem; }
+
+.content h1, .content h2, .content h3, .content h4 { text-wrap: balance; color: var(--ink); }
+.content h1 { font: 700 3rem/1.15 var(--font-display); letter-spacing: -0.015em; margin-top: 2.4rem; }
+.content h2 { font: 600 2.1rem/1.3 var(--font-body); margin-top: 3.2rem; padding-top: 1.6rem; border-top: 1px solid var(--line); }
+.content h3 { font: 600 1.75rem/1.35 var(--font-body); margin-top: 2.4rem; }
+.content h4 { font: 600 1.6rem/1.35 var(--font-body); }
+.content h1 + h2 { border-top: 0; padding-top: 0; }
+.content a, .content a:visited { color: var(--signal); }
+.content a:hover { text-decoration: underline; }
+.content .header:link, .content .header:visited { color: var(--ink); }
+.content p, .content li { color: var(--ink); }
+hr { border: 0; border-top: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 3px; }
+
+/* Ids and code only are mono. */
+code { font-family: var(--font-mono); }
+:not(pre) > code { background: var(--hover); color: var(--ink); padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.86em; }
+pre { background: var(--hover); border-radius: 4px; }
+pre > code { background: transparent; font-size: 1.36rem; line-height: 1.55; }
+
+/* Tables size to their content; rules, not stripes or header fills. */
+table { width: auto; border-collapse: collapse; margin: 1.6rem 0; }
+table thead { background: transparent; }
+table thead th { font-weight: 600; color: var(--ink2); text-align: left; border-bottom: 1px solid var(--bar); }
+table td, table th { border: 0; border-bottom: 1px solid var(--line); padding: 0.5rem 1.4rem 0.5rem 0; vertical-align: top; }
+table tbody tr:nth-child(2n) { background: transparent; }
+table td:last-child, table th:last-child { padding-right: 0; }
+
+/* A quote is a quote: indented text, no bar, no fill. */
+blockquote { margin: 1.6rem 0; padding: 0 0 0 1.6rem; border: 0; color: var(--ink2); background: transparent; }
+/* GitHub-style alerts read as a bold word, never a coloured box. */
+.blockquote-tag { border: 0 !important; padding: 0 !important; margin: 1.6rem 0; }
+.blockquote-tag .blockquote-tag-title { font-weight: 600; color: var(--warn); }
+.blockquote-tag .blockquote-tag-title svg { display: none; }
+.warning { border: 0; padding: 0; margin: 1.6rem 0; }
+.warning::before { content: none; }
+
+/* Status is a word: Check, Limit, Not built. Written <strong class="st">Not built.</strong> */
+.st { color: var(--warn); font-weight: 600; }
+/* Hover explains; the page stays plain. */
+abbr[title], dfn[title] { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: help; font-style: normal; }
+
+/* The sidebar: the current page takes the selection tint. */
+.sidebar { font-size: 1.45rem; }
+.sidebar .sidebar-scrollbox { padding: 1.2rem 0.8rem; }
+.chapter li.chapter-item { line-height: 1.45; margin-top: 0.25em; }
+.chapter li a { color: var(--ink2); padding: 0.2rem 0.6rem; border-radius: 5px; }
+.chapter li a:hover { color: var(--ink); background: var(--hover); text-decoration: none; }
+.chapter li a.active { color: var(--ink); background: var(--sel); }
+.chapter li.part-title { color: var(--ink); font: 600 1.25rem/1.3 var(--font-body); letter-spacing: 0.04em; text-transform: uppercase; margin: 1.6rem 0 0.4rem 0.6rem; }
+.chapter li.spacer { background: var(--line); }
+
+.menu-title { font: 700 2rem/1.2 var(--font-display); letter-spacing: -0.01em; }
+#mdbook-menu-bar { border-bottom: 1px solid var(--line); background: var(--bg); }
+.nav-chapters, .mobile-nav-chapters { color: var(--muted); }
+.nav-chapters:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
+
+/* Figures: diagrams drawn in the console's lanes and marks. */
+figure { margin: 2rem 0; }
+figure svg, figure img { max-width: 100%; height: auto; display: block; }
+figcaption { color: var(--muted); font-size: 0.9em; margin-top: 0.6rem; }
+
+@media print {
+  .st { color: inherit; }
+}
+
+/* mdBook loads its own code colours for dark themes; these nearly monochrome ones win everywhere. */
+html .hljs { color: var(--ink); background: transparent; }
+html .hljs-comment, html .hljs-quote, html .hljs-meta { color: var(--muted); }
+html .hljs-string, html .hljs-regexp, html .hljs-symbol, html .hljs-template-variable, html .hljs-addition { color: var(--signal); }
+html .hljs-keyword, html .hljs-selector-tag, html .hljs-built_in, html .hljs-type, html .hljs-literal, html .hljs-number, html .hljs-attr, html .hljs-attribute, html .hljs-variable, html .hljs-title, html .hljs-name, html .hljs-section, html .hljs-params, html .hljs-tag, html .hljs-link, html .hljs-bullet, html .hljs-deletion { color: var(--ink); }
+html .hljs-keyword, html .hljs-section, html .hljs-title { font-weight: 500; }
+html .hljs-emphasis { font-style: italic; }
+html .hljs-strong { font-weight: 600; }

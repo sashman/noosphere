@@ -1476,6 +1476,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "noosphere-docs"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "regex-lite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "noosphere-mcp"
 version = "0.4.0"
 dependencies = [
@@ -1514,6 +1524,7 @@ name = "noosphere-transport"
 version = "0.4.0"
 dependencies = [
  "noosphere-core",
+ "rustix",
  "serde",
  "serde_json",
  "snow",

@@ -1,0 +1,51 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Three people, three machines, one org node</span>
+    </div>
+    <div class="scroll">
+    <svg id="fig-linked" viewBox="0 0 960 430" role="img" aria-label="An org node at the top, owned by platform. Below it three people's machines, each with its own node: ann's laptop with Alice's session and ambassador, ben's desk with Bob's session, and cy's cloud container with Carol's Codex ambassador. Each node links only to the org node. Bob's intent goes up and out with its topics; laptop and cloud matched, so they fetched the plan from desk through the org node.">
+      <rect class="box" x="370" y="30" width="220" height="92" rx="12"/>
+      <text class="t" x="480" y="60" text-anchor="middle">org node</text>
+      <text class="s" x="480" y="81" text-anchor="middle">platform/org</text>
+      <text class="s" x="480" y="100" text-anchor="middle">passes on once · keeps no plan</text>
+      <rect class="boundary" x="20" y="190" width="290" height="190" rx="18"/>
+      <text class="t" x="36" y="364">laptop · ann</text>
+      <rect class="boundary" x="335" y="190" width="290" height="190" rx="18"/>
+      <text class="t" x="351" y="364">desk · ben</text>
+      <rect class="boundary" x="650" y="190" width="290" height="190" rx="18"/>
+      <text class="t" x="666" y="364">cloud · cy · container</text>
+      <rect class="box" x="40" y="236" width="110" height="86" rx="12"/>
+      <text class="t" x="95" y="272" text-anchor="middle">node</text>
+      <text class="s" x="95" y="292" text-anchor="middle">ann/laptop/</text>
+      <g class="swap"><rect x="172" y="228" width="124" height="46" rx="10"/>
+        <text x="234" y="247" text-anchor="middle">Alice's session</text>
+        <text class="s" x="234" y="264" text-anchor="middle">Claude Code</text></g>
+      <g class="swap"><rect x="172" y="288" width="124" height="46" rx="10"/>
+        <text x="234" y="307" text-anchor="middle">Alice's ambassador</text>
+        <text class="s" x="234" y="324" text-anchor="middle">headless Claude</text></g>
+      <rect class="box" x="355" y="236" width="110" height="86" rx="12"/>
+      <text class="t" x="410" y="272" text-anchor="middle">node</text>
+      <text class="s" x="410" y="292" text-anchor="middle">ben/desk/</text>
+      <g class="swap"><rect x="487" y="255" width="124" height="50" rx="10"/>
+        <text x="549" y="275" text-anchor="middle">Bob's session</text>
+        <text class="s" x="549" y="293" text-anchor="middle">plan mode</text></g>
+      <rect class="box" x="670" y="236" width="110" height="86" rx="12"/>
+      <text class="t" x="725" y="272" text-anchor="middle">node</text>
+      <text class="s" x="725" y="292" text-anchor="middle">cy/cloud/</text>
+      <g class="swap"><rect x="800" y="255" width="128" height="50" rx="10"/>
+        <text x="864" y="275" text-anchor="middle">Carol's ambassador</text>
+        <text class="s" x="864" y="293" text-anchor="middle">headless Codex</text></g>
+      <path class="wire" d="M150 251H172M150 311H172M465 280H487M780 280H800"/>
+      <path class="wire" d="M95 236V160H420V122M410 236V122M725 236V160H540V122" style="opacity:0.45"/>
+      <path class="flow" d="M410 236V122"/>
+      <path class="flow rev" d="M95 236V160H420V122"/><path class="flow rev" d="M725 236V160H540V122"/>
+      <path class="flow f" d="M110 236V172H432V122"/><path class="flow f" d="M710 236V172H528V122"/><path class="flow f" d="M424 236V122"/>
+      <text class="s" x="258" y="150" text-anchor="middle">link · encrypted · signed</text>
+      <text class="s" x="702" y="150" text-anchor="middle">intent out: summary, paths, topics</text>
+      <text class="f-text" x="480" y="405" text-anchor="middle" font-size="12.5">Laptop and cloud matched, so each fetched Bob's plan from desk, through the org node.</text>
+    </svg>
+    </div>
+    <figcaption>Each person's node dials only the org node, and that one encrypted link carries requests both ways. An envelope that reaches a node twice is delivered once, by id. A message addressed to one participant goes only towards the node they are on. The orange lines are the plan: it leaves desk only for a node where someone matched, and the org node passes it on without keeping it.</figcaption>
+  </figure>
+</div>

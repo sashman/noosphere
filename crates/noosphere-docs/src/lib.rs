@@ -1,0 +1,652 @@
+//! Checks that keep Noosphere's docs in step with its code.
+//!
+//! - **Pages:** every Markdown page under `docs/` is in `docs/SUMMARY.md` and
+//!   every entry there exists; no page is still a draft.
+//! - **Links:** relative links in the docs, the top-level Markdown files and
+//!   the design pages point at files that exist, and their `#anchors` at
+//!   headings that exist.
+//! - **Configuration:** every setting key the code reads appears in
+//!   `docs/reference/config.md`.
+//! - **Visual language:** the colour and type tokens in `docs/theme/tokens.css`
+//!   appear unchanged in the console and the overview page; status words are
+//!   only the agreed three.
+//! - **Changes:** code changed since the base without any of the pages
+//!   `docs/doc-map.json` names for it (a reminder, not a rule).
+//!
+//! The command-line reference is checked by the binaries' own tests
+//! (`cli_reference_is_current`), since only they know their flags.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result};
+use regex_lite::Regex;
+use serde::Deserialize;
+
+/// One thing wrong, with where.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Problem {
+    pub file: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.file, self.message)
+    }
+}
+
+fn problem(file: impl Into<String>, message: impl Into<String>) -> Problem {
+    Problem {
+        file: file.into(),
+        message: message.into(),
+    }
+}
+
+/// The status words a page may use (`<strong class="st">…</strong>`).
+pub const STATUS_WORDS: [&str; 3] = ["Not built.", "Check.", "Limit."];
+
+/// Every structural check, against the repository at `root`.
+pub fn check(root: &Path) -> Result<Vec<Problem>> {
+    let mut out = Vec::new();
+    out.extend(check_pages(root)?);
+    out.extend(check_links(root)?);
+    out.extend(check_config(root)?);
+    out.extend(check_tokens(root)?);
+    out.extend(check_status_words(root)?);
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+fn rel(root: &Path, p: &Path) -> String {
+    p.strip_prefix(root)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, ext, out);
+        } else if p.extension().is_some_and(|x| x == ext) {
+            out.push(p);
+        }
+    }
+}
+
+fn doc_pages(root: &Path) -> Vec<PathBuf> {
+    let mut pages = Vec::new();
+    walk(&root.join("docs"), "md", &mut pages);
+    pages.retain(|p| !p.starts_with(root.join("docs/theme")));
+    pages.sort();
+    pages
+}
+
+/// Pages and the page map agree; nothing is left a draft.
+pub fn check_pages(root: &Path) -> Result<Vec<Problem>> {
+    let docs = root.join("docs");
+    let summary = fs::read_to_string(docs.join("SUMMARY.md")).context("docs/SUMMARY.md")?;
+    let entry = Regex::new(r"\]\(([^)]+\.md)\)").unwrap();
+    let listed: BTreeSet<String> = entry
+        .captures_iter(&summary)
+        .map(|c| c[1].to_string())
+        .collect();
+    let mut out = Vec::new();
+    for l in &listed {
+        if !docs.join(l).is_file() {
+            out.push(problem(
+                "docs/SUMMARY.md",
+                format!("lists {l}, which does not exist"),
+            ));
+        }
+    }
+    for p in doc_pages(root) {
+        let r = rel(&docs, &p);
+        if r == "SUMMARY.md" {
+            continue;
+        }
+        if !listed.contains(&r) {
+            out.push(problem(
+                format!("docs/{r}"),
+                "is not in docs/SUMMARY.md, so the site never shows it",
+            ));
+        }
+        let text = fs::read_to_string(&p)?;
+        if text.contains("<!-- draft -->") {
+            out.push(problem(format!("docs/{r}"), "is still a draft"));
+        }
+    }
+    Ok(out)
+}
+
+/// Text with fenced code blocks and code spans blanked out, so links inside
+/// examples are not checked.
+fn without_code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_start();
+        if let Some(f) = fence {
+            if t.starts_with(f) {
+                fence = None;
+            }
+            out.push('\n');
+            continue;
+        }
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = Some(if t.starts_with("```") { "```" } else { "~~~" });
+            out.push('\n');
+            continue;
+        }
+        let mut in_code = false;
+        for ch in line.chars() {
+            if ch == '`' {
+                in_code = !in_code;
+                out.push(' ');
+            } else if in_code {
+                out.push(if ch == '\n' { '\n' } else { ' ' });
+            } else {
+                out.push(ch);
+            }
+        }
+    }
+    out
+}
+
+/// mdBook's and GitHub's heading ids: lower case, spaces to hyphens, other
+/// punctuation dropped.
+pub fn heading_id(heading: &str) -> String {
+    let plain = Regex::new(r"<[^>]+>").unwrap().replace_all(heading, "");
+    let plain = Regex::new(r"\[([^\]]*)\]\([^)]*\)")
+        .unwrap()
+        .replace_all(&plain, "$1");
+    plain
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The anchors a page offers: its headings' ids (with -1, -2 … for repeats)
+/// and any explicit `id="…"`.
+fn anchors(text: &str) -> BTreeSet<String> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out = BTreeSet::new();
+    let code_free = without_code_keep_headings(text);
+    for line in code_free.lines() {
+        let t = line.trim_start();
+        if t.starts_with('#') {
+            let h = t.trim_start_matches('#');
+            if h.starts_with(' ') {
+                let id = heading_id(&h.replace('`', ""));
+                let n = seen.entry(id.clone()).or_insert(0);
+                out.insert(if *n == 0 {
+                    id.clone()
+                } else {
+                    format!("{id}-{n}")
+                });
+                *n += 1;
+            }
+        }
+    }
+    let explicit = Regex::new(r#"\bid="([^"]+)""#).unwrap();
+    for c in explicit.captures_iter(text) {
+        out.insert(c[1].to_string());
+    }
+    out
+}
+
+/// Like `without_code`, but keeps headings' text whole (they may hold code).
+fn without_code_keep_headings(text: &str) -> String {
+    let mut out = String::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fenced = !fenced;
+            out.push('\n');
+            continue;
+        }
+        if !fenced {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Files whose relative links are checked.
+fn linked_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = doc_pages(root);
+    for f in [
+        "README.md",
+        "AGENTS.md",
+        "DESIGN.md",
+        "SECURITY.md",
+        "TODO.md",
+        "FIELD-TESTS.md",
+    ] {
+        let p = root.join(f);
+        if p.is_file() {
+            files.push(p);
+        }
+    }
+    walk(&root.join("design"), "html", &mut files);
+    files
+}
+
+/// Relative links resolve, anchors included.
+pub fn check_links(root: &Path) -> Result<Vec<Problem>> {
+    let md_link = Regex::new(r"\]\(([^)\s]+)(?:\s+\x22[^\x22]*\x22)?\)").unwrap();
+    let href = Regex::new(r#"(?:href|src)="([^"]+)""#).unwrap();
+    let mut cache: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for file in linked_files(root) {
+        let text = fs::read_to_string(&file)?;
+        let is_html = file.extension().is_some_and(|e| e == "html");
+        let scan = if is_html {
+            text.clone()
+        } else {
+            without_code(&text)
+        };
+        let mut targets: Vec<String> = href
+            .captures_iter(&scan)
+            .map(|c| c[1].to_string())
+            .collect();
+        if !is_html {
+            targets.extend(md_link.captures_iter(&scan).map(|c| c[1].to_string()));
+        }
+        let here = rel(root, &file);
+        for t in targets {
+            if t.contains("://")
+                || t.starts_with("mailto:")
+                || t.starts_with("data:")
+                || t.starts_with("javascript:")
+                || t.contains("{{")
+                || t.contains("${")
+            {
+                continue;
+            }
+            let t = t.trim_start_matches('<').trim_end_matches('>');
+            let (path, anchor) = match t.split_once('#') {
+                Some((p, a)) => (p, Some(a)),
+                None => (t, None),
+            };
+            let target = if path.is_empty() {
+                file.clone()
+            } else if is_html && file.starts_with(root.join("design")) && path.starts_with("docs/")
+            {
+                // The overview page is served at the site's root, beside docs/.
+                root.join(path)
+            } else {
+                let base = file.parent().unwrap_or(root);
+                normalize(&base.join(path))
+            };
+            if !target.exists() {
+                // A page's .html form on the site is its .md in the repo.
+                // mdBook writes a folder's README.md as its index.html.
+                let as_md = if target.file_name().is_some_and(|n| n == "index.html") {
+                    target.with_file_name("README.md")
+                } else {
+                    target.with_extension("md")
+                };
+                let as_index = target.join("README.md");
+                if !(path.ends_with(".html") && as_md.is_file())
+                    && !(path.ends_with('/') && as_index.is_file())
+                {
+                    out.push(problem(
+                        here.clone(),
+                        format!("links to {t}, which does not exist"),
+                    ));
+                    continue;
+                }
+            }
+            let Some(anchor) = anchor.filter(|a| !a.is_empty()) else {
+                continue;
+            };
+            let target = if target.is_dir() {
+                target.join("README.md")
+            } else {
+                target
+            };
+            let target =
+                if target.file_name().is_some_and(|n| n == "index.html") && !target.exists() {
+                    target.with_file_name("README.md")
+                } else if target.extension().is_some_and(|e| e == "html") && !target.exists() {
+                    target.with_extension("md")
+                } else {
+                    target
+                };
+            // Anchors in an HTML page may be its own app's routes; only Markdown's are headings.
+            if !target.extension().is_some_and(|e| e == "md") {
+                continue;
+            }
+            let ids = cache.entry(target.clone()).or_insert_with(|| {
+                fs::read_to_string(&target)
+                    .map(|t| anchors(&t))
+                    .unwrap_or_default()
+            });
+            if !ids.contains(anchor) {
+                out.push(problem(
+                    here.clone(),
+                    format!(
+                        "links to {t}, but {} has no heading with that id",
+                        rel(root, &target)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Every setting the code reads is in the configuration reference.
+pub fn check_config(root: &Path) -> Result<Vec<Problem>> {
+    let code = fs::read_to_string(root.join("crates/noosphere-core/src/config.rs"))
+        .context("crates/noosphere-core/src/config.rs")?;
+    let page_path = "docs/reference/config.md";
+    let page = fs::read_to_string(root.join(page_path)).context(page_path)?;
+    let pick = Regex::new(r#"pick!\(\s*\w+\s*,\s*"([a-z0-9-]+)"\s*\)"#).unwrap();
+    let mut out = Vec::new();
+    for c in pick.captures_iter(&code) {
+        let key = &c[1];
+        if !page.contains(&format!("`{key}`")) {
+            out.push(problem(
+                page_path,
+                format!(
+                    "does not describe the setting `{key}` (crates/noosphere-core/src/config.rs)"
+                ),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The tokens' declarations, as `--name: value` with spaces normalised.
+fn declarations(css: &str) -> BTreeSet<String> {
+    let decl = Regex::new(r"(--[a-z0-9-]+)\s*:\s*([^;]+);").unwrap();
+    decl.captures_iter(css)
+        .map(|c| {
+            format!(
+                "{}: {}",
+                &c[1],
+                c[2].split_whitespace().collect::<Vec<_>>().join(" ")
+            )
+        })
+        .collect()
+}
+
+/// Pages that keep their own copy of the tokens, so each stays one file.
+pub const TOKEN_COPIES: [&str; 2] = ["design/console.html", "design/index.html"];
+
+/// The console and overview use the docs' tokens, unchanged.
+pub fn check_tokens(root: &Path) -> Result<Vec<Problem>> {
+    let tokens =
+        fs::read_to_string(root.join("docs/theme/tokens.css")).context("docs/theme/tokens.css")?;
+    let want = declarations(&tokens);
+    let mut out = Vec::new();
+    for copy in TOKEN_COPIES {
+        let Ok(text) = fs::read_to_string(root.join(copy)) else {
+            out.push(problem(copy, "is missing"));
+            continue;
+        };
+        let have = declarations(&text);
+        let missing: Vec<&String> = want.difference(&have).collect();
+        if !missing.is_empty() {
+            out.push(problem(
+                copy,
+                format!(
+                    "does not match docs/theme/tokens.css; missing or changed: {}",
+                    missing
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Status is one of the agreed words, and no page uses a symbol instead.
+pub fn check_status_words(root: &Path) -> Result<Vec<Problem>> {
+    let st = Regex::new(r#"<strong class="st">([^<]*)</strong>"#).unwrap();
+    let mut out = Vec::new();
+    for p in doc_pages(root) {
+        // Examples of the markup in code are not uses of it.
+        let text = without_code(&fs::read_to_string(&p)?);
+        let r = rel(root, &p);
+        for c in st.captures_iter(&text) {
+            if !STATUS_WORDS.contains(&&c[1]) {
+                out.push(problem(
+                    r.clone(),
+                    format!(
+                        "uses the status word {:?}; use one of {}",
+                        &c[1],
+                        STATUS_WORDS.join(" ")
+                    ),
+                ));
+            }
+        }
+        if text.contains('✱') {
+            out.push(problem(
+                r.clone(),
+                "marks status with ✱; write <strong class=\"st\">Not built.</strong>",
+            ));
+        }
+        if text.contains("> [!") {
+            out.push(problem(
+                r.clone(),
+                "uses an alert box; write a status word instead",
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Which pages a change to which code should touch.
+#[derive(Debug, Deserialize)]
+pub struct DocMap {
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Rule {
+    /// Code paths: a file, or a folder ending in `/`.
+    pub code: Vec<String>,
+    /// Pages, relative to the repository, any of which counts as updated.
+    pub docs: Vec<String>,
+}
+
+fn matches(pattern: &str, path: &str) -> bool {
+    if let Some(prefix) = pattern.strip_suffix('/') {
+        path.starts_with(&format!("{prefix}/"))
+    } else {
+        path == pattern
+    }
+}
+
+/// Code changed under a rule with none of its pages changed.
+pub fn stale(map: &DocMap, changed: &BTreeSet<String>) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for rule in &map.rules {
+        let code: Vec<&String> = changed
+            .iter()
+            .filter(|c| rule.code.iter().any(|p| matches(p, c)))
+            .collect();
+        if code.is_empty() {
+            continue;
+        }
+        if rule
+            .docs
+            .iter()
+            .any(|d| changed.iter().any(|c| matches(d, c)))
+        {
+            continue;
+        }
+        out.push(problem(
+            code.iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            format!(
+                "changed, but none of these pages did: {}",
+                rule.docs.join(", ")
+            ),
+        ));
+    }
+    out
+}
+
+pub fn load_map(root: &Path) -> Result<DocMap> {
+    let p = root.join("docs/doc-map.json");
+    let text = fs::read_to_string(&p).context("docs/doc-map.json")?;
+    serde_json::from_str(&text).context("docs/doc-map.json")
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Files changed and not yet committed, untracked included: what a session
+/// is in the middle of.
+pub fn uncommitted_files(root: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for l in [
+        git(root, &["diff", "--name-only", "HEAD"]),
+        git(root, &["ls-files", "--others", "--exclude-standard"]),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        out.extend(l.lines().filter(|s| !s.is_empty()).map(str::to_string));
+    }
+    out
+}
+
+/// Files changed since `base` (default: where this branch left origin/main,
+/// else main), committed or not, untracked included.
+pub fn changed_files(root: &Path, base: Option<&str>) -> BTreeSet<String> {
+    let base = base.map(str::to_string).or_else(|| {
+        ["origin/main", "main"]
+            .iter()
+            .find_map(|b| git(root, &["merge-base", "HEAD", b]).map(|s| s.trim().to_string()))
+    });
+    let mut out = BTreeSet::new();
+    let mut lists = vec![
+        git(root, &["diff", "--name-only", "HEAD"]),
+        git(root, &["ls-files", "--others", "--exclude-standard"]),
+    ];
+    if let Some(b) = base {
+        lists.push(git(root, &["diff", "--name-only", &format!("{b}...HEAD")]));
+    }
+    for l in lists.into_iter().flatten() {
+        out.extend(l.lines().filter(|s| !s.is_empty()).map(str::to_string));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap()
+    }
+
+    #[test]
+    fn the_docs_pass_their_checks() {
+        let problems = check(&repo()).unwrap();
+        assert!(
+            problems.is_empty(),
+            "the docs are out of step with the code:\n{}",
+            problems
+                .iter()
+                .map(|p| format!("  {p}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    #[test]
+    fn the_doc_map_names_real_files() {
+        let root = repo();
+        let map = load_map(&root).unwrap();
+        for rule in &map.rules {
+            for p in rule.code.iter().chain(&rule.docs) {
+                let path = root.join(p.trim_end_matches('/'));
+                assert!(
+                    path.exists(),
+                    "docs/doc-map.json names {p}, which does not exist"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn heading_ids_follow_mdbook() {
+        assert_eq!(heading_id("Path A · Sign in"), "path-a--sign-in");
+        assert_eq!(heading_id("`noosphere node`"), "noosphere-node");
+        assert_eq!(heading_id("What's left?"), "whats-left");
+    }
+
+    #[test]
+    fn a_code_change_without_its_pages_is_stale() {
+        let map = DocMap {
+            rules: vec![Rule {
+                code: vec!["crates/a/".into()],
+                docs: vec!["docs/a.md".into(), "docs/b/".into()],
+            }],
+        };
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(stale(&map, &set(&["crates/a/x.rs"])).len(), 1);
+        assert!(stale(&map, &set(&["crates/a/x.rs", "docs/b/c.md"])).is_empty());
+        assert!(stale(&map, &set(&["crates/ab/x.rs"])).is_empty());
+    }
+
+    #[test]
+    fn links_in_code_are_not_links() {
+        let t = "see [a](a.md) and `[b](b.md)`\n```\n[c](c.md)\n```\n";
+        let s = without_code(t);
+        assert!(s.contains("](a.md)") && !s.contains("b.md") && !s.contains("c.md"));
+    }
+}

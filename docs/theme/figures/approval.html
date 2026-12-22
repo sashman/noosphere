@@ -1,0 +1,34 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Bob's session sends a receipt</span>
+      <div class="seg" data-toggle="fig-appr" data-attr="data-ans" role="group" aria-label="The human's answer">
+        <button type="button" value="accept" aria-pressed="true">Accepts</button>
+        <button type="button" value="decline" aria-pressed="false">Declines</button>
+      </div>
+    </div>
+    <div class="scroll">
+    <svg id="fig-appr" data-ans="accept" viewBox="0 0 960 360" role="img" aria-label="Claude Code calls the noosphere tool. The server answers that input is required and returns an approval dialog. Claude Code shows it to the human. If the human ticks send and accepts, Claude Code calls again with the answer and the server publishes to the node. If the human declines, the server returns not sent.">
+      <g text-anchor="middle">
+        <rect class="box" x="40" y="20" width="140" height="40" rx="10"/><text class="t" x="110" y="45">Bob, the human</text>
+        <rect class="box" x="270" y="20" width="140" height="40" rx="10"/><text class="t" x="340" y="45">Claude Code</text>
+        <rect class="box" x="510" y="20" width="140" height="40" rx="10"/><text class="t" x="580" y="45">noosphere-mcp</text>
+        <rect class="box" x="750" y="20" width="140" height="40" rx="10"/><text class="t" x="820" y="45">node</text>
+      </g>
+      <path class="wire" d="M110 60V340M340 60V340M580 60V340M820 60V340"/>
+      <g text-anchor="middle">
+        <path class="solid" d="M346 100H574" marker-end="url(#arr)"/><text class="s" x="460" y="92">1 · noosphere_acknowledge</text>
+        <path class="observe" d="M574 140H346" marker-end="url(#arr-s)" style="stroke-dasharray:none"/><text class="s" x="460" y="132">2 · input required: dialog</text>
+        <path d="M334 180H116" fill="none" stroke="var(--finding)" stroke-width="1.75" marker-end="url(#arr)"/><text class="s f-text" x="225" y="172">3 · send this to the mesh?</text>
+        <g class="only-acc"><path class="solid" d="M116 220H334" marker-end="url(#arr)"/><text class="s" x="225" y="212">4 · ticks send, accepts</text></g>
+        <g class="only-dec"><path class="solid" d="M116 220H334" marker-end="url(#arr)"/><text class="s" x="225" y="212">4 · declines</text></g>
+        <path class="solid" d="M346 260H574" marker-end="url(#arr)"/><text class="s" x="460" y="252">5 · same call + answer</text>
+        <g class="only-acc"><path class="observe" d="M586 300H814" marker-end="url(#arr-s)" style="stroke-dasharray:none"/><text class="s" x="700" y="292">6 · publish receipt</text>
+          <path class="flow" d="M586 300H814"/></g>
+        <g class="only-dec"><path class="solid" d="M574 300H346" marker-end="url(#arr)"/><text class="s f-text" x="460" y="292">6 · not sent; do not retry</text></g>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Switch the answer. Steps 2 to 4 happen outside Claude Code's permission system, so auto mode stops at the dialog like any other mode. In field test 5, Bob's auto-mode session sat at the dialog for 15 seconds without sending until it was accepted.</figcaption>
+  </figure>
+</div>

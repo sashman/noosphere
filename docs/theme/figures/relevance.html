@@ -1,0 +1,32 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Bob's intent, scored for Alice</span>
+      <div class="seg" data-toggle="fig-rel" data-attr="data-case" role="group" aria-label="Case">
+        <button type="button" value="same" aria-pressed="true">Same words</button>
+        <button type="button" value="diff" aria-pressed="false">Different words</button>
+      </div>
+    </div>
+    <div class="scroll">
+    <svg id="fig-rel" data-case="same" viewBox="0 0 960 330" role="img" aria-label="Five stages: rules, structural overlap, keywords, embeddings and model triage. The first three are built. When both sides use the same words, keywords push the score over the threshold. When they use different words, only the embedding stage, not built yet, catches the overlap.">
+      <g text-anchor="middle">
+        <g><rect class="box" x="40" y="40" width="160" height="78" rx="12"/><text class="t" x="120" y="72">1 · Rules</text><text class="s" x="120" y="94">who may hear whom</text></g>
+        <g><rect class="box" x="220" y="40" width="160" height="78" rx="12"/><text class="t" x="300" y="72">2 · Structure</text><text class="s" x="300" y="94">repo, paths, APIs</text></g>
+        <g><rect class="box" x="400" y="40" width="160" height="78" rx="12"/><text class="t" x="480" y="72">3 · Keywords</text><text class="s" x="480" y="94">no model</text></g>
+        <g><rect class="box later" x="580" y="40" width="160" height="78" rx="12"/><text class="t" x="660" y="72">4 · Embeddings</text><text class="s" x="660" y="94">not built</text></g>
+        <g><rect class="box later" x="760" y="40" width="160" height="78" rx="12"/><text class="t" x="840" y="72">5 · Model triage</text><text class="s" x="840" y="94">off by default</text></g>
+      </g>
+      <path class="solid" d="M40 140H560"/><text class="s" x="40" y="160">built</text>
+      <path class="solid later" d="M580 140H920"/><text class="s" x="580" y="160">not built</text>
+      <text class="s" x="40" y="206">score</text>
+      <rect x="40" y="216" width="880" height="26" rx="13" fill="var(--paper)" stroke="var(--line)"/>
+      <rect id="rel-bar" x="40" y="216" width="0" height="26" rx="13" fill="var(--signal)"/>
+      <path d="M560 204V254" stroke="var(--finding)" stroke-width="2" stroke-dasharray="4 4"/>
+      <text class="s" x="566" y="204">delivery threshold</text>
+      <text id="rel-why" class="s" x="40" y="280">same repo · paths overlap · shared term: retry</text>
+      <text id="rel-out" class="t" x="40" y="310">Delivered to Alice's ambassador, with the reasons attached.</text>
+    </svg>
+    </div>
+    <figcaption>Switch the case. When both sides say "retry", the first three stages are enough. When two people build the same thing in different repos with different vocabulary, only embeddings catch it, which is why that stage comes soon after the first build. When unsure, the check delivers: a missed overlap is invisible, a false match costs a few tokens.</figcaption>
+  </figure>
+</div>

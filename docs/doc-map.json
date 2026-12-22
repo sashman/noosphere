@@ -1,0 +1,25 @@
+{
+  "rules": [
+    { "code": ["crates/noosphere-core/src/config.rs"], "docs": ["docs/reference/config.md", "docs/concepts/protocol.md"] },
+    { "code": ["crates/noosphere-core/src/"], "docs": ["docs/concepts/protocol.md", "docs/reference/categories.md"] },
+    { "code": ["crates/noosphere-node/src/journal.rs", "crates/noosphere-node/src/audit.rs"], "docs": ["docs/reference/journal.md", "docs/concepts/observability.md", "docs/security/audit.md"] },
+    { "code": ["crates/noosphere-node/src/link.rs", "crates/noosphere-transport/src/"], "docs": ["docs/concepts/machines.md", "docs/concepts/identity.md", "docs/security/network.md"] },
+    { "code": ["crates/noosphere-node/src/"], "docs": ["docs/concepts/", "docs/security/"] },
+    { "code": ["crates/noosphere-cli/src/enroll.rs", "crates/noosphere-cli/src/cert.rs", "crates/noosphere-cli/src/scim.rs"], "docs": ["docs/guides/org/", "docs/concepts/identity.md", "docs/security/identity.md"] },
+    { "code": ["crates/noosphere-cli/src/signin.rs", "crates/noosphere-cli/src/console.rs", "design/console.html"], "docs": ["docs/guides/org/console.md", "docs/guides/watch/console.md", "docs/concepts/observability.md", "docs/security/local.md"] },
+    { "code": ["crates/noosphere-cli/src/hook.rs"], "docs": ["docs/concepts/sessions.md", "docs/guides/connect/sessions.md", "docs/security/agents.md"] },
+    { "code": ["crates/noosphere-cli/src/ambassador.rs"], "docs": ["docs/concepts/ambassadors.md", "docs/guides/nodes/ambassador.md", "docs/security/agents.md"] },
+    { "code": ["crates/noosphere-cli/src/upgrade.rs", "install.sh", "scripts/release.sh", ".github/workflows/release.yml"], "docs": ["docs/guides/nodes/upgrade.md", "docs/start/install.md", "docs/project/releases.md"] },
+    { "code": ["crates/noosphere-cli/src/trace.rs"], "docs": ["docs/guides/watch/trace.md", "docs/reference/journal.md"] },
+    { "code": ["crates/noosphere-cli/src/rig.rs"], "docs": ["docs/guides/connect/openrig.md"] },
+    { "code": ["crates/noosphere-cli/src/beads.rs", "crates/noosphere-client/src/queue.rs", "crates/noosphere-client/src/beads.rs", "crates/noosphere-client/src/claude_tasks.rs"], "docs": ["docs/guides/connect/work-queues.md", "docs/guides/connect/new-adapter.md"] },
+    { "code": ["crates/noosphere-cli/src/hosted.rs", "crates/noosphere-client/src/github.rs", "crates/noosphere-client/src/linear.rs", "crates/noosphere-client/src/hosted.rs"], "docs": ["docs/guides/connect/hosted-factories.md"] },
+    { "code": ["crates/noosphere-client/src/devin.rs"], "docs": ["docs/guides/connect/devin.md"] },
+    { "code": ["crates/noosphere-client/src/gate.rs", "integrations/gate/"], "docs": ["docs/guides/connect/gate.md"] },
+    { "code": ["crates/noosphere-client/src/a2a.rs", "integrations/bridge/"], "docs": ["docs/guides/connect/a2a.md", "docs/guides/connect/bridges.md"] },
+    { "code": ["crates/noosphere-cli/src/observe.rs", "crates/noosphere-client/src/observe.rs"], "docs": ["docs/guides/connect/observe.md"] },
+    { "code": ["crates/noosphere-mcp/src/"], "docs": ["docs/reference/mcp-tools.md", "docs/reference/http.md", "docs/guides/connect/mcp.md"] },
+    { "code": ["integrations/claude-code/", "integrations/codex/", "integrations/opencode/"], "docs": ["docs/guides/connect/sessions.md", "docs/start/one-machine.md"] },
+    { "code": ["docs/theme/tokens.css"], "docs": ["docs/project/visual-language.md"] }
+  ]
+}

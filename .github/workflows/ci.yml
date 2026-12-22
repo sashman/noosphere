@@ -16,9 +16,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       # rustup reads rust-toolchain.toml and installs the pinned toolchain.
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Includes the docs checks (noosphere-docs) and the command-line reference.
       - run: cargo test --workspace
+      - name: Code changed with its pages
+        if: github.event_name == 'pull_request'
+        run: |
+          cargo run -q -p noosphere-docs -- changed --base "origin/${{ github.base_ref }}" || echo "::warning::Some code changed without the pages docs/doc-map.json names for it (see above)."
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+      - run: mdbook build docs

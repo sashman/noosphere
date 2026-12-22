@@ -152,6 +152,8 @@ impl FileStore {
     /// that cannot be written leaves the store in memory only.
     pub fn open(path: impl Into<PathBuf>, capacity: usize) -> Self {
         let path = path.into();
+        // It holds message text: an older release may have left it readable.
+        noosphere_transport::private::make_private(&path);
         let mut mem = MemoryStore::new(capacity);
         let mut bad = 0usize;
         if let Ok(text) = std::fs::read_to_string(&path) {

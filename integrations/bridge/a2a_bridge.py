@@ -3,7 +3,7 @@
 
 It talks A2A 1.0 to `noosphere-mcp --listen` (see docs/a2a.md), using only
 the standard library, so it can be copied into a factory's own app or called
-as a command from one. See docs/bridges.md for how to use it.
+as a command from one. See docs/guides/connect/bridges.md for how to use it.
 
     a2a_bridge.py announce --summary "Add retry to refund calls" \
         --plan-file brief.md --path src/refunds --topic refund \

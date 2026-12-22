@@ -1,0 +1,61 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Alice and Bob</span>
+      <div class="btn-row">
+        <button type="button" class="btn" id="sc-prev">Back</button>
+        <button type="button" class="btn" id="sc-play" aria-pressed="true">Pause</button>
+        <button type="button" class="btn" id="sc-next">Next</button>
+      </div>
+    </div>
+    <div class="scroll">
+    <svg id="fig-scenario" data-step="1" viewBox="0 76 960 290" role="img" aria-label="Bob's session publishes an intent and holds its plan. The node puts it at the front door of Alice's project, where a headless ambassador judges it against Alice's code and replies with a finding. Bob's plan is stopped with the finding, a note wakes Alice's idle session, and Bob's waiting receipt goes back to Alice's session.">
+      <path class="wire" d="M92 170H170M330 170H410M550 170H635M780 301H890V212"/>
+      <use class="human" href="#human" x="50" y="146" width="40" height="44"/>
+      <text class="t" x="70" y="210" text-anchor="middle">Bob</text>
+      <g id="sc-session">
+        <rect class="box" x="170" y="130" width="160" height="80" rx="12"/>
+        <text class="t" x="250" y="166" text-anchor="middle">Bob's session</text>
+        <text class="s" x="250" y="186" text-anchor="middle">plan held up to 20 s</text>
+      </g>
+      <g id="sc-node">
+        <rect class="box" x="410" y="130" width="140" height="80" rx="12"/>
+        <text class="t" x="480" y="166" text-anchor="middle">node</text>
+        <text class="s" x="480" y="186" text-anchor="middle">front door · home</text>
+      </g>
+      <rect class="boundary" x="617" y="100" width="196" height="252" rx="14"/>
+      <text class="s" x="629" y="92">Alice's project</text>
+      <g id="sc-amb">
+        <rect class="box" x="635" y="130" width="160" height="80" rx="12"/>
+        <text class="t" x="715" y="166" text-anchor="middle">headless ambassador</text>
+        <text class="s" x="715" y="186" text-anchor="middle">claude -p, read-only</text>
+      </g>
+      <path id="sc-note" class="solid" d="M715 214V266" marker-end="url(#arr)"/>
+      <text class="s" x="725" y="246">note</text>
+      <g id="sc-alice">
+        <rect class="box" x="650" y="270" width="130" height="62" rx="12"/>
+        <text class="t" x="715" y="297" text-anchor="middle">Alice's session</text>
+        <text class="s" x="715" y="316" text-anchor="middle">idle until woken</text>
+      </g>
+      <use class="human" href="#human" x="870" y="146" width="40" height="44"/>
+      <text class="t" x="890" y="128" text-anchor="middle">Alice</text>
+      <g id="sc-card">
+        <rect class="box" x="150" y="246" width="420" height="106" rx="12"/>
+        <text class="s" x="168" y="270">FINDING · REUSE · URGENT</text>
+        <text x="168" y="294" font-size="13.5">retry-kit already does backoff with jitter.</text>
+        <text x="168" y="313" font-size="13.5">It lacks Retry-After and a retry predicate.</text>
+        <text x="168" y="337" font-size="13.5" font-weight="600">Agree with Alice before building.</text>
+      </g>
+      <g id="sc-packets"></g>
+    </svg>
+    </div>
+    <ol class="steps" id="sc-steps">
+      <li class="is-active"><button type="button"><strong>Publish and hold</strong>Bob's session leaves plan mode. A hook publishes the plan as an intent and holds it for up to 20 seconds.</button></li>
+      <li><button type="button"><strong>Front door</strong>The node matches the intent to Alice's project and queues it at her front door, which her headless ambassador collects. Her session is not disturbed.</button></li>
+      <li><button type="button"><strong>Judge</strong>One read-only Claude run reads retry-kit and replies with an urgent reuse finding, about 8 seconds after Bob published.</button></li>
+      <li><button type="button"><strong>Both humans</strong>Bob's plan is stopped with the finding attached. Alice's ambassador leaves her a note, which wakes her idle session.</button></li>
+      <li><button type="button"><strong>Answer</strong>Bob's human decides to wait. His session sends a "waiting" receipt, approved in a dialog, and it wakes Alice's session.</button></li>
+    </ol>
+    <figcaption>Nothing from the mesh reaches a session without passing its front door, and everything a session sends is approved by its human. An org observer can join later as one more participant.</figcaption>
+  </figure>
+</div>

@@ -5,6 +5,8 @@ mod ambassador;
 mod beads;
 mod cert;
 mod console;
+#[cfg(test)]
+mod docs;
 mod enroll;
 mod factory;
 mod hook;
@@ -111,7 +113,7 @@ struct LinkArgs {
     revocations: Option<PathBuf>,
     /// Enroll nodes whose person signs in with the organisation's identity
     /// provider: a JSON file naming the provider, the client, the group
-    /// that may enroll and the signing key (docs/sign-in.md). Org nodes
+    /// that may enroll and the signing key (docs/guides/org/sign-in.md). Org nodes
     /// only.
     #[arg(long)]
     enroll: Option<PathBuf>,
@@ -301,7 +303,7 @@ enum Command {
         open: bool,
         /// On an org node: serve the console to the people the
         /// organisation's sign-in admits, per this settings file
-        /// (docs/sign-in.md, "The org console"), instead of on this
+        /// (docs/guides/org/console.md), instead of on this
         /// machine with a token.
         #[arg(long, value_name = "FILE")]
         sign_in: Option<PathBuf>,
@@ -387,7 +389,7 @@ enum Command {
     /// Answers a framework's check before a tool call: reads one JSON
     /// request on stdin (`{"tool", "args"}`, or `{"op": "answer",
     /// "findings", "approved"}`) and prints the answer. What the shims in
-    /// integrations/ call. See docs/gate.md.
+    /// integrations/ call. See docs/guides/connect/gate.md.
     Gate,
     /// Runs as a Claude Code or Codex hook. Reads the hook input on stdin.
     Hook {
@@ -455,6 +457,11 @@ fn quiet_on_broken_pipe() {
 async fn main() -> Result<()> {
     quiet_on_broken_pipe();
     let cli = Cli::parse();
+    // What Noosphere writes (messages, journals, keys, tokens) is its owner's
+    // alone. `upgrade` installs programs for others to run, so it is left be.
+    if !matches!(cli.command, Command::Upgrade(_)) {
+        noosphere_transport::private::keep_new_files_private();
+    }
     match &cli.command {
         Command::Hook { event, agent } => return hook::run(*event, *agent).await,
         Command::Node {
@@ -1209,15 +1216,24 @@ async fn run_node(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cli_reference_is_current() {
+        use clap::CommandFactory;
+        crate::docs::check_page(
+            env!("CARGO_MANIFEST_DIR"),
+            "noosphere",
+            super::Cli::command(),
+        );
+    }
     use super::*;
 
     #[test]
     fn a_card_is_trusted_only_when_a_listed_node_signed_it_for_its_own_participant() {
         let key = NodeKey::generate();
-        let list = TrustList::parse(&format!("{} sash beauty\n", key.public()), "test").unwrap();
+        let list = TrustList::parse(&format!("{} sash bravo\n", key.public()), "test").unwrap();
         let mut card = serde_json::json!({"name": "dan", "capabilities": {"extensions": [{
             "uri": noosphere_core::card::A2A_EXTENSION,
-            "params": {"participant": "sash/beauty/dan", "key": key.public()}}]}});
+            "params": {"participant": "sash/bravo/dan", "key": key.public()}}]}});
         let (ok, report) = card_report(&card, &list);
         assert!(!ok && report.contains("Not signed"), "{report}");
         card["signatures"] = serde_json::json!([key.sign_card(&card, None)]);

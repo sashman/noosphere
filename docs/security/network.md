@@ -1,0 +1,142 @@
+# Between machines
+
+Each machine runs its own node, and nodes on different machines talk over
+links: one TCP connection per pair of nodes, used in both directions,
+whichever node dialled. This page says how a link is protected, what a
+linked node may ask for, and how a node refuses one it does not trust. How
+nodes come to be trusted at all is on the next page,
+[Identity and access](identity.md).
+
+The ideas are introduced in [Across machines](../concepts/machines.md) and
+[Trust and identity](../concepts/identity.md).
+
+## Every link is encrypted
+
+Before any message, the dialling node sends one plain line naming the
+protocol, and the two nodes run a Noise handshake,
+`Noise_XX_25519_ChaChaPoly_BLAKE2s` (the `snow` crate). After it, every
+byte of the connection is encrypted, in Noise messages of at most 64 KiB.
+
+- **One key per node.** Each node's static Noise key is its Ed25519 node
+  key in X25519 form, converted as libsodium does, so there is no second
+  key to make, copy or trust. Using one key for both is analysed in
+  [ePrint 2021/509](https://eprint.iacr.org/2021/509).
+- **No plain mode.** Encryption has no off switch. A node never sends a
+  message before the handshake, and the handshake must finish within ten
+  seconds.
+- **What a tap on the wire sees.** The plain first line, and then only
+  ciphertext: no plan, summary, id or handshake text. The link tests check
+  exactly that.
+
+## Proving who is on the other end
+
+Inside the encrypted connection, each node proves it holds its key:
+
+1. Each side sends a fresh nonce, and the other signs it with its node
+   key.
+2. The key must be trusted for the node name it claims, by the trust list
+   or a certificate (see [Identity and access](identity.md)). A key that
+   belongs to another node is refused.
+3. The X25519 form of that key must be the key the connection is encrypted
+   to. So no node can pass on another node's handshake over a connection
+   encrypted to its own key.
+
+A node that fails any step is refused, and the refusal goes in both nodes'
+journals as a `link` entry with the reason (`untrusted key`, `bad proof`,
+`encryption key does not match`, `key belongs to another node`).
+
+## Every message is signed where it starts
+
+The node a message is published on signs it with its node key. Every node
+that receives it, directly or through an org node, checks:
+
+- the signature, against the key it trusts for the node of origin;
+- that the sender's id starts with that node's `person/node/` prefix, so
+  no node can speak for another person's participants;
+- that the body matches its category.
+
+So an org node can pass a message on but cannot change it or write one in
+someone else's name. It can still read it, hold it back or drop it (see
+[Threat model](threat-model.md)).
+
+## What a link may do
+
+A linked node may ask for only these things. Anything else is refused with
+"a link may only relay, fetch, catch up and list participants".
+
+| Request | What it does |
+|---|---|
+| `ping` | Version check |
+| `participants` | List who is on the node (see [What leaves your machine](what-leaves.md#to-every-linked-node)) |
+| `relay` | Hand over a signed message |
+| `fetch` | Ask for an intent's plan, which the sender's node refuses under `share-plans: never` |
+| `catch-up` | Ask for what it missed since its saved cursor |
+| `key-changes`, `certificates`, `revocations` | Pass on records that are themselves signed and checked |
+
+A node never dials an address another node advertises: `--advertise` is
+only shown in logs and journals. A catch-up gives an ordinary node only
+mesh-wide messages and those addressed to its own participants; only a
+node marked `org` gets what is addressed to people on other nodes. A node
+keeps what it passed on for `--hold-hours` (24 by default) so nodes that
+were away can catch up.
+
+## Who may connect
+
+`noosphere node --listen` takes connections from anyone who can reach the
+address, so use an address only trusted machines reach, such as a tailnet
+address. A connection that does not complete the handshake and the proof
+above gets nothing but the refusal. On an org node with `--enroll`, an
+unproven connection may also ask where to sign in and present a sign-in
+token, which is how enrollment works (see
+[Identity and access](identity.md#enrolling-a-persons-node)).
+
+A node needs no listener to be a full member: one that only dials out
+(`--peer`) is treated exactly like one that was dialled.
+
+## Refused keys
+
+When a node refuses a key it does not trust, it keeps the refused
+connection open (at most 64 at once, for at most ten minutes) and, when its
+own trust list changes, says so on it. The refused node then dials again at
+once instead of at its next retry, which backs off to 30 seconds. An older
+node closes the connection instead.
+
+Each node reads its trust list again every five seconds
+(`--reload-trust-every`; `0` reads it only at start). A key taken off the
+list, or a certificate that expires or is revoked, closes that node's links
+at once.
+
+## Replacing a key
+
+`noosphere identity --rotate` makes a new key pair and a record saying
+"node X's key is now N", signed with both the old key and the new one,
+kept next to the key in `node-key.key-changes.jsonl`. The record travels in
+every link handshake. A node that trusts the old key takes the new one,
+keeps the change in `<trust list>.changes` (the list itself is left as you
+wrote it), closes links on the old key and refuses it from then on. See
+[Replace a key](../guides/nodes/keys.md).
+
+`--take-key-changes off` turns this off; a new key then goes in the list
+by hand.
+
+<strong class="st">Limit.</strong> A key change cannot recover from a
+stolen key: the thief can sign a record too. Take a stolen key off every
+trust list, or revoke its certificate (see [Identity and access](identity.md)).
+
+## Key conflicts
+
+Two different changes for the same old key mean someone else holds that
+key. The node takes neither, refuses that node, journals a `trust` entry
+with `key-conflict`, and passes both changes on, so every node refuses it.
+A person settles it by editing the trust list and the `.changes` file.
+
+## Versions
+
+Links speak protocol 1, which nodes have spoken since 0.2. A newer node
+that gets a plain request from an older one answers, in the old protocol,
+that it needs 0.2 or newer, and journals the older node once; a newer node
+that gets a plain error back says the peer runs an older Noosphere. There
+is no fallback to an unencrypted link. Every node in an organisation runs
+one release; see [Upgrade](../guides/nodes/upgrade.md).
+
+Next: [Identity and access](identity.md).

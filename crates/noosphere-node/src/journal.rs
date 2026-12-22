@@ -87,6 +87,7 @@ impl Journal {
     }
 
     fn open_capped(path: &Path, keep_ms: u64, max: usize, now_ms: u64) -> Self {
+        noosphere_transport::private::make_private(path);
         let mut entries = VecDeque::new();
         let (mut bad, mut old) = (0, 0);
         if let Ok(f) = std::fs::File::open(path) {

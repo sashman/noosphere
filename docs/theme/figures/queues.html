@@ -1,0 +1,42 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar"><span class="plate-title">Alice's queues at the node</span></div>
+    <div class="scroll">
+    <svg viewBox="0 0 960 320" role="img" aria-label="Intents and asks from peers go into Alice's front-door queue, which her headless ambassador collects. Findings, receipts, replies to her own messages and her ambassador's notes go into her home queue, which her session collects. If the ambassador stops collecting for two minutes, the session collects the front door too.">
+      <g>
+        <text class="s" x="40" y="96">intent from a peer</text>
+        <text class="s" x="40" y="126">ask from a peer</text>
+        <path class="wire" d="M190 92H330M190 122H330" marker-end="url(#arr-s)"/>
+        <path class="flow" d="M190 92H330"/><path class="flow" d="M190 122H330"/>
+        <text class="s" x="40" y="206">finding, receipt, decision</text>
+        <text class="s" x="40" y="236">reply to her own message</text>
+        <text class="s" x="40" y="266">note from her ambassador</text>
+        <path class="wire" d="M232 202H330M232 232H330M232 262H330" marker-end="url(#arr)"/>
+        <path class="flow" d="M232 202H330"/><path class="flow" d="M232 232H330"/><path class="flow" d="M232 262H330"/>
+      </g>
+      <rect class="box" x="300" y="40" width="360" height="262" rx="14"/>
+      <text class="t" x="320" y="66">node</text>
+      <g class="swap"><rect x="330" y="80" width="300" height="56" rx="28"/>
+        <text x="352" y="104">front door</text><text class="s" x="352" y="123">asks for an answer</text></g>
+      <g class="chip"><rect x="330" y="200" width="300" height="70" rx="28"/>
+        <text x="352" y="230">home</text><text class="s" x="352" y="250">for the human</text></g>
+      <g fill="var(--signal)"><circle cx="560" cy="108" r="5"/><circle cx="580" cy="108" r="5"/><circle cx="600" cy="108" r="5"/></g>
+      <g fill="var(--finding)"><circle cx="560" cy="235" r="5"/><circle cx="580" cy="235" r="5"/><circle cx="600" cy="235" r="5"/></g>
+      <path class="wire" d="M630 108H730" marker-end="url(#arr-s)"/><path class="flow" d="M630 108H730"/>
+      <text class="s" x="680" y="98" text-anchor="middle">collects</text>
+      <path class="wire" d="M630 235H730" marker-end="url(#arr)"/><path class="flow" d="M630 235H730"/>
+      <text class="s" x="680" y="225" text-anchor="middle">collects</text>
+      <path class="observe" d="M612 136C690 150 690 186 730 200" marker-end="url(#arr-s)"/>
+      <text class="s" x="600" y="168" text-anchor="end">if no ambassador</text>
+      <text class="s" x="600" y="183" text-anchor="end">for 2 minutes</text>
+      <rect class="box" x="730" y="70" width="190" height="76" rx="12"/>
+      <text class="t" x="825" y="102" text-anchor="middle">headless ambassador</text>
+      <text class="s" x="825" y="122" text-anchor="middle">ambassador seat</text>
+      <rect class="box" x="730" y="198" width="190" height="76" rx="12"/>
+      <text class="t" x="825" y="230" text-anchor="middle">Alice's session</text>
+      <text class="s" x="825" y="250" text-anchor="middle">session seat</text>
+    </svg>
+    </div>
+    <figcaption>A reply to Alice's own intent or ask goes home even though asks normally use the front door: the conversation she started belongs to her session. Nothing is lost when the ambassador stops; only who sees a message changes.</figcaption>
+  </figure>
+</div>

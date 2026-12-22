@@ -307,16 +307,16 @@ fn is_error(r: &Response, code: ErrorCode) -> bool {
 
 #[tokio::test]
 async fn an_overlap_is_caught_across_two_nodes() {
-    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
-    // Only beauty is told about prime; prime links back on its own.
-    let prime = start(&mut o, "prime", &[]).await;
-    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
+    let mut o = org(&[("alpha", "sash"), ("bravo", "bea")]);
+    // Only bravo is told about alpha; alpha links back on its own.
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let bravo = start(&mut o, "bravo", &[&alpha.link_addr]).await;
 
-    let mut alice = join(&prime.local, "alice").await;
-    let mut bob = join(&beauty.local, "bob").await;
+    let mut alice = join(&alpha.local, "alice").await;
+    let mut bob = join(&bravo.local, "bob").await;
     // On other machines, participants are known by person and node.
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
-    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
+    until_listed(&mut bob, "sash/alpha/alice", "alpha").await;
 
     // Each node lists its own participant as local, once.
     let on_prime = participants(&mut alice).await;
@@ -344,8 +344,8 @@ async fn an_overlap_is_caught_across_two_nodes() {
     )
     .await;
 
-    // Bob's intent is scored on prime, against Alice's profile there. His
-    // plan stays on beauty until Alice matches, then prime fetches it.
+    // Bob's intent is scored on alpha, against Alice's profile there. His
+    // plan stays on bravo until Alice matches, then alpha fetches it.
     let (intent_id, n) = publish(
         &mut bob,
         draft(
@@ -357,12 +357,12 @@ async fn an_overlap_is_caught_across_two_nodes() {
     )
     .await;
     assert_eq!(n, 1, "delivered to Alice on the other node");
-    assert!(intent_id.as_str().ends_with("-beauty"), "{intent_id}");
+    assert!(intent_id.as_str().ends_with("-bravo"), "{intent_id}");
 
     let got = inbox(&mut alice, "alice", 1_000, None).await;
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].envelope.id, intent_id);
-    assert_eq!(got[0].envelope.from.as_str(), "bea/beauty/bob");
+    assert_eq!(got[0].envelope.from.as_str(), "bea/bravo/bob");
     let intent: Intent = got[0].envelope.body_as().unwrap();
     assert_eq!(
         intent.plan.as_deref(),
@@ -395,11 +395,11 @@ async fn an_overlap_is_caught_across_two_nodes() {
     )
     .await;
     assert_eq!(n, 1);
-    assert!(finding_id.as_str().ends_with("-prime"));
+    assert!(finding_id.as_str().ends_with("-alpha"));
     let replies = inbox(&mut bob, "bob", 1_000, Some(&intent_id)).await;
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].envelope.id, finding_id);
-    assert_eq!(replies[0].envelope.from.as_str(), "sash/prime/alice");
+    assert_eq!(replies[0].envelope.from.as_str(), "sash/alpha/alice");
     assert_eq!(
         replies[0].envelope.to,
         Recipient::Participant(pid("bob")),
@@ -426,27 +426,27 @@ async fn an_overlap_is_caught_across_two_nodes() {
         .await
         .unwrap();
     assert!(is_error(&r, ErrorCode::NotJoined), "{r:?}");
-    drop(beauty.node);
+    drop(bravo.node);
 }
 
 #[tokio::test]
 async fn a_plan_stays_home_unless_someone_matches() {
-    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
-    let prime = start(&mut o, "prime", &[]).await;
-    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
+    let mut o = org(&[("alpha", "sash"), ("bravo", "bea")]);
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let bravo = start(&mut o, "bravo", &[&alpha.link_addr]).await;
     let mut carol = join_with(
-        &prime.local,
+        &alpha.local,
         "carol",
         Some("Dark mode for the iOS app"),
         None,
     )
     .await;
-    let mut bob = join(&beauty.local, "bob").await;
-    let mut dan = join_with(&beauty.local, "dan", None, Some(SharePlans::Full)).await;
-    until_listed(&mut carol, "bea/beauty/bob", "beauty").await;
-    until_listed(&mut carol, "bea/beauty/dan", "beauty").await;
+    let mut bob = join(&bravo.local, "bob").await;
+    let mut dan = join_with(&bravo.local, "dan", None, Some(SharePlans::Full)).await;
+    until_listed(&mut carol, "bea/bravo/bob", "bravo").await;
+    until_listed(&mut carol, "bea/bravo/dan", "bravo").await;
 
-    // Nobody on prime matches: prime keeps the intent without its plan.
+    // Nobody on alpha matches: alpha keeps the intent without its plan.
     let (id, n) = publish(
         &mut bob,
         draft("bob", Recipient::Mesh, &retry_intent("Secret steps."), None),
@@ -457,7 +457,7 @@ async fn a_plan_stays_home_unless_someone_matches() {
         .await
         .into_iter()
         .find(|e| e.id == id)
-        .expect("prime records the intent");
+        .expect("alpha records the intent");
     let kept: Intent = kept.body_as().unwrap();
     assert_eq!(kept.plan, None);
     assert!(kept.plan_withheld);
@@ -481,12 +481,12 @@ async fn a_plan_stays_home_unless_someone_matches() {
 
 #[tokio::test]
 async fn a_plan_never_leaves_when_the_sender_keeps_it() {
-    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
-    let prime = start(&mut o, "prime", &[]).await;
-    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
-    let mut alice = join(&prime.local, "alice").await;
-    let mut bob = join_with(&beauty.local, "bob", None, Some(SharePlans::Never)).await;
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    let mut o = org(&[("alpha", "sash"), ("bravo", "bea")]);
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let bravo = start(&mut o, "bravo", &[&alpha.link_addr]).await;
+    let mut alice = join(&alpha.local, "alice").await;
+    let mut bob = join_with(&bravo.local, "bob", None, Some(SharePlans::Never)).await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
     publish(
         &mut alice,
         draft(
@@ -533,22 +533,22 @@ async fn a_plan_never_leaves_when_the_sender_keeps_it() {
 
 #[tokio::test]
 async fn an_org_node_connects_people_who_only_link_to_it() {
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
-    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
+    let bravo = start(&mut o, "bravo", &[&hub.link_addr]).await;
 
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    let mut bob = join(&beauty.local, "bob").await;
+    let mut bob = join(&bravo.local, "bob").await;
     // Each learns of the other through the org node, on the right node.
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
-    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
+    until_listed(&mut bob, "sash/alpha/alice", "alpha").await;
 
     let (intent_id, n) = publish(
         &mut bob,
@@ -590,7 +590,7 @@ async fn an_org_node_connects_people_who_only_link_to_it() {
     assert_eq!(n, 1);
     let replies = inbox(&mut bob, "bob", 1_000, Some(&intent_id)).await;
     assert_eq!(replies.len(), 1);
-    assert_eq!(replies[0].envelope.from.as_str(), "sash/prime/alice");
+    assert_eq!(replies[0].envelope.from.as_str(), "sash/alpha/alice");
 
     // The org node keeps no plan it did not need.
     let mut admin = Client::connect(&hub.local).await.unwrap();
@@ -634,19 +634,19 @@ async fn link_as(c: &mut Client<BoxStream>, node: &str, key: &NodeKey, to: &str)
 
 #[tokio::test]
 async fn links_need_a_trusted_key_and_can_only_relay() {
-    let mut o = org(&[("prime", "sash"), ("other", "otto")]);
+    let mut o = org(&[("alpha", "sash"), ("other", "otto")]);
     let other_key = o.keys.remove("other").unwrap();
-    let prime_key_public = o.trust.by_name("prime").unwrap().0;
-    let prime = start(&mut o, "prime", &[]).await;
-    let mut alice = join(&prime.local, "alice").await;
+    let prime_key_public = o.trust.by_name("alpha").unwrap().0;
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let mut alice = join(&alpha.local, "alice").await;
 
     // Nothing before hello and link.
-    let mut c = link_client(&prime.link_addr, &other_key).await;
+    let mut c = link_client(&alpha.link_addr, &other_key).await;
     let r = c.request(Request::Participants).await.unwrap();
     assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
 
-    // The challenge proves prime holds its key.
-    let mut c = link_client(&prime.link_addr, &other_key).await;
+    // The challenge proves alpha holds its key.
+    let mut c = link_client(&alpha.link_addr, &other_key).await;
     let r = c
         .request(Request::Hello {
             node: "other".into(),
@@ -660,7 +660,7 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
     assert_eq!(key, prime_key_public);
     assert!(noosphere_node::identity::verify(
         &key,
-        &noosphere_node::identity::accept_message("abc", "prime", "other"),
+        &noosphere_node::identity::accept_message("abc", "alpha", "other"),
         &proof
     ));
 
@@ -668,15 +668,15 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
     // nowhere.
     let mallory = NodeKey::generate();
     for name in ["mallory", "other"] {
-        let mut c = link_client(&prime.link_addr, &mallory).await;
-        let r = link_as(&mut c, name, &mallory, "prime").await;
+        let mut c = link_client(&alpha.link_addr, &mallory).await;
+        let r = link_as(&mut c, name, &mallory, "alpha").await;
         assert!(is_error(&r, ErrorCode::Unauthorized), "{name}: {r:?}");
     }
 
     // Other's key and proof, over a connection encrypted to another key,
     // as if mallory passed on other's handshake: refused.
-    let mut c = link_client(&prime.link_addr, &mallory).await;
-    let r = link_as(&mut c, "other", &other_key, "prime").await;
+    let mut c = link_client(&alpha.link_addr, &mallory).await;
+    let r = link_as(&mut c, "other", &other_key, "alpha").await;
     match &r {
         Response::Error {
             code: ErrorCode::Unauthorized,
@@ -686,15 +686,15 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
     }
 
     // Trusted: participants and relays, but no client requests.
-    let mut c = link_client(&prime.link_addr, &other_key).await;
-    let r = link_as(&mut c, "other", &other_key, "prime").await;
+    let mut c = link_client(&alpha.link_addr, &other_key).await;
+    let r = link_as(&mut c, "other", &other_key, "alpha").await;
     assert_eq!(
         r,
         Response::Linked {
-            node: "prime".into()
+            node: "alpha".into()
         }
     );
-    // Linked: requests go both ways now. Prime asks too; this end lists
+    // Linked: requests go both ways now. Alpha asks too; this end lists
     // no one and has nothing to catch up.
     let (reader, writer) = c.into_parts();
     let c = TwoWay::start(
@@ -724,7 +724,7 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
     match r {
         Response::Participants { items } => {
             assert_eq!(items.len(), 1);
-            assert_eq!(items[0].id.as_str(), "sash/prime/alice");
+            assert_eq!(items[0].id.as_str(), "sash/alpha/alice");
         }
         other => panic!("{other:?}"),
     }
@@ -749,9 +749,9 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
         signature,
     };
 
-    // Other cannot speak for prime's participants, or for anyone else's,
+    // Other cannot speak for alpha's participants, or for anyone else's,
     // even with its own signature; nor sign as another node.
-    let spoof = envelope("1-0-other", "sash/prime/alice", Recipient::Mesh);
+    let spoof = envelope("1-0-other", "sash/alpha/alice", Recipient::Mesh);
     let r = c
         .request(relay(&spoof, "other", other_key.sign_envelope(&spoof)))
         .await
@@ -760,12 +760,12 @@ async fn links_need_a_trusted_key_and_can_only_relay() {
     let to_alice = envelope(
         "2-0-other",
         "otto/other/zed",
-        Recipient::Participant(pid("sash/prime/alice")),
+        Recipient::Participant(pid("sash/alpha/alice")),
     );
     let r = c
         .request(relay(
             &to_alice,
-            "prime",
+            "alpha",
             other_key.sign_envelope(&to_alice),
         ))
         .await
@@ -813,9 +813,9 @@ async fn an_unreachable_peer_does_not_hold_up_publishing() {
     let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let dead_addr = dead.local_addr().unwrap().to_string();
     drop(dead);
-    let mut o = org(&[("prime", "sash")]);
-    let prime = start(&mut o, "prime", &[&dead_addr]).await;
-    let mut alice = join(&prime.local, "alice").await;
+    let mut o = org(&[("alpha", "sash")]);
+    let alpha = start(&mut o, "alpha", &[&dead_addr]).await;
+    let mut alice = join(&alpha.local, "alice").await;
     let started = std::time::Instant::now();
     let (_, n) = publish(
         &mut alice,
@@ -861,12 +861,12 @@ fn finding_for(intent: &MessageId, summary: &str) -> Finding {
 
 #[tokio::test]
 async fn a_node_that_was_away_gets_what_it_missed() {
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
-    let mut bob = join(&beauty.local, "bob").await;
+    let bravo = start(&mut o, "bravo", &[&hub.link_addr]).await;
+    let mut bob = join(&bravo.local, "bob").await;
 
-    // Prime is away: Bob publishes an intent, and a finding for Alice by
+    // Alpha is away: Bob publishes an intent, and a finding for Alice by
     // her full id, which the org node holds for her node.
     let (intent_id, n) = publish(
         &mut bob,
@@ -883,19 +883,19 @@ async fn a_node_that_was_away_gets_what_it_missed() {
         &mut bob,
         draft(
             "bob",
-            Recipient::Participant(pid("sash/prime/alice")),
+            Recipient::Participant(pid("sash/alpha/alice")),
             &finding_for(&intent_id, "Is retry-kit ready for this?"),
             Some(&intent_id),
         ),
     )
     .await;
     assert_eq!(n, 0, "held, not delivered");
-    // And one for Carol, who will join prime only after it is back.
+    // And one for Carol, who will join alpha only after it is back.
     publish(
         &mut bob,
         draft(
             "bob",
-            Recipient::Participant(pid("sash/prime/carol")),
+            Recipient::Participant(pid("sash/alpha/carol")),
             &finding_for(&intent_id, "Does payments dedupe retries?"),
             Some(&intent_id),
         ),
@@ -915,16 +915,16 @@ async fn a_node_that_was_away_gets_what_it_missed() {
         .unwrap();
     assert!(is_error(&r, ErrorCode::NotJoined), "{r:?}");
 
-    // Prime comes back, with Alice joined, and links to the org node.
-    let prime = start(&mut o, "prime", &[]).await;
+    // Alpha comes back, with Alice joined, and links to the org node.
+    let alpha = start(&mut o, "alpha", &[]).await;
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    prime.node.link(&hub.link_addr);
+    alpha.node.link(&hub.link_addr);
 
     let got = inbox_until(&mut alice, "alice", 2, 3_000).await;
     assert_eq!(got.len(), 2, "{got:?}");
@@ -934,39 +934,39 @@ async fn a_node_that_was_away_gets_what_it_missed() {
         .expect("the intent she missed");
     assert!(
         intent.envelope.body_as::<Intent>().unwrap().plan.is_some(),
-        "its plan is fetched from beauty, which is up"
+        "its plan is fetched from bravo, which is up"
     );
     let finding = got.iter().find(|d| d.envelope.id != intent_id).unwrap();
-    assert_eq!(finding.envelope.from.as_str(), "bea/beauty/bob");
+    assert_eq!(finding.envelope.from.as_str(), "bea/bravo/bob");
     assert_eq!(finding.envelope.to, Recipient::Participant(pid("alice")));
 
     // Catching up again at every poll delivers nothing twice.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(inbox(&mut alice, "alice", 0, None).await.is_empty());
 
-    // Carol's finding waited on prime until she joined.
-    let mut carol = join(&prime.local, "carol").await;
+    // Carol's finding waited on alpha until she joined.
+    let mut carol = join(&alpha.local, "carol").await;
     let got = inbox(&mut carol, "carol", 0, None).await;
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!(got[0].envelope.from.as_str(), "bea/beauty/bob");
+    assert_eq!(got[0].envelope.from.as_str(), "bea/bravo/bob");
 }
 
 #[tokio::test]
 async fn what_is_published_while_unlinked_goes_out_when_linked() {
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let bravo = start(&mut o, "bravo", &[&hub.link_addr]).await;
     let mut bob = join_with(
-        &beauty.local,
+        &bravo.local,
         "bob",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
 
-    // Prime's link is down when Alice publishes.
-    let prime = start(&mut o, "prime", &[]).await;
-    let mut alice = join(&prime.local, "alice").await;
+    // Alpha's link is down when Alice publishes.
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let mut alice = join(&alpha.local, "alice").await;
     let (intent_id, n) = publish(
         &mut alice,
         draft(
@@ -979,22 +979,22 @@ async fn what_is_published_while_unlinked_goes_out_when_linked() {
     .await;
     assert_eq!(n, 0);
 
-    // Once linked, the org node gets it from prime and passes it on; the
-    // plan is fetched from prime through the org node.
-    prime.node.link(&hub.link_addr);
+    // Once linked, the org node gets it from alpha and passes it on; the
+    // plan is fetched from alpha through the org node.
+    alpha.node.link(&hub.link_addr);
     let got = inbox_until(&mut bob, "bob", 1, 3_000).await;
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0].envelope.id, intent_id);
-    assert_eq!(got[0].envelope.from.as_str(), "sash/prime/alice");
+    assert_eq!(got[0].envelope.from.as_str(), "sash/alpha/alice");
     assert!(got[0].envelope.body_as::<Intent>().unwrap().plan.is_some());
 }
 
 #[tokio::test]
 async fn a_session_that_joins_after_catching_up_still_gets_what_matches() {
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
-    let mut bob = join(&beauty.local, "bob").await;
+    let bravo = start(&mut o, "bravo", &[&hub.link_addr]).await;
+    let mut bob = join(&bravo.local, "bob").await;
     let (intent_id, _) = publish(
         &mut bob,
         draft(
@@ -1006,9 +1006,9 @@ async fn a_session_that_joins_after_catching_up_still_gets_what_matches() {
     )
     .await;
 
-    // Prime starts and catches up before anyone there has joined.
-    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
-    let mut admin = Client::connect(&prime.local).await.unwrap();
+    // Alpha starts and catches up before anyone there has joined.
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
+    let mut admin = Client::connect(&alpha.local).await.unwrap();
     for _ in 0..60 {
         if messages(&mut admin).await.iter().any(|e| e.id == intent_id) {
             break;
@@ -1017,9 +1017,9 @@ async fn a_session_that_joins_after_catching_up_still_gets_what_matches() {
     }
 
     // Alice's session joins later; the intent matches her, and its plan is
-    // fetched from beauty.
+    // fetched from bravo.
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
@@ -1039,7 +1039,7 @@ async fn a_session_that_joins_after_catching_up_still_gets_what_matches() {
         .unwrap();
     assert!(matches!(r, Response::Left), "{r:?}");
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
@@ -1057,13 +1057,13 @@ async fn an_org_node_that_restarts_keeps_what_it_holds() {
         dir.path().join("relay-log.jsonl"),
     );
     let files = Some(dir.path());
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
     key_from_file(&mut o, "org", &key);
     let hub = start_with(&mut o, "org", &[], true, files).await;
-    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
-    let mut bob = join(&beauty.local, "bob").await;
+    let bravo = start(&mut o, "bravo", &[&hub.link_addr]).await;
+    let mut bob = join(&bravo.local, "bob").await;
 
-    // Prime is away while Bob publishes.
+    // Alpha is away while Bob publishes.
     let (intent_id, _) = publish(
         &mut bob,
         draft(
@@ -1078,7 +1078,7 @@ async fn an_org_node_that_restarts_keeps_what_it_holds() {
         &mut bob,
         draft(
             "bob",
-            Recipient::Participant(pid("sash/prime/alice")),
+            Recipient::Participant(pid("sash/alpha/alice")),
             &finding_for(&intent_id, "Is retry-kit ready for this?"),
             Some(&intent_id),
         ),
@@ -1097,26 +1097,26 @@ async fn an_org_node_that_restarts_keeps_what_it_holds() {
     hub.stop().await;
     o.keys
         .insert("org".into(), NodeKey::load_or_create(&key).unwrap());
-    // Beauty is off now too: only the org node's file has Bob's messages.
-    beauty.stop().await;
+    // Bravo is off now too: only the org node's file has Bob's messages.
+    bravo.stop().await;
     let hub = start_with(&mut o, "org", &[], true, files).await;
 
-    // Prime comes back and links only to the restarted org node.
-    let prime = start(&mut o, "prime", &[]).await;
+    // Alpha comes back and links only to the restarted org node.
+    let alpha = start(&mut o, "alpha", &[]).await;
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    prime.node.link(&hub.link_addr);
+    alpha.node.link(&hub.link_addr);
 
     let got = inbox_until(&mut alice, "alice", 2, 3_000).await;
     assert_eq!(got.len(), 2, "{got:?}");
     assert!(got.iter().any(|d| d.envelope.id == intent_id));
     let finding = got.iter().find(|d| d.envelope.id != intent_id).unwrap();
-    assert_eq!(finding.envelope.from.as_str(), "bea/beauty/bob");
+    assert_eq!(finding.envelope.from.as_str(), "bea/bravo/bob");
 }
 
 /// Whether `c`'s node lists `who` at all.
@@ -1129,25 +1129,25 @@ async fn two_org_nodes_connect_people_on_either() {
     let mut o = org(&[
         ("org-a", "platform"),
         ("org-b", "platform"),
-        ("prime", "sash"),
-        ("beauty", "bea"),
+        ("alpha", "sash"),
+        ("bravo", "bea"),
     ]);
     let org_a = start_as(&mut o, "org-a", &[], true).await;
     let org_b = start_as(&mut o, "org-b", &[&org_a.link_addr], true).await;
     // Each person's node links to a different org node.
-    let prime = start(&mut o, "prime", &[&org_a.link_addr]).await;
-    let beauty = start(&mut o, "beauty", &[&org_b.link_addr]).await;
+    let alpha = start(&mut o, "alpha", &[&org_a.link_addr]).await;
+    let bravo = start(&mut o, "bravo", &[&org_b.link_addr]).await;
 
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    let mut bob = join(&beauty.local, "bob").await;
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
-    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+    let mut bob = join(&bravo.local, "bob").await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
+    until_listed(&mut bob, "sash/alpha/alice", "alpha").await;
 
     let (intent_id, n) = publish(
         &mut bob,
@@ -1181,7 +1181,7 @@ async fn two_org_nodes_connect_people_on_either() {
     assert_eq!(n, 1);
     let replies = inbox(&mut bob, "bob", 1_000, Some(&intent_id)).await;
     assert_eq!(replies.len(), 1);
-    assert_eq!(replies[0].envelope.from.as_str(), "sash/prime/alice");
+    assert_eq!(replies[0].envelope.from.as_str(), "sash/alpha/alice");
 
     // Nothing comes round again, through a relay or a catch-up.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1198,7 +1198,7 @@ async fn two_org_nodes_connect_people_on_either() {
     assert!(matches!(r, Response::Left), "{r:?}");
     let mut gone = false;
     for _ in 0..100 {
-        if !listed(&mut alice, "bea/beauty/bob").await {
+        if !listed(&mut alice, "bea/bravo/bob").await {
             gone = true;
             break;
         }
@@ -1207,9 +1207,9 @@ async fn two_org_nodes_connect_people_on_either() {
     assert!(gone, "Bob is still listed after leaving");
     for _ in 0..10 {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(!listed(&mut alice, "bea/beauty/bob").await, "Bob came back");
+        assert!(!listed(&mut alice, "bea/bravo/bob").await, "Bob came back");
     }
-    drop((org_b, beauty));
+    drop((org_b, bravo));
 }
 
 #[tokio::test]
@@ -1217,15 +1217,15 @@ async fn what_one_org_node_holds_reaches_a_machine_linked_to_the_other() {
     let mut o = org(&[
         ("org-a", "platform"),
         ("org-b", "platform"),
-        ("prime", "sash"),
-        ("beauty", "bea"),
+        ("alpha", "sash"),
+        ("bravo", "bea"),
     ]);
     let org_a = start_as(&mut o, "org-a", &[], true).await;
     let org_b = start_as(&mut o, "org-b", &[&org_a.link_addr], true).await;
-    let beauty = start(&mut o, "beauty", &[&org_b.link_addr]).await;
-    let mut bob = join(&beauty.local, "bob").await;
+    let bravo = start(&mut o, "bravo", &[&org_b.link_addr]).await;
+    let mut bob = join(&bravo.local, "bob").await;
 
-    // Prime is away while Bob publishes through org-b.
+    // Alpha is away while Bob publishes through org-b.
     let (intent_id, _) = publish(
         &mut bob,
         draft(
@@ -1240,7 +1240,7 @@ async fn what_one_org_node_holds_reaches_a_machine_linked_to_the_other() {
         &mut bob,
         draft(
             "bob",
-            Recipient::Participant(pid("sash/prime/alice")),
+            Recipient::Participant(pid("sash/alpha/alice")),
             &finding_for(&intent_id, "Is retry-kit ready for this?"),
             Some(&intent_id),
         ),
@@ -1260,23 +1260,23 @@ async fn what_one_org_node_holds_reaches_a_machine_linked_to_the_other() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    // Prime comes back and links only to org-a.
-    let prime = start(&mut o, "prime", &[]).await;
+    // Alpha comes back and links only to org-a.
+    let alpha = start(&mut o, "alpha", &[]).await;
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    prime.node.link(&org_a.link_addr);
+    alpha.node.link(&org_a.link_addr);
 
     let got = inbox_until(&mut alice, "alice", 2, 3_000).await;
     assert_eq!(got.len(), 2, "{got:?}");
     let intent = got.iter().find(|d| d.envelope.id == intent_id).unwrap();
     assert!(
         intent.envelope.body_as::<Intent>().unwrap().plan.is_some(),
-        "the plan is fetched from beauty through both org nodes"
+        "the plan is fetched from bravo through both org nodes"
     );
     assert!(got.iter().any(|d| d.envelope.id == finding_id));
     drop(org_b);
@@ -1284,9 +1284,9 @@ async fn what_one_org_node_holds_reaches_a_machine_linked_to_the_other() {
 
 #[tokio::test]
 async fn a_node_that_links_in_is_listed_at_once() {
-    let mut o = org(&[("org", "platform"), ("prime", "sash")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash")]);
     let hub = start_as(&mut o, "org", &[], true).await;
-    // An address with nothing on it yet, as when prime's node is down.
+    // An address with nothing on it yet, as when alpha's node is down.
     let addr = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().to_string()
@@ -1295,13 +1295,13 @@ async fn a_node_that_links_in_is_listed_at_once() {
     // Dials at 0, 1 and 3 seconds fail; the next would be at 7.
     tokio::time::sleep(Duration::from_secs(4)).await;
 
-    let prime = start_on(&mut o, "prime", &[&hub.link_addr], false, None, &addr).await;
-    let _alice = join(&prime.local, "alice").await;
-    // The org node lists Alice over the link prime opened, without
+    let alpha = start_on(&mut o, "alpha", &[&hub.link_addr], false, None, &addr).await;
+    let _alice = join(&alpha.local, "alice").await;
+    // The org node lists Alice over the link alpha opened, without
     // waiting out its own backoff.
     let mut admin = Client::connect(&hub.local).await.unwrap();
     let started = std::time::Instant::now();
-    while !listed(&mut admin, "sash/prime/alice").await {
+    while !listed(&mut admin, "sash/alpha/alice").await {
         assert!(
             started.elapsed() < Duration::from_millis(1_500),
             "the org node waited out its backoff"
@@ -1313,21 +1313,21 @@ async fn a_node_that_links_in_is_listed_at_once() {
 #[tokio::test]
 async fn a_node_that_restarts_delivers_only_what_was_not_collected() {
     let dir = tempfile::tempdir().unwrap();
-    let key = dir.path().join("beauty-key");
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
-    key_from_file(&mut o, "beauty", &key);
+    let key = dir.path().join("bravo-key");
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
+    key_from_file(&mut o, "bravo", &key);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
-    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
-    let mut alice = join(&prime.local, "alice").await;
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
+    let bravo = start_with(&mut o, "bravo", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut alice = join(&alpha.local, "alice").await;
     let mut bob = join_with(
-        &beauty.local,
+        &bravo.local,
         "bob",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
 
     // Bob collects the first intent; the second waits for him.
     let (first, _) = publish(
@@ -1352,24 +1352,24 @@ async fn a_node_that_restarts_delivers_only_what_was_not_collected() {
     )
     .await;
     for _ in 0..100 {
-        let mut admin = Client::connect(&beauty.local).await.unwrap();
+        let mut admin = Client::connect(&bravo.local).await.unwrap();
         if messages(&mut admin).await.iter().any(|e| e.id == second) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    // Beauty's node restarts, as if before its cursor was saved: the org
+    // Bravo's node restarts, as if before its cursor was saved: the org
     // node offers both intents again.
-    beauty.stop().await;
+    bravo.stop().await;
     std::fs::remove_file(dir.path().join("cursors.json")).unwrap();
     o.keys
-        .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
-    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
+        .insert("bravo".into(), NodeKey::load_or_create(&key).unwrap());
+    let bravo = start_with(&mut o, "bravo", &[&hub.link_addr], false, Some(dir.path())).await;
     // Let it catch up before Bob joins again.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut bob = join_with(
-        &beauty.local,
+        &bravo.local,
         "bob",
         Some("Retry library with exponential backoff"),
         None,
@@ -1422,14 +1422,14 @@ fn kinds(entries: &[JournalEntry]) -> Vec<String> {
 
 #[tokio::test]
 async fn both_journals_follow_one_conversation_across_two_nodes() {
-    let mut o = org(&[("prime", "sash"), ("beauty", "bea")]);
-    let prime = start(&mut o, "prime", &[]).await;
-    let beauty = start(&mut o, "beauty", &[&prime.link_addr]).await;
-    let mut alice = join(&prime.local, "alice").await;
-    let carol = join(&prime.local, "carol").await;
-    let mut bob = join(&beauty.local, "bob").await;
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
-    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+    let mut o = org(&[("alpha", "sash"), ("bravo", "bea")]);
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let bravo = start(&mut o, "bravo", &[&alpha.link_addr]).await;
+    let mut alice = join(&alpha.local, "alice").await;
+    let carol = join(&alpha.local, "carol").await;
+    let mut bob = join(&bravo.local, "bob").await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
+    until_listed(&mut bob, "sash/alpha/alice", "alpha").await;
     publish(
         &mut alice,
         draft(
@@ -1465,7 +1465,7 @@ async fn both_journals_follow_one_conversation_across_two_nodes() {
         &mut alice,
         draft(
             "alice",
-            Recipient::Participant(pid("bea/beauty/bob")),
+            Recipient::Participant(pid("bea/bravo/bob")),
             &finding,
             Some(&intent),
         ),
@@ -1473,7 +1473,7 @@ async fn both_journals_follow_one_conversation_across_two_nodes() {
     .await;
     assert_eq!(inbox(&mut bob, "bob", 2_000, None).await.len(), 1);
 
-    // On prime: the intent came in, was checked against both of its
+    // On alpha: the intent came in, was checked against both of its
     // participants, its plan was fetched, Alice collected it and answered.
     let here = journal(&mut alice, Some(&intent)).await;
     let k = kinds(&here);
@@ -1502,8 +1502,8 @@ async fn both_journals_follow_one_conversation_across_two_nodes() {
     let text = serde_json::to_string(&here).unwrap();
     assert!(!text.contains("Wrap send") && !text.contains("already does"));
 
-    // On beauty: published, the plan went on a match, passed on to prime
-    // and reached Alice; prime fetched the plan; the finding came back.
+    // On bravo: published, the plan went on a match, passed on to alpha
+    // and reached Alice; alpha fetched the plan; the finding came back.
     let there = journal(&mut bob, Some(&intent)).await;
     let k = kinds(&there);
     assert_eq!(k[0], "published", "{k:?}");
@@ -1512,7 +1512,7 @@ async fn both_journals_follow_one_conversation_across_two_nodes() {
         .iter()
         .find(|e| e.kind == "passed-on" && e.data["direction"] == "out")
         .unwrap();
-    assert_eq!(out.data["reached"][0], "sash/prime/alice");
+    assert_eq!(out.data["reached"][0], "sash/alpha/alice");
     assert!(k.contains(&"plan-fetched out".to_owned()), "{k:?}");
     assert!(
         there.iter().any(|e| e.kind == "passed-on"
@@ -1532,10 +1532,10 @@ async fn both_journals_follow_one_conversation_across_two_nodes() {
 
 #[tokio::test]
 async fn a_journal_read_waits_for_the_next_entry() {
-    let mut o = org(&[("prime", "sash")]);
-    let prime = start(&mut o, "prime", &[]).await;
-    let mut alice = join(&prime.local, "alice").await;
-    let mut reader = Client::connect(&prime.local).await.unwrap();
+    let mut o = org(&[("alpha", "sash")]);
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let mut alice = join(&alpha.local, "alice").await;
+    let mut reader = Client::connect(&alpha.local).await.unwrap();
     let next = match reader
         .request(Request::Journal {
             after: None,
@@ -1578,9 +1578,9 @@ async fn a_journal_read_waits_for_the_next_entry() {
 
 #[tokio::test]
 async fn a_client_note_lands_in_its_conversation_and_cannot_pose_as_the_node() {
-    let mut o = org(&[("prime", "sash")]);
-    let prime = start(&mut o, "prime", &[]).await;
-    let mut alice = join(&prime.local, "alice").await;
+    let mut o = org(&[("alpha", "sash")]);
+    let alpha = start(&mut o, "alpha", &[]).await;
+    let mut alice = join(&alpha.local, "alice").await;
     let (intent, _) = publish(
         &mut alice,
         draft("alice", Recipient::Mesh, &retry_intent("Steps."), None),
@@ -1605,7 +1605,7 @@ async fn a_client_note_lands_in_its_conversation_and_cannot_pose_as_the_node() {
     assert_eq!(held.data["by"], "alice", "the node says who reported it");
     assert_eq!(held.data["ended"], "timed-out");
 
-    for kind in ["checked", "published", "Not A Kind"] {
+    for kind in ["checked", "published", "enroll", "revoke", "Not A Kind"] {
         let r = alice
             .request(note(kind, serde_json::json!({})))
             .await
@@ -1631,20 +1631,20 @@ async fn a_client_note_lands_in_its_conversation_and_cannot_pose_as_the_node() {
 
 #[tokio::test]
 async fn reports_reach_the_org_node_and_no_one_else() {
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
-    let beauty = start(&mut o, "beauty", &[&hub.link_addr]).await;
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
+    let bravo = start(&mut o, "bravo", &[&hub.link_addr]).await;
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    let mut bob = join(&beauty.local, "bob").await;
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
-    until_listed(&mut bob, "sash/prime/alice", "prime").await;
+    let mut bob = join(&bravo.local, "bob").await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
+    until_listed(&mut bob, "sash/alpha/alice", "alpha").await;
 
     let (intent, n) = publish(
         &mut bob,
@@ -1662,7 +1662,7 @@ async fn reports_reach_the_org_node_and_no_one_else() {
         &mut alice,
         draft(
             "alice",
-            Recipient::Participant(pid("bea/beauty/bob")),
+            Recipient::Participant(pid("bea/bravo/bob")),
             &finding_for(&intent, "Use mine."),
             Some(&intent),
         ),
@@ -1686,7 +1686,7 @@ async fn reports_reach_the_org_node_and_no_one_else() {
         .unwrap();
     assert!(is_error(&r, ErrorCode::BadRequest), "{r:?}");
 
-    beauty
+    bravo
         .node
         .report(noosphere_node::ReportLevel::Counts, 0)
         .await;
@@ -1705,7 +1705,7 @@ async fn reports_reach_the_org_node_and_no_one_else() {
     }
     assert_eq!(got.len(), 1, "the org node took one report");
     let r = &got[0].data;
-    assert_eq!(r["node"], "beauty");
+    assert_eq!(r["node"], "bravo");
     assert_eq!(r["plans"]["announced"], 1);
     assert_eq!(r["plans"]["reached"], 1);
     assert_eq!(r["plans"]["answered"], 1);
@@ -1715,7 +1715,7 @@ async fn reports_reach_the_org_node_and_no_one_else() {
         "counts carry no ids"
     );
 
-    // Prime is linked to the same org node and hears nothing of it.
+    // Alpha is linked to the same org node and hears nothing of it.
     let here = journal(&mut alice, None).await;
     assert!(
         here.iter().all(|e| e.kind != "reported"),
@@ -1733,29 +1733,29 @@ async fn reports_reach_the_org_node_and_no_one_else() {
 #[tokio::test]
 async fn a_restarted_node_keeps_who_had_joined_until_they_leave() {
     let dir = tempfile::tempdir().unwrap();
-    let key = dir.path().join("beauty-key");
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("beauty", "bea")]);
-    key_from_file(&mut o, "beauty", &key);
+    let key = dir.path().join("bravo-key");
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
+    key_from_file(&mut o, "bravo", &key);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
-    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
-    let mut alice = join(&prime.local, "alice").await;
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
+    let bravo = start_with(&mut o, "bravo", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut alice = join(&alpha.local, "alice").await;
     join_with(
-        &beauty.local,
+        &bravo.local,
         "bob",
         Some("Retry library with exponential backoff"),
         None,
     )
     .await;
-    until_listed(&mut alice, "bea/beauty/bob", "beauty").await;
+    until_listed(&mut alice, "bea/bravo/bob", "bravo").await;
 
-    // Beauty's node restarts. Bob is on it again without joining: what
+    // Bravo's node restarts. Bob is on it again without joining: what
     // Alice publishes is held for him, and his inbox answers.
-    beauty.stop().await;
+    bravo.stop().await;
     o.keys
-        .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
-    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
-    let mut admin = Client::connect(&beauty.local).await.unwrap();
+        .insert("bravo".into(), NodeKey::load_or_create(&key).unwrap());
+    let bravo = start_with(&mut o, "bravo", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut admin = Client::connect(&bravo.local).await.unwrap();
     assert!(
         listed(&mut admin, "bob").await,
         "bob is back without joining"
@@ -1782,11 +1782,11 @@ async fn a_restarted_node_keeps_who_had_joined_until_they_leave() {
         .await
         .unwrap();
     assert!(matches!(r, Response::Left), "{r:?}");
-    beauty.stop().await;
+    bravo.stop().await;
     o.keys
-        .insert("beauty".into(), NodeKey::load_or_create(&key).unwrap());
-    let beauty = start_with(&mut o, "beauty", &[&hub.link_addr], false, Some(dir.path())).await;
-    let mut admin = Client::connect(&beauty.local).await.unwrap();
+        .insert("bravo".into(), NodeKey::load_or_create(&key).unwrap());
+    let bravo = start_with(&mut o, "bravo", &[&hub.link_addr], false, Some(dir.path())).await;
+    let mut admin = Client::connect(&bravo.local).await.unwrap();
     assert!(!listed(&mut admin, "bob").await);
 }
 
@@ -1848,12 +1848,12 @@ async fn carol(lap: &Started) -> C {
 
 #[tokio::test]
 async fn a_node_that_cannot_be_reached_is_a_full_member() {
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("lap", "lee")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("lap", "lee")]);
     let hub = start_as(&mut o, "org", &[], true).await;
-    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
     let lap = start_outbound(&mut o, "lap", &[&hub.link_addr]).await;
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
@@ -1864,7 +1864,7 @@ async fn a_node_that_cannot_be_reached_is_a_full_member() {
     // The org node lists Carol, over the link her node opened, and so
     // Alice's node lists her too.
     until_listed(&mut alice, "lee/lap/carol", "lap").await;
-    until_listed(&mut carol, "sash/prime/alice", "prime").await;
+    until_listed(&mut carol, "sash/alpha/alice", "alpha").await;
     assert_eq!(hub.node.links().len(), 2);
     assert!(hub.node.links().iter().all(|(_, dialled)| !dialled));
 
@@ -1911,14 +1911,14 @@ async fn a_node_that_cannot_be_reached_is_a_full_member() {
 #[tokio::test]
 async fn what_a_node_that_cannot_be_reached_publishes_while_the_org_node_is_down_arrives_once() {
     let dir = tempfile::tempdir().unwrap();
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("lap", "lee")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("lap", "lee")]);
     key_from_file(&mut o, "org", &dir.path().join("org-key"));
     let hub = start_as(&mut o, "org", &[], true).await;
     let addr = hub.link_addr.clone();
-    let prime = start(&mut o, "prime", &[&addr]).await;
+    let alpha = start(&mut o, "alpha", &[&addr]).await;
     let lap = start_outbound(&mut o, "lap", &[&addr]).await;
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,
@@ -2004,7 +2004,7 @@ async fn copy(
 async fn nothing_on_a_link_can_be_read_on_the_wire() {
     use std::sync::Mutex;
 
-    let mut o = org(&[("org", "platform"), ("prime", "sash"), ("lap", "lee")]);
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("lap", "lee")]);
     let hub = start_as(&mut o, "org", &[], true).await;
 
     // A tap between Carol's node and the org node that keeps every byte.
@@ -2025,10 +2025,10 @@ async fn nothing_on_a_link_can_be_read_on_the_wire() {
         });
     }
 
-    let prime = start(&mut o, "prime", &[&hub.link_addr]).await;
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
     let lap = start_outbound(&mut o, "lap", &[&tap_addr]).await;
     let mut alice = join_with(
-        &prime.local,
+        &alpha.local,
         "alice",
         Some("Retry library with exponential backoff"),
         None,

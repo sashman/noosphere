@@ -335,9 +335,9 @@ mod tests {
         );
         let out = entry(
             "passed-on",
-            json!({"direction": "out", "to": ["prime"], "reached": []}),
+            json!({"direction": "out", "to": ["alpha"], "reached": []}),
         );
-        assert_eq!(describe(&out), "passed on to prime; reached nobody");
+        assert_eq!(describe(&out), "passed on to alpha; reached nobody");
         let published = entry(
             "published",
             json!({"category": "intent", "from": "bob", "to": "mesh", "delivered": [], "plan": "on-match"}),

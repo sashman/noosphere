@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && cargo run -q --offline -p noosphere-docs -- hook",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

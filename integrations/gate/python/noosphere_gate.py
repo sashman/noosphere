@@ -1,7 +1,7 @@
 """Asks the Noosphere gate before an agent acts. Standard library only.
 
 The gate answers from the mesh's side: whether findings from other
-factories that change plans are still unanswered (docs/gate.md). This module
+factories that change plans are still unanswered (docs/guides/connect/gate.md). This module
 only carries the question and the answer; the framework shims beside it turn
 the answer into the framework's own allow, refusal, question or pause.
 

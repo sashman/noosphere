@@ -1,0 +1,11 @@
+/* Code is nearly monochrome: colour is kept for meaning. Comments are muted,
+   strings take the traffic blue, everything else is ink. */
+.hljs { color: var(--ink); background: transparent; }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--muted); }
+.hljs-string, .hljs-regexp, .hljs-symbol, .hljs-template-variable, .hljs-addition { color: var(--signal); }
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-type, .hljs-literal, .hljs-number,
+.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-title, .hljs-name, .hljs-section,
+.hljs-params, .hljs-tag, .hljs-link, .hljs-bullet, .hljs-deletion { color: var(--ink); }
+.hljs-keyword, .hljs-section, .hljs-title { font-weight: 500; }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }

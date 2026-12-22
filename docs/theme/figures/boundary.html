@@ -1,0 +1,47 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar"><span class="plate-title">Inbound stops at the ambassador; inward visibility is set per worker</span></div>
+    <div class="scroll">
+    <svg viewBox="0 0 960 400" role="img" aria-label="Messages from the mesh end at the ambassador on the factory boundary. Inside, worker A is only observed, worker B is observed and reports up, and worker C is observed, reports up and answers queries.">
+      <text class="s" x="40" y="62">from the mesh</text>
+      <g>
+        <path class="flow" d="M40 130H306"/><path class="wire" d="M40 130H306" marker-end="url(#arr-s)"/>
+        <text class="s" x="40" y="118">intent from a peer</text>
+        <path class="flow" d="M40 205H306"/><path class="wire" d="M40 205H306" marker-end="url(#arr-s)"/>
+        <text class="s" x="40" y="193">ask from a peer</text>
+        <path class="flow" d="M40 280H306"/><path class="wire" d="M40 280H306" marker-end="url(#arr-s)"/>
+        <text class="s" x="40" y="268">request from a peer</text>
+      </g>
+      <rect class="boundary" x="330" y="36" width="596" height="332" rx="16"/>
+      <text class="s" x="366" y="60">factory boundary</text>
+      <rect x="314" y="74" width="32" height="270" rx="16" fill="var(--signal-soft)" stroke="var(--signal)" stroke-width="2"/>
+      <text class="t" transform="translate(335 209) rotate(-90)" text-anchor="middle" fill="var(--signal)" style="fill:var(--signal)">ambassador</text>
+      <!-- worker A -->
+      <rect class="box" x="736" y="74" width="170" height="62" rx="12"/>
+      <text class="t" x="821" y="101" text-anchor="middle">worker A</text>
+      <text class="s" x="821" y="120" text-anchor="middle">protected</text>
+      <path class="observe" d="M730 105H354" marker-end="url(#arr-s)"/>
+      <text class="s" x="542" y="96" text-anchor="middle">observes plans, tasks, commits</text>
+      <!-- worker B -->
+      <rect class="box" x="736" y="162" width="170" height="72" rx="12"/>
+      <text class="t" x="821" y="194" text-anchor="middle">worker B</text>
+      <text class="s" x="821" y="213" text-anchor="middle">reports up</text>
+      <path class="observe" d="M730 184H354" marker-end="url(#arr-s)"/>
+      <text class="s" x="542" y="175" text-anchor="middle">observes</text>
+      <path class="solid" d="M730 216H354" marker-end="url(#arr)"/>
+      <text class="s" x="542" y="207" text-anchor="middle">reports up</text>
+      <!-- worker C -->
+      <rect class="box" x="736" y="258" width="170" height="90" rx="12"/>
+      <text class="t" x="821" y="299" text-anchor="middle">worker C</text>
+      <text class="s" x="821" y="318" text-anchor="middle">answers queries</text>
+      <path class="observe" d="M730 276H354" marker-end="url(#arr-s)"/>
+      <text class="s" x="542" y="267" text-anchor="middle">observes</text>
+      <path class="solid" d="M730 304H354" marker-end="url(#arr)"/>
+      <text class="s" x="542" y="295" text-anchor="middle">reports up</text>
+      <path class="solid" d="M354 332H730" marker-end="url(#arr)"/>
+      <text class="s" x="542" y="323" text-anchor="middle">queries</text>
+    </svg>
+    </div>
+    <figcaption>No line runs from the mesh to a worker. The ambassador learns about its own factory through up to three channels. Observing is the default and the only channel built; reporting up and answering queries, set per worker, are not built yet.</figcaption>
+  </figure>
+</div>

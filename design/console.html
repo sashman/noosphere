@@ -268,7 +268,7 @@ const between = (a, b) => a + R() * (b - a);
 const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
 let NOW = Date.UTC(2026, 11, 18, 16, 40);   // the sample's "now": Friday 18 December 2026
 let ME = 'bob/laptop';
-const THRESHOLD = 0.35;
+const THRESHOLD = 0.25;
 const AWAY_SINCE = NOW - 19 * HOUR;
 
 const NODES = [
@@ -1102,7 +1102,7 @@ function viewNoise() {
       table(['Why it matched', ['Delivered', 'r'], ['Findings', 'r'], ['Accepted', 'r'], ['Declined', 'r']], Object.values(cls).map(k => h('tr', {}, h('td', { text: k[0] }), k.slice(1).map(v => h('td', { class: 'r num', text: v })))), true)),
     w[1] > 4 && w[3] * 3 <= w[2] + 1 ? sect('Suggestion: shared words alone are mostly noise here',
       h('p', { class: 'prose', text: w[1] + ' plans were delivered on shared words alone. They led to ' + pl(w[2], 'finding', 'findings') + ', and ' + w[3] + (w[3] === 1 ? ' was' : ' were') + ' accepted. To deliver fewer of them, raise the threshold where it is noisy. The console changes nothing itself.' }),
-      h('div', { class: 'code', text: '"relevance-threshold": 0.55    // default 0.35; per project, per user or for the organisation' })) : null);
+      h('div', { class: 'code', text: '"relevance-threshold": 0.55    // default 0.25; per project, per user or for the organisation' })) : null);
 }
 function axis(svg, W, L, y, max) {
   const step = max > 40 ? 20 : max > 16 ? 10 : max > 6 ? 5 : 2;

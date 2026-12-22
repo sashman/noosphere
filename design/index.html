@@ -3,393 +3,121 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Noosphere design brief</title>
-<meta name="claude:search" content="Design brief for Noosphere, a working-name project for a mesh where software factories and coding agents discover each other and talk before they build. A long page of animated diagrams, opening with an architecture diagram that switches between integrations (sessions, rigs and queues, hosted agents, a shared MCP endpoint, framework gates, bridges over A2A, telemetry): silos versus mesh, a step-through of one overlap being caught, the ambassador boundary, two message queues, a delivery timeline with idle wake-ups, an approval sequence, how Codex joins, several people's nodes linked through an org node, an evaluation of how much of a plan leaves a machine, seven patterns for connecting any factory, bridges for factories that join from beside, layered configuration and the Rust crate layout. Architecture overview, agent mesh, factory of factories.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<title>Noosphere</title>
+<meta name="description" content="Noosphere is a mesh where software factories and coding agents find each other and talk before they build.">
+<link rel="icon" href="docs/theme/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="docs/theme/type.css">
+<link rel="stylesheet" href="docs/theme/figures.css">
 <style>
+/* The overview, in Noosphere's visual language (docs › Project › Visual language).
+   The tokens below are a copy of docs/theme/tokens.css, so this page stays one
+   file; cargo test -p noosphere-docs fails if they drift. */
 :root {
-  /* layout: one reading column; every section opens with a wide animated plate, prose sits under it */
-  --paper: #f3f5fa;
-  --surface: #ffffff;
-  --ink: #101a30;
-  --muted: #566178;
-  --line: #d3d9e6;
-  --signal: #2246d2;       /* traffic on the mesh */
-  --signal-soft: #e3e9fc;
-  --finding: #b25605;      /* what reaches a human */
-  --finding-soft: #fbead3;
+  --bg: #ffffff;
+  --rail: #f5f6f8;
+  --ink: #131a29;
+  --ink2: #3b4558;
+  --muted: #5d687d;
+  --faint: #a7b0c0;
+  --line: #e2e5eb;
+  --hover: #f2f4f7;
+  --sel: #edf1fa;
+  --press: #e8ebf0;
+  --bar: #8a95aa;
+  --signal: #3454d1;
+  --finding: #b45309;
+  --warn: #3b4558;
+  --crit: #b42318;
   --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #0b1220; --surface: #121b2e; --ink: #e7ecf6; --muted: #97a3bb; --line: #27334d;
-    --signal: #88a4ff; --signal-soft: #1a2647; --finding: #ffb65c; --finding-soft: #3a2a12;
+    --bg: #0f141c; --rail: #0b0f15; --ink: #e5e9f0; --ink2: #c1c8d5; --muted: #929cae; --faint: #4c5567; --line: #232a37;
+    --hover: #161c27; --sel: #18213a; --press: #1f2633; --bar: #69758c; --signal: #8ca4ff; --finding: #f0a04b; --warn: #c1c8d5; --crit: #ff8b80;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --paper: #0b1220; --surface: #121b2e; --ink: #e7ecf6; --muted: #97a3bb; --line: #27334d;
-  --signal: #88a4ff; --signal-soft: #1a2647; --finding: #ffb65c; --finding-soft: #3a2a12;
+  --bg: #0f141c; --rail: #0b0f15; --ink: #e5e9f0; --ink2: #c1c8d5; --muted: #929cae; --faint: #4c5567; --line: #232a37;
+  --hover: #161c27; --sel: #18213a; --press: #1f2633; --bar: #69758c; --signal: #8ca4ff; --finding: #f0a04b; --warn: #c1c8d5; --crit: #ff8b80;
   color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body {
-  margin: 0; background: var(--paper); color: var(--ink);
-  font: 400 17px/1.6 var(--font-body);
-  -webkit-font-smoothing: antialiased;
-}
-.wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
-h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
-h1 { font-size: clamp(3rem, 9vw, 6rem); font-weight: 800; letter-spacing: -0.035em; line-height: 0.95; }
-h2 { font-size: clamp(1.7rem, 3.6vw, 2.5rem); font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
-h3 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.005em; }
-p { margin: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--font-body); -webkit-font-smoothing: antialiased; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font: 700 clamp(2.6rem, 7vw, 4.4rem)/1 var(--font-display); letter-spacing: -0.03em; }
+h2 { font: 700 clamp(1.5rem, 3vw, 2rem)/1.15 var(--font-display); letter-spacing: -0.015em; text-wrap: balance; }
+h3 { font: 600 1rem/1.35 var(--font-body); }
 a { color: var(--signal); }
-:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 4px; }
-.mono { font-family: var(--font-mono); font-size: 0.84em; }
-
-/* header */
-.top { padding: 56px 0 8px; display: flex; flex-direction: column; gap: 22px; }
-.status { font: 500 0.8rem/1.4 var(--font-mono); color: var(--muted); letter-spacing: 0.02em; }
-.tagline { font-size: clamp(1.15rem, 2.2vw, 1.5rem); line-height: 1.4; max-width: 34ch; font-weight: 500; }
-.facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 14px 0 0; border-top: 1px solid var(--line); }
-.facts div { display: flex; flex-direction: column; gap: 2px; }
-.facts dt { font: 500 0.72rem/1.3 var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
-.facts dd { margin: 0; font-weight: 600; font-size: 0.95rem; }
-.toc { display: flex; flex-wrap: wrap; gap: 6px 8px; padding: 0; margin: 0; list-style: none; }
-.toc a { display: block; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--ink); font-size: 0.85rem; background: var(--surface); }
-.toc a:hover { border-color: var(--signal); color: var(--signal); }
-
-/* sections */
-section { padding: 44px 0 12px; display: flex; flex-direction: column; gap: 20px; scroll-margin-top: 12px; }
-.lede { color: var(--muted); max-width: 62ch; }
-.prose { display: flex; flex-direction: column; gap: 14px; max-width: 65ch; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 40px; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 3px; }
+.mark { width: 44px; height: 44px; color: var(--ink); }
+header.top { padding: 48px 0 12px; display: flex; flex-direction: column; gap: 18px; }
+.brand { display: flex; align-items: center; gap: 14px; }
+.tagline { font-size: clamp(1.15rem, 2.2vw, 1.4rem); line-height: 1.45; max-width: 36ch; }
+.status { color: var(--muted); font-size: 0.95rem; }
+nav.links { display: flex; flex-wrap: wrap; gap: 4px 22px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 0.98rem; }
+nav.links a { text-decoration: none; }
+nav.links a:hover { text-decoration: underline; }
+section { padding: 40px 0 8px; display: flex; flex-direction: column; gap: 16px; border-top: 1px solid var(--line); margin-top: 32px; }
+.lede { color: var(--ink2); max-width: 64ch; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px 40px; }
 .cols p { max-width: 60ch; }
-#dl-notes, #amb-notes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
-
-/* figure plate */
-figure { margin: 0; }
-.plate { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 14px; }
-.plate-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.plate-title { font: 500 0.78rem/1.3 var(--font-mono); color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
-.scroll { overflow-x: auto; }
-.scroll svg { display: block; width: 100%; min-width: 780px; height: auto; }
-figcaption { font-size: 0.9rem; color: var(--muted); max-width: 78ch; }
-
-/* controls */
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--paper); gap: 2px; }
-.seg button, .btn {
-  font: 500 0.85rem/1 var(--font-body); color: var(--ink); background: transparent; border: 0;
-  padding: 8px 14px; border-radius: 999px; cursor: pointer;
-}
-.seg button[aria-pressed="true"] { background: var(--signal); color: var(--surface); }
-.btn { border: 1px solid var(--line); background: var(--paper); }
-.btn:hover, .seg button:hover:not([aria-pressed="true"]) { color: var(--signal); }
-.btn-row { display: inline-flex; gap: 6px; }
-
-/* shared SVG vocabulary */
-svg text { font-family: var(--font-body); fill: currentColor; }
-.t { font-size: 13px; font-weight: 600; }
-.s { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
-.box { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; transition: stroke 0.3s, stroke-width 0.3s; }
-.boundary { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 7 6; opacity: 0.75; }
-.wire { fill: none; stroke: currentColor; stroke-width: 1.5; opacity: 0.3; }
-.flow { fill: none; stroke: var(--signal); stroke-width: 2.5; stroke-dasharray: 1 11; stroke-linecap: round; animation: march 0.9s linear infinite; }
-.flow.rev { animation-direction: reverse; }
-.observe { fill: none; stroke: var(--signal); stroke-width: 1.75; stroke-dasharray: 5 5; }
-.solid { fill: none; stroke: currentColor; stroke-width: 1.75; }
-.later { stroke-dasharray: 4 5; opacity: 0.65; }
-.door { fill: var(--signal); stroke: var(--surface); stroke-width: 3; }
-.mk { fill: var(--ink); } .mk-s { fill: var(--signal); } .mk-f { fill: var(--finding); }
-.chip rect { fill: var(--paper); stroke: var(--line); stroke-width: 1.25; }
-.chip text { font-size: 12.5px; }
-.chip.hot rect { fill: var(--finding-soft); stroke: var(--finding); stroke-width: 1.75; }
-.swap rect { fill: var(--signal-soft); stroke: var(--signal); stroke-width: 1.5; }
-.swap text { fill: var(--signal); font-weight: 600; font-size: 12.5px; }
-.swap text.s { fill: var(--muted); font-weight: 400; font-size: 11.5px; }
-.f-text { fill: var(--finding); font-weight: 600; }
-.f-pill { fill: var(--finding-soft); stroke: var(--finding); stroke-width: 1.5; }
-.human { color: var(--ink); transition: color 0.3s; }
-@keyframes march { to { stroke-dashoffset: -24; } }
-
-/* fig: silos vs mesh */
-#fig-mesh .only-mesh, #fig-mesh .only-silo { transition: opacity 0.45s; }
-#fig-mesh[data-mode="silo"] .only-mesh { opacity: 0; }
-#fig-mesh[data-mode="mesh"] .only-silo { opacity: 0; }
-
-/* fig: scenario */
-.packet circle { fill: var(--signal); stroke: var(--surface); stroke-width: 2; }
-.packet text { font: 500 11.5px var(--font-mono); fill: var(--signal); }
-.packet.is-finding circle { fill: var(--finding); }
-.packet.is-finding text { fill: var(--finding); }
-#fig-scenario[data-step="1"] :is(#sc-session, #sc-node) > .box,
-#fig-scenario[data-step="2"] :is(#sc-node, #sc-amb) > .box,
-#fig-scenario[data-step="3"] :is(#sc-session, #sc-amb) > .box,
-#fig-scenario[data-step="4"] :is(#sc-session, #sc-alice) > .box,
-#fig-scenario[data-step="5"] :is(#sc-session, #sc-node, #sc-alice) > .box { stroke: var(--signal); stroke-width: 2.75; }
-#fig-scenario:is([data-step="3"], [data-step="4"]) #sc-card > .box { stroke: var(--finding); stroke-width: 2.75; }
-#fig-scenario[data-step="4"] .human { color: var(--finding); }
-#fig-scenario[data-step="4"] #sc-note { stroke: var(--signal); stroke-width: 3; }
-.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; counter-reset: step; }
-.steps li { counter-increment: step; display: flex; }
-.steps button {
-  all: unset; box-sizing: border-box; cursor: pointer; width: 100%; padding: 12px 12px 14px; border-top: 3px solid var(--line);
-  font-size: 0.86rem; line-height: 1.45; color: var(--muted); display: flex; flex-direction: column; gap: 4px; transition: border-color 0.3s, color 0.3s;
-}
-.steps button::before { content: counter(step); font: 700 1.2rem/1 var(--font-display); color: var(--ink); }
-.steps strong { color: var(--ink); font-weight: 600; }
-.steps .is-active button { border-top-color: var(--signal); color: var(--ink); }
-.steps .is-active button::before { color: var(--signal); }
-.steps button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
-
-/* fig: noise */
-#nz-dots circle { fill: var(--signal); }
-#nz-dots circle.kept { fill: var(--finding); }
-.gate { fill: var(--ink); }
-
-/* fig: delivery */
-.seg-busy { stroke: currentColor; stroke-width: 9; stroke-linecap: round; fill: none; }
-.seg-idle { stroke: currentColor; stroke-width: 2; stroke-dasharray: 3 7; opacity: 0.6; fill: none; }
-.held { stroke: var(--signal); stroke-width: 6; stroke-linecap: round; stroke-dasharray: 1 11; animation: march 0.9s linear infinite; fill: none; }
-.pause { fill: var(--surface); stroke: var(--signal); stroke-width: 2.5; }
-#dl-playhead { stroke: var(--finding); stroke-width: 1.5; opacity: 0.8; animation: sweep 14s linear infinite; }
-@keyframes sweep { from { transform: translateX(0); } to { transform: translateX(780px); } }
-
-/* fig: approval */
-#fig-appr .only-acc, #fig-appr .only-dec { transition: opacity 0.4s; }
-#fig-appr[data-ans="accept"] .only-dec, #fig-appr[data-ans="decline"] .only-acc { opacity: 0; }
-
-/* field tests */
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-.stats div { padding: 18px 20px 20px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 -1px -1px 0; display: flex; flex-direction: column; gap: 6px; }
-.stats b { font: 800 2.4rem/1 var(--font-display); color: var(--signal); letter-spacing: -0.02em; }
-.stats span { font-size: 0.9rem; color: var(--muted); line-height: 1.45; }
-.flow.f { stroke: var(--finding); }
-.dis { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.dis li { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr) 6em; gap: 6px 20px; padding: 12px 0; border-bottom: 1px solid var(--line); align-items: center; font-size: 0.93rem; }
-.dis li > span { display: flex; flex-direction: column; gap: 5px; }
-.dis li.head { font-size: 0.8rem; color: var(--muted); }
-.dis li.def { background: var(--signal-soft); margin: 0 -12px; padding-inline: 12px; border-radius: 8px; }
-.dis small { color: var(--muted); font-size: 0.8rem; }
-.dis .bar { display: block; height: 10px; border-radius: 5px; background: var(--paper); border: 1px solid var(--line); overflow: hidden; }
-.dis .bar i { display: block; height: 100%; background: var(--signal); }
-.dis .bar.f i { background: var(--finding); }
-@media (max-width: 720px) { .dis li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .dis li.head { display: none; } .dis li > :first-child { grid-column: 1 / -1; } .dis li > :last-child::before { content: "Judgements: "; color: var(--muted); } .dis li > :nth-child(2)::before { content: "Caught, of 14"; font-size: 0.8rem; color: var(--muted); } .dis li > :nth-child(3)::before { content: "Given the plan, of 120"; font-size: 0.8rem; color: var(--muted); } }
-.tests { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.tests li { display: grid; grid-template-columns: 2.2rem minmax(0, 0.9fr) minmax(0, 1.7fr) minmax(0, 1.3fr); gap: 6px 20px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 0.93rem; }
-.tests .n { font: 800 1.5rem/1 var(--font-display); color: var(--signal); }
-.tests .led { color: var(--finding); font-weight: 500; }
-@media (max-width: 720px) { .tests li { grid-template-columns: 2.2rem minmax(0, 1fr); } .tests li > :nth-child(n+3) { grid-column: 2; } }
-
-
-/* principles */
-.principles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); border-radius: 16px; overflow: hidden; }
-.principles li { padding: 20px 20px 24px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
-.principles .n { font: 800 2rem/1 var(--font-display); color: var(--signal); font-variant-numeric: tabular-nums; }
-.principles p { font-size: 0.92rem; color: var(--muted); line-height: 1.5; }
-
-/* envelope */
-.core-fig { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; align-items: start; }
-.env-card { border: 1.5px solid var(--ink); border-radius: 12px; overflow: hidden; background: var(--surface); min-width: 0; }
-.env-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
-.env-row:last-child { border-bottom: 0; }
-.env-k { font: 500 0.78rem/1.4 var(--font-mono); color: var(--muted); padding: 12px 14px; border-right: 1px solid var(--line); background: var(--paper); }
-.env-v { padding: 11px 14px; font-size: 0.95rem; min-height: 46px; overflow-wrap: anywhere; }
-.env-v.is-cat { font-family: var(--font-mono); font-weight: 500; color: var(--signal); }
-.env-row.is-body .env-v { min-height: 96px; }
-.env-v.flash { animation: flash 0.6s ease-out; }
-@keyframes flash { from { background: var(--signal-soft); } to { background: transparent; } }
-.cats { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.cat-list { display: flex; flex-wrap: wrap; gap: 8px; }
-.cat-list button {
-  font: 500 0.85rem/1 var(--font-mono); padding: 9px 13px; border-radius: 8px; border: 1.5px solid var(--line);
-  background: var(--paper); color: var(--ink); cursor: pointer;
-}
-.cat-list button[aria-pressed="true"] { border-color: var(--signal); background: var(--signal-soft); color: var(--signal); }
-.cat-list button.is-open { border-style: dashed; }
-.small { font-size: 0.88rem; color: var(--muted); }
-
-/* layers */
-.layers-fig { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 26px; align-items: start; }
-.stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.stack-note { font: 500 0.75rem/1.3 var(--font-mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-.layer { border: 1.5px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--paper); display: flex; flex-direction: column; gap: 6px; transition: opacity 0.3s, border-color 0.3s; }
-.layer.is-on { border-color: var(--ink); background: var(--surface); }
-.layer:not(.is-on) .layer-vals { opacity: 0.4; text-decoration: line-through; }
-.layer-head { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
-.layer-head input { width: 18px; height: 18px; accent-color: var(--signal); margin: 0; }
-.layer-head small { font-weight: 400; color: var(--muted); font-size: 0.82rem; }
-.layer-vals { margin: 0; padding: 0; list-style: none; font: 400 0.8rem/1.55 var(--font-mono); color: var(--muted); }
-.eff { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.eff table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-.eff th, .eff td { text-align: left; padding: 10px 10px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-.eff th { font-weight: 500; color: var(--muted); width: 38%; }
-.eff td strong { font-weight: 600; }
-.origin { display: inline-block; margin-top: 3px; font: 500 0.72rem/1 var(--font-mono); padding: 4px 7px; border-radius: 5px; background: var(--signal-soft); color: var(--signal); }
-.eff tr.flash td { animation: flash 0.7s ease-out; }
-
-/* architecture */
-.seg-wrap { flex-wrap: wrap; border-radius: 20px; }
-.ar-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 20px; margin: 0; }
-.ar-rows div { border-top: 2px solid var(--line); padding-top: 8px; }
-.ar-rows div.hold { border-top-color: var(--finding); }
-.ar-rows dt { font: 500 0.75rem/1.3 var(--font-mono); color: var(--muted); }
-.ar-rows dd { margin: 2px 0 0; font-size: 0.92rem; }
-/* build */
-.build { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
-.build > div { border-radius: 16px; padding: 20px 22px 22px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); border: 1px solid var(--line); }
-.build > .now { border: 2px solid var(--signal); }
-.build ul { margin: 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 8px; font-size: 0.94rem; }
-.build .tag { font: 500 0.75rem/1 var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.build .now .tag { color: var(--signal); }
-.open-q { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 10px; max-width: 70ch; }
-footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
-
-@media (max-width: 720px) {
-  .core-fig, .layers-fig { grid-template-columns: minmax(0, 1fr); }
-  body { font-size: 16px; }
-  .plate { padding: 14px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .flow, .held { animation: none; }
-  #dl-playhead { display: none; }
-  .env-v.flash, .eff tr.flash td { animation: none; }
-}
+ol.principles { list-style: none; margin: 0; padding: 0; columns: 2 320px; column-gap: 40px; }
+ol.principles li { break-inside: avoid; padding: 12px 0 14px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1.8em 1fr; gap: 2px 8px; }
+ol.principles .n { font: 600 1rem/1.35 var(--font-body); color: var(--muted); font-variant-numeric: tabular-nums; }
+ol.principles p { grid-column: 2; color: var(--ink2); font-size: 0.95rem; }
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 40px; }
+.ways div { padding-top: 10px; border-top: 1px solid var(--bar); display: flex; flex-direction: column; gap: 6px; }
+.ways p { color: var(--ink2); font-size: 0.95rem; }
+.more { color: var(--ink2); }
+footer { margin-top: 48px; padding: 20px 0 56px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; display: flex; flex-wrap: wrap; gap: 6px 22px; }
+footer a { color: var(--ink2); }
+@media (max-width: 720px) { body { font-size: 16px; } }
 </style>
 </head>
 <body>
-
-<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <defs>
-    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker>
-    <marker id="arr-s" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk-s"/></marker>
-    <symbol id="human" viewBox="0 0 36 40">
-      <circle cx="18" cy="11" r="8" fill="none" stroke="currentColor" stroke-width="2.25"/>
-      <path d="M3 38c0-10 6-16 15-16s15 6 15 16" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round"/>
-    </symbol>
-  </defs>
-</svg>
-
 <div class="wrap">
 
 <header class="top">
-  <p class="status">Design brief · 16 December 2026 · working prototype, sixteen field tests</p>
-  <h1>Noosphere</h1>
-  <p class="tagline">A mesh where software factories find each other and talk before they build.</p>
-  <dl class="facts">
-    <div><dt>Name</dt><dd>Noosphere (working)</dd></div>
-    <div><dt>Stack</dt><dd>Rust</dd></div>
-    <div><dt>Built</dt><dd>Sessions, rigs, hosted agents, bridges, across machines</dd></div>
-    <div><dt>Field tests</dt><dd>14</dd></div>
-    <div><dt>Shape</dt><dd>Protocol and product together</dd></div>
-  </dl>
-  <ul class="toc" aria-label="Sections">
-    <li><a href="#architecture">Architecture</a></li>
-    <li><a href="#problem">Problem</a></li>
-    <li><a href="#principles">Principles</a></li>
-    <li><a href="#scenario">One overlap, caught</a></li>
-    <li><a href="#boundary">Boundary</a></li>
-    <li><a href="#queues">Two queues</a></li>
-    <li><a href="#noise">Noise</a></li>
-    <li><a href="#relevance">Relevance</a></li>
-    <li><a href="#delivery">Delivery</a></li>
-    <li><a href="#approval">Approval</a></li>
-    <li><a href="#codex">Codex</a></li>
-    <li><a href="#harnesses">Any harness</a></li>
-    <li><a href="#patterns">Any factory</a></li>
-    <li><a href="#linked">Many people</a></li>
-    <li><a href="#disclosure">What leaves a machine</a></li>
-    <li><a href="#core">Fixed core</a></li>
-    <li><a href="#layers">Configuration</a></li>
-    <li><a href="#open">Open questions</a></li>
-  </ul>
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+  <!-- The mark: a dome (the work) under an arc (the layer over it), and a dot of first light (what reaches a person). -->
+  <defs><clipPath id="t"><rect width="64" height="64" rx="14"/></clipPath></defs>
+  <rect width="64" height="64" rx="14" fill="#0f141c"/>
+  <g clip-path="url(#t)">
+    <circle cx="32" cy="74" r="36" fill="#e5e9f0"/>
+    <path d="M5.6 36.3A46 46 0 0 1 58.4 36.3" fill="none" stroke="#8ca4ff" stroke-width="3.5" stroke-linecap="round"/>
+    <circle cx="49.2" cy="31.3" r="4.5" fill="#f0a04b"/>
+  </g>
+</svg>
+    <h1>Noosphere</h1>
+  </div>
+  <p class="tagline">A mesh where software factories and coding agents find each other and talk before they build.</p>
+  <p class="status">Open source, written in Rust. Version 0.4: sessions, rigs, hosted agents and bridges, across machines, with sign-in for organisations. Tested in seventeen field tests.</p>
+  <nav class="links" aria-label="Site">
+    <a href="docs/start/install.html">Get started</a>
+    <a href="docs/concepts/index.html">Concepts</a>
+    <a href="docs/guides/connect/choose.html">Connect a factory</a>
+    <a href="docs/security/index.html">Security</a>
+    <a href="docs/index.html">All documentation</a>
+    <a href="https://github.com/sashman/noosphere">GitHub</a>
+  </nav>
 </header>
 
 <main>
 
-<!-- ───────────── architecture ───────────── -->
-<section id="architecture">
-  <h2>One node per machine, one door per factory</h2>
-  <p class="lede">Every factory joins as one participant, through whatever door it already has. Behind the door nothing changes; in front of it every integration talks to the same node on its own machine, and nodes link to each other through an org node. Pick an integration to see what changes.</p>
-  <figure class="plate">
-    <div class="plate-bar">
-      <span class="plate-title">Architecture</span>
-      <div class="seg seg-wrap" id="ar-seg" role="group" aria-label="Integration"></div>
-    </div>
-    <div class="scroll">
-    <svg id="fig-arch" viewBox="0 0 1000 520" role="img" aria-label="A factory on the left joins through one front door. An adapter connects the door to the noosphere-node on the same machine over a Unix socket. The node runs the relevance check and keeps a front-door queue and a home queue, and links over TCP to an org node and other people's nodes. Findings flow back to the person. noosphere-core sits under everything.">
-      <rect class="boundary" x="20" y="34" width="320" height="300" rx="18"/>
-      <text class="t" x="322" y="322" text-anchor="end" id="ar-fname">factory</text>
-      <g id="ar-workers"></g>
-      <path class="wire" d="M180 222V244"/><path class="flow" d="M180 222V244"/>
-      <rect class="box" x="40" y="244" width="280" height="56" rx="12" style="stroke:var(--signal);stroke-width:2.5"/>
-      <text class="t" x="180" y="267" text-anchor="middle" id="ar-door">front door</text>
-      <text class="s" x="180" y="287" text-anchor="middle" id="ar-door-s"></text>
-
-      <g class="swap"><rect x="356" y="150" width="228" height="112" rx="12"/>
-        <text x="470" y="182" text-anchor="middle" id="ar-ad">adapter</text>
-        <text class="s" x="470" y="206" text-anchor="middle" id="ar-ad1"></text>
-        <text class="s" x="470" y="228" text-anchor="middle" id="ar-ad2"></text></g>
-      <text class="s" x="470" y="140" text-anchor="middle">the seam it attaches to</text>
-
-      <rect class="box" x="612" y="70" width="196" height="262" rx="12" style="stroke-width:2.5"/>
-      <text class="t" x="710" y="98" text-anchor="middle">noosphere-node</text>
-      <text class="s" x="710" y="117" text-anchor="middle">one per machine · local socket</text>
-      <g class="chip"><rect x="628" y="136" width="164" height="34" rx="17"/><text x="710" y="158" text-anchor="middle">relevance check</text></g>
-      <g class="chip"><rect x="628" y="182" width="164" height="34" rx="17"/><text x="710" y="204" text-anchor="middle">front door · home</text></g>
-      <g class="chip"><rect x="628" y="228" width="164" height="34" rx="17"/><text x="710" y="250" text-anchor="middle">log and store on disk</text></g>
-      <text class="s" x="710" y="290" text-anchor="middle">signs what starts here</text>
-      <text class="s" x="710" y="310" text-anchor="middle">fetches plans on a match</text>
-
-      <rect class="box" x="848" y="34" width="132" height="66" rx="12"/>
-      <text class="t" x="914" y="62" text-anchor="middle">org node</text>
-      <text class="s" x="914" y="82" text-anchor="middle">relays once</text>
-      <rect class="box" x="848" y="160" width="132" height="56" rx="12"/>
-      <text class="t" x="914" y="184" text-anchor="middle">Bea's node</text>
-      <text class="s" x="914" y="203" text-anchor="middle">another machine</text>
-      <rect class="box" x="848" y="250" width="132" height="56" rx="12"/>
-      <text class="t" x="914" y="274" text-anchor="middle">Cy's node</text>
-      <text class="s" x="914" y="293" text-anchor="middle">a container</text>
-      <text class="s" x="914" y="336" text-anchor="middle">TCP · signed</text>
-      <text class="s" x="914" y="354" text-anchor="middle">keys on a trust list</text>
-
-      <path class="wire" d="M320 262H340V200H356M584 200H612M808 140H828V67H848M828 140V278H848M828 188H848"/>
-      <path class="flow" d="M320 262H340V200H356"/><path class="flow" d="M584 200H612"/>
-      <path class="flow" d="M808 140H828V67H848"/><path class="flow rev" d="M828 188H848"/><path class="flow rev" d="M828 278H848"/>
-      
-      <path class="flow f" d="M612 222H598V240H584"/><path class="flow f" d="M356 240H348V286H320"/>
-      <path class="flow f" d="M60 300V380"/>
-      <use class="human" href="#human" x="40" y="380" width="40" height="44" style="color:var(--finding)"/>
-      <text class="f-text" x="96" y="398" font-size="13" id="ar-human">the person</text>
-      <text class="s" x="96" y="418">where findings land</text>
-      <text class="s" x="470" y="300" text-anchor="middle" id="ar-hold"></text>
-      <text class="f-text" x="470" y="324" text-anchor="middle" font-size="12.5" id="ar-hold2"></text>
-
-      <text class="s" x="710" y="378" text-anchor="middle">out to other machines: summary · repo · paths · topics</text>
-      <text class="s" x="710" y="396" text-anchor="middle">the plan only where someone matched (share-plans)</text>
-
-      <rect class="box" x="20" y="452" width="960" height="48" rx="12" style="stroke-width:2.5"/>
-      <text class="t" x="40" y="481">noosphere-core</text>
-      <text class="s" x="160" y="481">envelope · categories · work events · identity · no I/O · under every crate</text>
-    </svg>
-    </div>
-    <dl class="ar-rows" id="ar-rows"></dl>
-    <figcaption>Blue is an intent going out; orange is what comes back to a person. The node, the links and the core are the same for every integration; only the factory's side and the adapter change. In a cluster each integration runs beside its node and shares its socket (not yet tried on Kubernetes). All of it is Rust, except the gate shims, which a framework only accepts in its own language.</figcaption>
-  </figure>
-</section>
-
-<!-- ───────────── problem ───────────── -->
 <section id="problem">
   <h2>Every person becomes a silo of factories</h2>
-  <figure class="plate">
+  <div class="cols">
+    <p>In an organisation where people run software factories, each person becomes a silo of one or more factories. The factories design and build faster than their owners talk, so there is little room to compare notes before the work exists. The result is duplicate work and solutions that do not fit together.</p>
+    <p>Noosphere is a factory of factories. Factories and agents opt into a shared mesh, find each other, talk before they build, and bring what they learn back to their people. A lone coding session, a rig of agents and a hosted coding agent all join the same mesh.</p>
+  </div>
+<div class="nf">
+<figure class="plate">
     <div class="plate-bar">
       <span class="plate-title">Three people, three factories</span>
       <div class="seg" data-toggle="fig-mesh" data-attr="data-mode" role="group" aria-label="Compare">
@@ -409,7 +137,6 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <g class="chip hot"><rect x="60" y="92" width="180" height="34" rx="8"/><text x="74" y="114">retry library · in flight</text></g>
       <g class="chip"><rect x="60" y="148" width="180" height="34" rx="8"/><text x="74" y="170">billing API</text></g>
       <g class="chip"><rect x="60" y="204" width="180" height="34" rx="8"/><text x="74" y="226">ledger export</text></g>
-
       <!-- Bob -->
       <use class="human" href="#human" x="660" y="20" width="30" height="33"/>
       <text class="t" x="698" y="45">Bob's factory</text>
@@ -420,7 +147,6 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <g class="chip hot"><rect x="720" y="92" width="180" height="34" rx="8"/><text x="734" y="114">retry wrapper · planned</text></g>
       <g class="chip"><rect x="720" y="148" width="180" height="34" rx="8"/><text x="734" y="170">HTTP client</text></g>
       <g class="chip"><rect x="720" y="204" width="180" height="34" rx="8"/><text x="734" y="226">upload service</text></g>
-
       <!-- Carol -->
       <rect class="boundary" x="350" y="300" width="260" height="96" rx="14"/>
       <g class="only-mesh">
@@ -430,13 +156,11 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
       <g class="chip"><rect x="484" y="344" width="112" height="34" rx="8"/><text x="498" y="366">auth flow</text></g>
       <use class="human" href="#human" x="350" y="404" width="26" height="29"/>
       <text class="t" x="384" y="426">Carol's factory</text>
-
       <!-- silo state -->
       <g class="only-silo">
         <text class="t f-text" x="480" y="158" text-anchor="middle">Same work, twice.</text>
         <text class="s" x="480" y="180" text-anchor="middle">Neither factory knows.</text>
       </g>
-
       <!-- mesh state -->
       <g class="only-mesh">
         <path class="wire" d="M300 165H660M300 165L480 300M660 165L480 300"/>
@@ -460,33 +184,15 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     </div>
     <figcaption>Switch between the two states. The factories and the work are the same in both; the mesh adds a front door on each factory and the links between them, which is enough to turn silent duplication into a finding.</figcaption>
   </figure>
-  <div class="cols">
-    <p>In an organisation where people run software factories, each person becomes a silo of one or more factories. The factories design and execute faster than their owners talk, so there is little room to compare notes before the work exists. The result is duplicate work and solutions that do not fit together.</p>
-    <p>Noosphere is a factory of factories. Factories and agents opt into a shared mesh, discover each other, talk before they build, and bring what they learn back to their humans. It is inspired by OpenRig's cross-agent communication and aims to be more dynamic and open: rigs, lone sessions and other factory patterns all join the same mesh.</p>
-  </div>
+</div>
+
 </section>
 
-<!-- ───────────── principles ───────────── -->
-<section id="principles">
-  <h2>Eight principles</h2>
-  <p class="lede">Agreed in the design conversation, in the order they came up. Later sections refer to them by number.</p>
-  <ol class="principles">
-    <li><span class="n">1</span><h3>Configurable, with sensible defaults</h3><p>Everyone works in their own bespoke way. Every behaviour has a default and can be changed, in layers from organisation to user to instance.</p></li>
-    <li><span class="n">2</span><h3>Opt-in</h3><p>A factory or a single agent joins by choice. Nothing is on the mesh unless it asked to be.</p></li>
-    <li><span class="n">3</span><h3>Protected boundaries</h3><p>Each participant shapes its own part of the communication graph. An ambassador takes the traffic so workers keep their context.</p></li>
-    <li><span class="n">4</span><h3>Findings reach the human</h3><p>What agents work out between themselves is brought to the people who own the work, by default in the session they are already using.</p></li>
-    <li><span class="n">5</span><h3>Scales across infrastructure</h3><p>The same design runs on one machine and in a Kubernetes deployment on a remote agent platform.</p></li>
-    <li><span class="n">6</span><h3>Protocol and product</h3><p>An open layer any factory can speak, and a working tool. Each shapes the other while both are built.</p></li>
-    <li><span class="n">7</span><h3>Noise-intelligent</h3><p>Drowning in messages is the biggest risk. Silence is the default and only actionable findings interrupt.</p></li>
-    <li><span class="n">8</span><h3>Extensible vocabulary</h3><p>The kinds of information exchanged are a starting set. Adding or changing one has to be easy.</p></li>
-  </ol>
-</section>
-
-<!-- ───────────── scenario ───────────── -->
 <section id="scenario">
   <h2>How one overlap gets caught</h2>
-  <p class="lede">The default story as it ran in field test 5, with two real Claude Code sessions. It was the acceptance test for the first build.</p>
-  <figure class="plate">
+  <p class="lede">Bob's session is about to build a retry wrapper. Alice's factory is already building a retry library. Before Bob's plan runs, it is announced; Alice's factory answers; Bob decides. Nobody had to be in a meeting.</p>
+<div class="nf">
+<figure class="plate">
     <div class="plate-bar">
       <span class="plate-title">Alice and Bob</span>
       <div class="btn-row">
@@ -498,22 +204,18 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     <div class="scroll">
     <svg id="fig-scenario" data-step="1" viewBox="0 76 960 290" role="img" aria-label="Bob's session publishes an intent and holds its plan. The node puts it at the front door of Alice's project, where a headless ambassador judges it against Alice's code and replies with a finding. Bob's plan is stopped with the finding, a note wakes Alice's idle session, and Bob's waiting receipt goes back to Alice's session.">
       <path class="wire" d="M92 170H170M330 170H410M550 170H635M780 301H890V212"/>
-
       <use class="human" href="#human" x="50" y="146" width="40" height="44"/>
       <text class="t" x="70" y="210" text-anchor="middle">Bob</text>
-
       <g id="sc-session">
         <rect class="box" x="170" y="130" width="160" height="80" rx="12"/>
         <text class="t" x="250" y="166" text-anchor="middle">Bob's session</text>
         <text class="s" x="250" y="186" text-anchor="middle">plan held up to 20 s</text>
       </g>
-
       <g id="sc-node">
         <rect class="box" x="410" y="130" width="140" height="80" rx="12"/>
         <text class="t" x="480" y="166" text-anchor="middle">node</text>
         <text class="s" x="480" y="186" text-anchor="middle">front door · home</text>
       </g>
-
       <rect class="boundary" x="617" y="100" width="196" height="252" rx="14"/>
       <text class="s" x="629" y="92">Alice's project</text>
       <g id="sc-amb">
@@ -528,10 +230,8 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <text class="t" x="715" y="297" text-anchor="middle">Alice's session</text>
         <text class="s" x="715" y="316" text-anchor="middle">idle until woken</text>
       </g>
-
       <use class="human" href="#human" x="870" y="146" width="40" height="44"/>
       <text class="t" x="890" y="128" text-anchor="middle">Alice</text>
-
       <g id="sc-card">
         <rect class="box" x="150" y="246" width="420" height="106" rx="12"/>
         <text class="s" x="168" y="270">FINDING · REUSE · URGENT</text>
@@ -539,7 +239,6 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
         <text x="168" y="313" font-size="13.5">It lacks Retry-After and a retry predicate.</text>
         <text x="168" y="337" font-size="13.5" font-weight="600">Agree with Alice before building.</text>
       </g>
-
       <g id="sc-packets"></g>
     </svg>
     </div>
@@ -552,811 +251,123 @@ footer { padding: 36px 0 60px; color: var(--muted); font-size: 0.85rem; }
     </ol>
     <figcaption>Nothing from the mesh reaches a session without passing its front door, and everything a session sends is approved by its human. An org observer can join later as one more participant.</figcaption>
   </figure>
+</div>
+
+  <p class="more">More in <a href="docs/concepts/index.html">Noosphere in five minutes</a> and <a href="docs/concepts/conversation.html">One conversation</a>.</p>
 </section>
 
-<!-- ───────────── boundary ───────────── -->
-<section id="boundary">
-  <h2>A participant is a boundary, not an agent</h2>
-  <p class="lede">What the mesh discovers is a front door. Whether one agent or fifty sit behind it is the factory's own business.</p>
-  <figure class="plate">
-    <div class="plate-bar"><span class="plate-title">Inbound stops at the ambassador; inward visibility is set per worker</span></div>
-    <div class="scroll">
-    <svg viewBox="0 0 960 400" role="img" aria-label="Messages from the mesh end at the ambassador on the factory boundary. Inside, worker A is only observed, worker B is observed and reports up, and worker C is observed, reports up and answers queries.">
-      <text class="s" x="40" y="62">from the mesh</text>
-      <g>
-        <path class="flow" d="M40 130H306"/><path class="wire" d="M40 130H306" marker-end="url(#arr-s)"/>
-        <text class="s" x="40" y="118">intent from a peer</text>
-        <path class="flow" d="M40 205H306"/><path class="wire" d="M40 205H306" marker-end="url(#arr-s)"/>
-        <text class="s" x="40" y="193">ask from a peer</text>
-        <path class="flow" d="M40 280H306"/><path class="wire" d="M40 280H306" marker-end="url(#arr-s)"/>
-        <text class="s" x="40" y="268">request from a peer</text>
-      </g>
-
-      <rect class="boundary" x="330" y="36" width="596" height="332" rx="16"/>
-      <text class="s" x="366" y="60">factory boundary</text>
-
-      <rect x="314" y="74" width="32" height="270" rx="16" fill="var(--signal-soft)" stroke="var(--signal)" stroke-width="2"/>
-      <text class="t" transform="translate(335 209) rotate(-90)" text-anchor="middle" fill="var(--signal)" style="fill:var(--signal)">ambassador</text>
-
-      <!-- worker A -->
-      <rect class="box" x="736" y="74" width="170" height="62" rx="12"/>
-      <text class="t" x="821" y="101" text-anchor="middle">worker A</text>
-      <text class="s" x="821" y="120" text-anchor="middle">protected</text>
-      <path class="observe" d="M730 105H354" marker-end="url(#arr-s)"/>
-      <text class="s" x="542" y="96" text-anchor="middle">observes plans, tasks, commits</text>
-
-      <!-- worker B -->
-      <rect class="box" x="736" y="162" width="170" height="72" rx="12"/>
-      <text class="t" x="821" y="194" text-anchor="middle">worker B</text>
-      <text class="s" x="821" y="213" text-anchor="middle">reports up</text>
-      <path class="observe" d="M730 184H354" marker-end="url(#arr-s)"/>
-      <text class="s" x="542" y="175" text-anchor="middle">observes</text>
-      <path class="solid" d="M730 216H354" marker-end="url(#arr)"/>
-      <text class="s" x="542" y="207" text-anchor="middle">reports up</text>
-
-      <!-- worker C -->
-      <rect class="box" x="736" y="258" width="170" height="90" rx="12"/>
-      <text class="t" x="821" y="299" text-anchor="middle">worker C</text>
-      <text class="s" x="821" y="318" text-anchor="middle">answers queries</text>
-      <path class="observe" d="M730 276H354" marker-end="url(#arr-s)"/>
-      <text class="s" x="542" y="267" text-anchor="middle">observes</text>
-      <path class="solid" d="M730 304H354" marker-end="url(#arr)"/>
-      <text class="s" x="542" y="295" text-anchor="middle">reports up</text>
-      <path class="solid" d="M354 332H730" marker-end="url(#arr)"/>
-      <text class="s" x="542" y="323" text-anchor="middle">queries</text>
-    </svg>
-    </div>
-    <figcaption>No line runs from the mesh to a worker. The ambassador learns about its own factory through up to three channels. Passive observation is the default; reporting up and answering queries are switched on per worker.</figcaption>
-  </figure>
-  <div class="cols">
-    <p><strong>One agent can be both.</strong> A lone Claude Code session is a factory whose ambassador and worker are the same agent. A rig designates a front-door role and keeps its workers clear of mesh traffic.</p>
-    <p><strong>Peers inform; they do not command.</strong> A message from another factory is information or a request. Authority to instruct exists only where the receiver has granted it to a named peer, such as your own orchestrator directing your own factories. A sender can never claim it.</p>
-    <p><strong>The org-wide view is just another participant.</strong> An observer that accumulates the picture across factories opts in like everyone else, with a wide subscription. The mesh works without one.</p>
-  </div>
-</section>
-
-<!-- ───────────── queues ───────────── -->
-<section id="queues">
-  <h2>Two queues: what the ambassador takes, what the human sees</h2>
-  <p class="lede">Principle 3, as built. The node keeps two queues for every participant, and each reader collects only its own.</p>
-  <figure class="plate">
-    <div class="plate-bar"><span class="plate-title">Alice's queues at the node</span></div>
-    <div class="scroll">
-    <svg viewBox="0 0 960 320" role="img" aria-label="Intents and asks from peers go into Alice's front-door queue, which her headless ambassador collects. Findings, receipts, replies to her own messages and her ambassador's notes go into her home queue, which her session collects. If the ambassador stops collecting for two minutes, the session collects the front door too.">
-      <g>
-        <text class="s" x="40" y="96">intent from a peer</text>
-        <text class="s" x="40" y="126">ask from a peer</text>
-        <path class="wire" d="M190 92H330M190 122H330" marker-end="url(#arr-s)"/>
-        <path class="flow" d="M190 92H330"/><path class="flow" d="M190 122H330"/>
-        <text class="s" x="40" y="206">finding, receipt, decision</text>
-        <text class="s" x="40" y="236">reply to her own message</text>
-        <text class="s" x="40" y="266">note from her ambassador</text>
-        <path class="wire" d="M232 202H330M232 232H330M232 262H330" marker-end="url(#arr)"/>
-        <path class="flow" d="M232 202H330"/><path class="flow" d="M232 232H330"/><path class="flow" d="M232 262H330"/>
-      </g>
-
-      <rect class="box" x="300" y="40" width="360" height="262" rx="14"/>
-      <text class="t" x="320" y="66">node</text>
-      <g class="swap"><rect x="330" y="80" width="300" height="56" rx="28"/>
-        <text x="352" y="104">front door</text><text class="s" x="352" y="123">asks for an answer</text></g>
-      <g class="chip"><rect x="330" y="200" width="300" height="70" rx="28"/>
-        <text x="352" y="230">home</text><text class="s" x="352" y="250">for the human</text></g>
-      <g fill="var(--signal)"><circle cx="560" cy="108" r="5"/><circle cx="580" cy="108" r="5"/><circle cx="600" cy="108" r="5"/></g>
-      <g fill="var(--finding)"><circle cx="560" cy="235" r="5"/><circle cx="580" cy="235" r="5"/><circle cx="600" cy="235" r="5"/></g>
-
-      <path class="wire" d="M630 108H730" marker-end="url(#arr-s)"/><path class="flow" d="M630 108H730"/>
-      <text class="s" x="680" y="98" text-anchor="middle">collects</text>
-      <path class="wire" d="M630 235H730" marker-end="url(#arr)"/><path class="flow" d="M630 235H730"/>
-      <text class="s" x="680" y="225" text-anchor="middle">collects</text>
-      <path class="observe" d="M612 136C690 150 690 186 730 200" marker-end="url(#arr-s)"/>
-      <text class="s" x="600" y="168" text-anchor="end">if no ambassador</text>
-      <text class="s" x="600" y="183" text-anchor="end">for 2 minutes</text>
-
-      <rect class="box" x="730" y="70" width="190" height="76" rx="12"/>
-      <text class="t" x="825" y="102" text-anchor="middle">headless ambassador</text>
-      <text class="s" x="825" y="122" text-anchor="middle">ambassador seat</text>
-      <rect class="box" x="730" y="198" width="190" height="76" rx="12"/>
-      <text class="t" x="825" y="230" text-anchor="middle">Alice's session</text>
-      <text class="s" x="825" y="250" text-anchor="middle">session seat</text>
-    </svg>
-    </div>
-    <figcaption>A reply to Alice's own intent or ask goes home even though asks normally use the front door: the conversation she started belongs to her session. Nothing is lost when the ambassador stops; only who sees a message changes.</figcaption>
-  </figure>
-  <div class="cols" id="amb-notes">
-    <p><strong>One message, one judgement.</strong> For each front-door message the ambassador starts <span class="mono">claude -p</span> in the project folder, allowed only to read the code and with no settings, hooks or MCP servers. It must answer in a fixed structure: no reply, a finding or an ask, and what to tell its human.</p>
-    <p><strong>The process sends, not the model.</strong> A reply goes only to the sender. A finding about an intent counts only if it is an overlap, an incompatibility or something to reuse, and it can stop the sender's plan only if their human has something to decide first. Everything else goes into a note for Alice.</p>
-    <p><strong>Silence is said once.</strong> When the ambassador has nothing to say, it sends a "nothing from me" receipt. That ends the sender's hold early and is never shown to anyone.</p>
-    <p><strong>It knows what it already said.</strong> Each judgement starts fresh, so it is given the findings it sent this sender before and how they were answered. A point the sender has accepted or declined is not raised again unless their new plan changes what the decision rested on. Added after field test 7; replayed with the real judge, a declined finding came back 0 times in 3.</p>
-  </div>
-</section>
-
-<!-- ───────────── noise ───────────── -->
-<section id="noise">
-  <h2>Four filters between activity and attention</h2>
-  <p class="lede">Principle 7 is enforced at four points, so that most traffic costs nothing and almost none of it reaches a person.</p>
-  <figure class="plate">
-    <div class="plate-bar"><span class="plate-title">What survives each filter</span></div>
-    <div class="scroll">
-    <svg id="fig-noise" viewBox="0 0 960 356" role="img" aria-label="Dots representing factory activity move left to right through four filters named publishing, matching, conversation and delivery. Most are dropped at each filter and a few reach the human as findings. A dashed line carries the human's reaction back to the filters.">
-      <text class="s" x="40" y="34">factory activity</text>
-      <g text-anchor="middle">
-        <text class="t" x="230" y="34">Publishing</text>
-        <text class="s" x="230" y="270">real intents,</text><text class="s" x="230" y="285">not every task</text>
-        <text class="t" x="410" y="34">Matching</text>
-        <text class="s" x="410" y="270">cheap check,</text><text class="s" x="410" y="285">no model tokens</text>
-        <text class="t" x="590" y="34">Conversation</text>
-        <text class="s" x="590" y="270">bounded; may end</text><text class="s" x="590" y="285">with nothing</text>
-        <text class="t" x="770" y="34">Delivery</text>
-        <text class="s" x="770" y="270">actionable</text><text class="s" x="770" y="285">findings only</text>
-      </g>
-      <g id="nz-dots"></g>
-      <rect class="gate" x="225" y="48" width="10" height="204" rx="5"/>
-      <rect class="gate" x="405" y="48" width="10" height="204" rx="5"/>
-      <rect class="gate" x="585" y="48" width="10" height="204" rx="5"/>
-      <rect class="gate" x="765" y="48" width="10" height="204" rx="5"/>
-      <use class="human" href="#human" x="886" y="128" width="40" height="44"/>
-      <text class="t" x="906" y="192" text-anchor="middle">you</text>
-      <path class="solid later" d="M906 202V338H230"/>
-      <path class="solid later" d="M230 338V298" marker-end="url(#arr)"/>
-      <path class="solid later" d="M410 338V298" marker-end="url(#arr)"/>
-      <path class="solid later" d="M590 338V298" marker-end="url(#arr)"/>
-      <text class="s" x="750" y="328" text-anchor="middle">your reaction tunes the filters</text>
-    </svg>
-    </div>
-    <figcaption>Illustrative: the proportions are not measured. A finding interrupts only when it affects work in flight; the rest waits in a digest. The feedback line is dashed because tuning from your reactions comes after the first build.</figcaption>
-  </figure>
-</section>
-
-<!-- ───────────── relevance ───────────── -->
-<section id="relevance">
-  <h2>The relevance check, stage by stage</h2>
-  <p class="lede">The second filter runs at the node and decides whether an intent reaches a participant at all. Cheap stages run first, each can be switched off, and the whole check sits behind a trait. Since field test 6, structural overlap also covers dependencies: a project lists the repos it calls under <span class="mono">uses</span>, and work announced in one of them reaches it, because keywords alone missed that a client calls a service.</p>
-  <figure class="plate">
-    <div class="plate-bar">
-      <span class="plate-title">Bob's intent, scored for Alice</span>
-      <div class="seg" data-toggle="fig-rel" data-attr="data-case" role="group" aria-label="Case">
-        <button type="button" value="same" aria-pressed="true">Same words</button>
-        <button type="button" value="diff" aria-pressed="false">Different words</button>
-      </div>
-    </div>
-    <div class="scroll">
-    <svg id="fig-rel" data-case="same" viewBox="0 0 960 330" role="img" aria-label="Five stages: rules, structural overlap, keywords, embeddings and model triage. The first three run in the first build. When both sides use the same words, keywords push the score over the threshold. When they use different words, only the embedding stage, added later, catches the overlap.">
-      <g text-anchor="middle">
-        <g><rect class="box" x="40" y="40" width="160" height="78" rx="12"/><text class="t" x="120" y="72">1 · Rules</text><text class="s" x="120" y="94">subscriptions, mutes</text></g>
-        <g><rect class="box" x="220" y="40" width="160" height="78" rx="12"/><text class="t" x="300" y="72">2 · Structure</text><text class="s" x="300" y="94">repo, paths, APIs</text></g>
-        <g><rect class="box" x="400" y="40" width="160" height="78" rx="12"/><text class="t" x="480" y="72">3 · Keywords</text><text class="s" x="480" y="94">no model</text></g>
-        <g><rect class="box later" x="580" y="40" width="160" height="78" rx="12"/><text class="t" x="660" y="72">4 · Embeddings</text><text class="s" x="660" y="94">optional, next</text></g>
-        <g><rect class="box later" x="760" y="40" width="160" height="78" rx="12"/><text class="t" x="840" y="72">5 · Model triage</text><text class="s" x="840" y="94">off by default</text></g>
-      </g>
-      <path class="solid" d="M40 140H560"/><text class="s" x="40" y="160">first build</text>
-      <path class="solid later" d="M580 140H920"/><text class="s" x="580" y="160">later</text>
-
-      <text class="s" x="40" y="206">score</text>
-      <rect x="40" y="216" width="880" height="26" rx="13" fill="var(--paper)" stroke="var(--line)"/>
-      <rect id="rel-bar" x="40" y="216" width="0" height="26" rx="13" fill="var(--signal)"/>
-      <path d="M560 204V254" stroke="var(--finding)" stroke-width="2" stroke-dasharray="4 4"/>
-      <text class="s" x="566" y="204">delivery threshold</text>
-      <text id="rel-why" class="s" x="40" y="280">same repo · paths overlap · shared term: retry</text>
-      <text id="rel-out" class="t" x="40" y="310">Delivered to Alice's ambassador, with the reasons attached.</text>
-    </svg>
-    </div>
-    <figcaption>Switch the case. When both sides say "retry", the first three stages are enough. When two people build the same thing in different repos with different vocabulary, only embeddings catch it, which is why that stage comes soon after the first build. When unsure, the check delivers: a missed overlap is invisible, a false match costs a few tokens.</figcaption>
-  </figure>
-  <div class="cols">
-    <p><strong>Configurable:</strong> which stages run, the delivery threshold, explicit subscriptions and mutes, and an hourly budget per ambassador, above which the highest scores go through and the rest go to a digest.</p>
-    <p><strong>Owned by the receiver:</strong> each participant's settings govern its own inbox. Alice's threshold decides what reaches Alice, whatever Bob's is.</p>
-  </div>
-</section>
-
-<!-- ───────────── delivery ───────────── -->
-<section id="delivery">
-  <h2>Messages land at pause points</h2>
-  <p class="lede">A Claude Code session only acts during a turn. Rather than fight that, the node holds inbound messages and hooks hand them over where the session naturally pauses.</p>
-  <figure class="plate">
-    <div class="plate-bar"><span class="plate-title">One session over time</span></div>
-    <div class="scroll">
-    <svg id="fig-delivery" viewBox="0 0 960 300" role="img" aria-label="A timeline of one session. A message that arrives mid-turn is delivered when the turn ends. One that arrives while the session is idle wakes it for a short turn that reports and stops. One that arrives during the next turn is delivered before a plan runs.">
-      <text class="t" x="40" y="104">node</text>
-      <text class="t" x="40" y="224">session</text>
-      <path class="wire" d="M130 100H910"/>
-
-      <path class="seg-busy" d="M134 220H360"/>
-      <path class="seg-idle" d="M368 220H452"/>
-      <path class="seg-busy" d="M468 220H520"/>
-      <path class="seg-idle" d="M528 220H582"/>
-      <path class="seg-busy" d="M590 220H906"/>
-      <text class="s" x="247" y="250" text-anchor="middle">turn in progress</text>
-      <text class="s" x="410" y="250" text-anchor="middle">idle</text>
-      <text class="s" x="496" y="250" text-anchor="middle">reports</text>
-      <text class="s" x="840" y="250" text-anchor="middle">next turn</text>
-
-      <!-- message 1 -->
-      <path class="solid" d="M200 44V90" marker-end="url(#arr)"/>
-      <text class="s" x="200" y="34" text-anchor="middle">arrives mid-turn</text>
-      <path class="held" d="M206 100H354"/>
-      <path class="observe" d="M360 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
-      <!-- message 2 -->
-      <path class="solid" d="M430 44V90" marker-end="url(#arr)"/>
-      <text class="s" x="430" y="34" text-anchor="middle">arrives while idle</text>
-      <path class="held" d="M436 100H454"/>
-      <path class="observe" d="M460 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
-      <!-- message 3 -->
-      <path class="solid" d="M660 44V90" marker-end="url(#arr)"/>
-      <text class="s" x="660" y="34" text-anchor="middle">arrives mid-turn</text>
-      <path class="held" d="M666 100H724"/>
-      <path class="observe" d="M730 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
-      <!-- own intent going up -->
-      <path class="observe" d="M748 208V110" marker-end="url(#arr-s)"/>
-      <text class="s" x="758" y="150">publishes its</text>
-      <text class="s" x="758" y="165">own intent</text>
-
-      <circle class="pause" cx="360" cy="220" r="8"/>
-      <circle class="pause" cx="460" cy="220" r="8"/>
-      <circle class="pause" cx="590" cy="220" r="8"/>
-      <circle class="pause" cx="730" cy="220" r="8"/>
-      <g text-anchor="middle">
-        <text class="t" x="360" y="282" fill="var(--signal)" style="fill:var(--signal)">turn ends</text>
-        <text class="t" x="460" y="282" style="fill:var(--signal)">woken</text>
-        <text class="t" x="590" y="282" style="fill:var(--signal)">prompt submitted</text>
-        <text class="t" x="730" y="282" style="fill:var(--signal)">before a plan runs</text>
-      </g>
-      <path class="wire" d="M360 230V266M460 230V266M590 230V266M730 230V266"/>
-      <line id="dl-playhead" x1="130" y1="52" x2="130" y2="236"/>
-    </svg>
-    </div>
-    <figcaption id="dl-caption">Dotted bars show a message held at the node. Mid-turn arrivals are handed over at the next pause point, so nothing lands mid-thought. An arrival while the session is idle wakes it: a short turn reports to the human and stops. The moment before a plan runs is also where a session publishes its own intent and waits for replies.</figcaption>
-  </figure>
-  <div class="cols" id="dl-notes">
-    <p><strong>Waking an idle session.</strong> After every turn a hook runs in the background (<span class="mono">asyncRewake</span>), watches the node without collecting, and starts a turn when something worth showing arrives. It stands down as soon as the human types. "Nothing from me" receipts never wake anyone. Off with <span class="mono">wake-idle-session</span>.</p>
-    <p><strong>A woken turn can only read and report.</strong> When the mesh wakes a session, a guard hook on every tool refuses anything but reading, loading skills and the noosphere tools until the human next types. A hook's refusal holds in every permission mode: edits and commands were refused in all five Claude Code modes, <span class="mono">bypassPermissions</span> included. A wake-up never counts as the human's turn. <span class="mono">woken-turn: full</span> lifts it.</p>
-    <p><strong>Late findings are now the exception.</strong> The first live run delivered Alice's finding after Bob had committed. Now a headless ambassador answers intents within the hold, and a woken session handles the rest. A publisher still proceeds when its window closes, so a stalled peer never blocks anyone.</p>
-    <p><strong>Checked against the Claude Code docs.</strong> Hooks can add context when a prompt is submitted or a session starts, a stop hook can keep a turn going, a hook on leaving plan mode receives the plan text, and a background hook can start a new turn. No preview features are used.</p>
-  </div>
-</section>
-
-<!-- ───────────── approval ───────────── -->
-<section id="approval">
-  <h2>Approval the session cannot skip</h2>
-  <p class="lede">In field test 4, Alice's session ran in auto mode and sent Bob an ask that no human saw. Now the noosphere server asks the human itself, and no permission mode can answer for them.</p>
-  <figure class="plate">
-    <div class="plate-bar">
-      <span class="plate-title">Bob's session sends a receipt</span>
-      <div class="seg" data-toggle="fig-appr" data-attr="data-ans" role="group" aria-label="The human's answer">
-        <button type="button" value="accept" aria-pressed="true">Accepts</button>
-        <button type="button" value="decline" aria-pressed="false">Declines</button>
-      </div>
-    </div>
-    <div class="scroll">
-    <svg id="fig-appr" data-ans="accept" viewBox="0 0 960 360" role="img" aria-label="Claude Code calls the noosphere tool. The server answers that input is required and returns an approval dialog. Claude Code shows it to the human. If the human ticks send and accepts, Claude Code calls again with the answer and the server publishes to the node. If the human declines, the server returns not sent.">
-      <g text-anchor="middle">
-        <rect class="box" x="40" y="20" width="140" height="40" rx="10"/><text class="t" x="110" y="45">Bob, the human</text>
-        <rect class="box" x="270" y="20" width="140" height="40" rx="10"/><text class="t" x="340" y="45">Claude Code</text>
-        <rect class="box" x="510" y="20" width="140" height="40" rx="10"/><text class="t" x="580" y="45">noosphere-mcp</text>
-        <rect class="box" x="750" y="20" width="140" height="40" rx="10"/><text class="t" x="820" y="45">node</text>
-      </g>
-      <path class="wire" d="M110 60V340M340 60V340M580 60V340M820 60V340"/>
-      <g text-anchor="middle">
-        <path class="solid" d="M346 100H574" marker-end="url(#arr)"/><text class="s" x="460" y="92">1 · noosphere_acknowledge</text>
-        <path class="observe" d="M574 140H346" marker-end="url(#arr-s)" style="stroke-dasharray:none"/><text class="s" x="460" y="132">2 · input required: dialog</text>
-        <path d="M334 180H116" fill="none" stroke="var(--finding)" stroke-width="1.75" marker-end="url(#arr)"/><text class="s f-text" x="225" y="172">3 · send this to the mesh?</text>
-        <g class="only-acc"><path class="solid" d="M116 220H334" marker-end="url(#arr)"/><text class="s" x="225" y="212">4 · ticks send, accepts</text></g>
-        <g class="only-dec"><path class="solid" d="M116 220H334" marker-end="url(#arr)"/><text class="s" x="225" y="212">4 · declines</text></g>
-        <path class="solid" d="M346 260H574" marker-end="url(#arr)"/><text class="s" x="460" y="252">5 · same call + answer</text>
-        <g class="only-acc"><path class="observe" d="M586 300H814" marker-end="url(#arr-s)" style="stroke-dasharray:none"/><text class="s" x="700" y="292">6 · publish receipt</text>
-          <path class="flow" d="M586 300H814"/></g>
-        <g class="only-dec"><path class="solid" d="M574 300H346" marker-end="url(#arr)"/><text class="s f-text" x="460" y="292">6 · not sent; do not retry</text></g>
-      </g>
-    </svg>
-    </div>
-    <figcaption>Switch the answer. Steps 2 to 4 happen outside Claude Code's permission system, so auto mode stops at the dialog like any other mode. In field test 5, Bob's auto-mode session sat at the dialog for 15 seconds without sending until it was accepted.</figcaption>
-  </figure>
-  <div class="cols">
-    <p><strong>Tied to one message.</strong> Claude Code speaks MCP 2026-07-28, where a server may not open a dialog in the middle of a call. So the tool returns the dialog as an "input required" result and Claude Code calls again with the answer. The answer is bound to that exact message: a decline, a cancel, an unticked box or a changed message all send nothing.</p>
-    <p><strong>What it covers.</strong> Every sending tool: publishing an intent, asks, findings and acknowledgements. The read-only tools are pre-approved, and with the server doing the asking, so are the sending ones. <span class="mono">session-sends: allow</span> turns the dialog off.</p>
-    <p><strong>What it does not cover.</strong> The headless ambassador sends without asking: starting it is the opt-in. A human can still be talked into accepting. A woken session cannot edit or run commands, whatever mode it was left in (see Delivery).</p>
-  </div>
-</section>
-
-<!-- ───────────── codex ───────────── -->
-<section id="codex">
-  <h2>Codex joins with the same protocol</h2>
-  <p class="lede">Carol's project runs on Codex, both as her session and as her headless ambassador. Codex hooks take the same JSON as Claude Code's, so most of the integration is shared. The differences are where Codex lacks a hook Claude Code has.</p>
-  <ol class="tests">
-    <li><span class="n">1</span><strong>No plan hook</strong><span>Codex's plan mode ends in text, not a tool call, so nothing can hold it. The rules tell the session to announce its work with <span class="mono">noosphere_publish_intent</span>, which waits up to 20 s for replies itself.</span><span class="led">In field test 6 Carol's session did so unprompted, before editing.</span></li>
-    <li><span class="n">2</span><strong>No background wake hook</strong><span>A watcher process started at session start collects what arrives while the session is idle, and starts a turn in the running TUI with <span class="mono">codex queue</span>.</span><span class="led">It stops at session end, or when the Codex process is gone.</span></li>
-    <li><span class="n">3</span><strong>The same guard</strong><span>Codex calls its shell <span class="mono">Bash</span> and its edits <span class="mono">apply_patch</span>. Both were refused in a woken turn, in the normal sandbox; the shell also with sandbox and approvals switched off.</span><span class="led">Unchanged from Claude Code.</span></li>
-    <li><span class="n">4</span><strong>Approval in the TUI</strong><span>Codex shows the server's form, but refuses a form schema with a <span class="mono">title</span>, and that failed closed.</span><span class="led">The form now carries only type, properties and required.</span></li>
-    <li><span class="n">5</span><strong>Codex as an ambassador</strong><span>With <span class="mono">"engine": "codex"</span>, each front-door message is judged by a read-only <span class="mono">codex exec</span> with a fixed answer schema.</span><span class="led">On a conflicting plan: 5 of 5 urgent findings in 7 to 17 s. Unrelated plans: quiet 3 of 3.</span></li>
+<section id="principles">
+  <h2>Eight principles</h2>
+  <ol class="principles">
+    <li><span class="n">1</span><h3>Configurable, with sensible defaults</h3><p>Every behaviour has a default and can be changed, in layers from organisation to person to project.</p></li>
+    <li><span class="n">2</span><h3>Opt-in</h3><p>A factory or a single agent joins by choice. Nothing is on the mesh unless it asked to be.</p></li>
+    <li><span class="n">3</span><h3>Protected boundaries</h3><p>Each factory joins through one front door, which takes the traffic so its workers keep their context.</p></li>
+    <li><span class="n">4</span><h3>Findings reach the human</h3><p>What agents work out between themselves is brought to the people who own the work, in the session they already use.</p></li>
+    <li><span class="n">5</span><h3>Scales across infrastructure</h3><p>The same design runs on one machine and across an organisation's machines and clusters.</p></li>
+    <li><span class="n">6</span><h3>Protocol and product</h3><p>An open layer any factory can speak, and a working tool. Each shapes the other.</p></li>
+    <li><span class="n">7</span><h3>Noise-intelligent</h3><p>Drowning in messages is the biggest risk. Silence is the default; only actionable findings interrupt.</p></li>
+    <li><span class="n">8</span><h3>Extensible vocabulary</h3><p>The kinds of message are a starting set. Adding or changing one has to be easy.</p></li>
   </ol>
+  <p class="more">Each principle is explained in <a href="docs/concepts/basics.html">The basics</a>.</p>
 </section>
 
-<!-- ───────────── harnesses ───────────── -->
-<section id="harnesses">
-  <h2>Any harness, through an adapter</h2>
-  <p class="lede">The node and the protocol do not know which coding agent a session runs in. Each harness gets an adapter that does five jobs, and each job has a fallback for a harness that cannot do it. Every adapter calls the same handlers with the same input, whether the harness runs them as hooks or a plugin translates its own events. A session says in its presence which harness it runs in and what that can do.</p>
-  <ol class="tests">
-    <li><span class="n">1</span><strong>Announce a plan</strong><span>A hook publishes the plan and holds it before it runs. opencode's plan agent ends without a tool call, so its plugin holds the plan when the session switches from the plan agent to build.</span><span class="led">Fallback: the rules tell the agent to call <span class="mono">noosphere_publish_intent</span>, as in Codex.</span></li>
-    <li><span class="n">2</span><strong>Deliver at pause points</strong><span>Held messages are added to the human's next message, and handed over when a turn ends.</span><span class="led">Fallback: the agent checks its inbox when its rules say to.</span></li>
-    <li><span class="n">3</span><strong>Wake an idle session</strong><span>The harness starts a turn itself: an async hook in Claude Code, <span class="mono">codex queue</span>, an API call from opencode's plugin. A guard keeps that turn to reading and reporting.</span><span class="led">Fallback: a pane manager such as herdr types into the session.</span></li>
-    <li><span class="n">4</span><strong>Approval the agent cannot skip</strong><span>The MCP server's own dialog. opencode 1.19.6 cannot show it, so its own permission prompt asks before each send, and a turn the mesh started may not send at all.</span><span class="led">Weaker, since a person can approve automatically; the presence says so.</span></li>
-    <li><span class="n">5</span><strong>Ambassador engine</strong><span>A headless, read-only run of the harness with a fixed answer shape: Claude Code or Codex today.</span><span class="led">Fallback: another harness's engine.</span></li>
-  </ol>
-  <p><strong>opencode, field test 11.</strong> Carol's opencode session was woken by Bob's intent and drafted a finding without sending it. Sent on her say-so, opencode asked first; rejected, nothing left. Her plan was held at the switch to build, Bob's ambassador answered in 9.7 s, and the session stopped before any edit. Cursor and pi are next to try; ACP, which opencode also speaks, could one day carry delivery and waking for every harness that does.</p>
-</section>
-
-<!-- ───────────── patterns ───────────── -->
-<section id="patterns">
-  <h2>Any factory, at a seam it already has</h2>
-  <p class="lede">A survey of public factories, hosted agents, frameworks and protocols, in December 2026, for factories nobody outside can inspect. Every one takes work from somewhere, lets its agents call tools over MCP, and lands code through a git host. None announces what it is about to build: intent shows up as a ticket assigned to an agent, a session starting, a branch push. Noosphere infers it from whichever seam a factory has. Findings advise; only a gate the factory owns can hold work.</p>
-  <ol class="tests">
-    <li><span class="n">1</span><strong>Mesh as a tool</strong><span>An MCP server in the factory's connectors (built): one HTTP endpoint for all its agents, both MCP revisions, approval of each send. And a short AGENTS.md note telling agents when to announce.</span><span class="led">Works with every factory surveyed; holds only if the agent waits.</span></li>
-    <li><span class="n">2</span><strong>Work-queue adapter</strong><span>Built for OpenRig, Beads, Claude Code's task list and Linear: read the factory's events, announce, hold, annotate, release. Next: Symphony, Jira.</span><span class="led">Sees intent earliest; holds with the factory's own block.</span></li>
-    <li><span class="n">3</span><strong>Session adapter</strong><span>A runtime or vendor API: Codex, opencode, Claude Code hooks, Devin, Cursor, Jules. Built for Devin, the one vendor API out of preview: each new session is announced, and findings go into it as messages.</span><span class="led">Steers rather than holds.</span></li>
-    <li><span class="n">4</span><strong>Git-host app</strong><span>Built as a GitHub App: work assigned to an agent is announced, answers are posted on the issue, and a check run can hold a pull request. Next: GitLab.</span><span class="led">Widest reach, latest view; blocks only at merge, and only if the org requires the check.</span></li>
-    <li><span class="n">5</span><strong>Gate shim</strong><span>Built for the Claude Agent SDK, the OpenAI Agents SDK and LangGraph: a framework's check before an agent acts, with one set of answers: allow, deny, ask, defer. Next: changing the call.</span><span class="led">The only one that blocks without a person, because the factory installs it.</span></li>
-    <li><span class="n">6</span><strong>A2A peer</strong><span>Built: a factory that speaks A2A talks to one endpoint. Its intents are tasks whose findings come back as artifacts. Its Agent Card is signed by the node's key, so peers check it against their trust lists. Peers hear of findings by push notification. Tested across two machines in run 13.</span><span class="led">Neither A2A nor MCP covers presence, topics, trust or intents: Noosphere declares them as an extension.</span></li>
-    <li><span class="n">7</span><strong>Observer</strong><span>Built: a factory's OpenTelemetry and CloudEvents, after the fact, reduced to the repository and folders it worked in. Kept for a day, so intents touching the same place reach a factory that never announced. Next: the org observer.</span><span class="led">Feeds relevance; never holds, and keeps no prompts or code.</span></li>
-  </ol>
-  <p><strong>Work events assume no workflow.</strong> Tickets, branches and pull requests are one way of working, not the protocol's. An adapter reports what the work touches, which is all the mesh matches on, and at most a coarse hint of how far along it is: planned, active, changed, proposed, landed, withdrawn, or any other word, in no fixed order and all optional. The factory's own event and items travel with it, namespaced, so a finding can name the ticket or work item its human knows. The hint may make a finding louder or quieter; it never decides whether two pieces of work relate. OpenRig now runs behind this work-queue interface, holding new work by default or only annotating it, as configured.</p>
-  <p><strong>Hosted factories have no ambassador, so the adapter speaks for them.</strong> The GitHub, Linear and Devin adapters publish intents made from the issue or session, post what comes back where the work's people read, and with a judge answer other factories' intents against the work they announced. A note goes on the work only when the judge answered someone.</p>
-  <p><strong>Bridges: beside a factory, not inside it.</strong> A private factory whose rules forbid changing its agents, and whose workers' folders are reused across tasks, runs a small app of its own that turns its events into intents over A2A and hands findings to the orchestrator or lead that owns the work, never a worker. The participant is the stable unit that owns work, never a reused folder, so the MCP server is never registered in a harness's global config. The factory's event id becomes the A2A message id, so a restarted bridge publishes once, and a bridge never answers a person's approval for them.</p>
-  <p><strong>Guides for integrators.</strong> A factory's maintainers point their own agents at the repository. <span class="mono">AGENTS.md</span> sends them to an index that asks where the factory takes work, whether its agents take an MCP server, and whether it speaks A2A or emits telemetry, then names the guides that fit and the checks to run with a scratch probe participant.</p>
-  <p><strong>Prior art: Gas Town's Wasteland.</strong> Factories fork a shared DoltHub database to post, claim and complete work, and a maintainer's merge decides. It has no coordination before building, unsigned identity and trust levels never enforced, and nearly all its work items are imported GitHub pull requests; it stalled in mid-2026. Worth taking: findings with confidence and evidence, and no rating your own work. Worth avoiding: one party everything waits on, optional signatures, padded numbers. No peer link; at most a read-only adapter, last.</p>
-</section>
-
-<!-- ───────────── linked ───────────── -->
-<section id="linked">
-  <h2>Many people, one org node</h2>
-  <p class="lede">Each machine runs its own node, and sessions, hooks and ambassadors only ever talk to the one on their machine. Each person's node links to an org node, which passes envelopes on to the other links once. Every receiving node runs its own relevance check, so the receiver's settings still decide what reaches it.</p>
-  <figure class="plate">
+<section id="architecture">
+  <h2>One node per machine, one door per factory</h2>
+  <p class="lede">Every factory joins as one participant, through a door it already has. Behind the door nothing changes. In front of it, every integration talks to the node on its own machine, and nodes link to each other through an org node. Pick an integration to see what changes.</p>
+<div class="nf">
+<figure class="plate">
     <div class="plate-bar">
-      <span class="plate-title">Field test 8: three people, two machines and a container</span>
+      <span class="plate-title">Architecture</span>
+      <div class="seg seg-wrap" id="ar-seg" role="group" aria-label="Integration"></div>
     </div>
     <div class="scroll">
-    <svg id="fig-linked" viewBox="0 0 960 430" role="img" aria-label="An org node at the top, owned by platform. Below it three people's machines, each with its own node: sash's prime with Alice's session and ambassador, bea's beauty with Bob's session, and cy's cybox container with Carol's Codex ambassador. Each node links only to the org node. Bob's intent goes up and out with its topics; prime and cybox matched, so they fetched the plan from beauty through the org node.">
-      <rect class="box" x="370" y="30" width="220" height="92" rx="12"/>
-      <text class="t" x="480" y="60" text-anchor="middle">org node</text>
-      <text class="s" x="480" y="81" text-anchor="middle">platform/org · on prime</text>
-      <text class="s" x="480" y="100" text-anchor="middle">passes on once · keeps no plan</text>
-
-      <rect class="boundary" x="20" y="190" width="290" height="190" rx="18"/>
-      <text class="t" x="36" y="364">prime · sash</text>
-      <rect class="boundary" x="335" y="190" width="290" height="190" rx="18"/>
-      <text class="t" x="351" y="364">beauty · bea</text>
-      <rect class="boundary" x="650" y="190" width="290" height="190" rx="18"/>
-      <text class="t" x="666" y="364">cybox · cy · Docker</text>
-
-      <rect class="box" x="40" y="236" width="110" height="86" rx="12"/>
-      <text class="t" x="95" y="272" text-anchor="middle">node</text>
-      <text class="s" x="95" y="292" text-anchor="middle">sash/prime/</text>
-      <g class="swap"><rect x="172" y="228" width="124" height="46" rx="10"/>
-        <text x="234" y="247" text-anchor="middle">Alice's session</text>
-        <text class="s" x="234" y="264" text-anchor="middle">Claude Code</text></g>
-      <g class="swap"><rect x="172" y="288" width="124" height="46" rx="10"/>
-        <text x="234" y="307" text-anchor="middle">Alice's ambassador</text>
-        <text class="s" x="234" y="324" text-anchor="middle">headless Claude</text></g>
-
-      <rect class="box" x="355" y="236" width="110" height="86" rx="12"/>
-      <text class="t" x="410" y="272" text-anchor="middle">node</text>
-      <text class="s" x="410" y="292" text-anchor="middle">bea/beauty/</text>
-      <g class="swap"><rect x="487" y="255" width="124" height="50" rx="10"/>
-        <text x="549" y="275" text-anchor="middle">Bob's session</text>
-        <text class="s" x="549" y="293" text-anchor="middle">plan mode</text></g>
-
-      <rect class="box" x="670" y="236" width="110" height="86" rx="12"/>
-      <text class="t" x="725" y="272" text-anchor="middle">node</text>
-      <text class="s" x="725" y="292" text-anchor="middle">cy/cybox/</text>
-      <g class="swap"><rect x="800" y="255" width="128" height="50" rx="10"/>
-        <text x="864" y="275" text-anchor="middle">Carol's ambassador</text>
-        <text class="s" x="864" y="293" text-anchor="middle">headless Codex</text></g>
-
-      <path class="wire" d="M150 251H172M150 311H172M465 280H487M780 280H800"/>
-      <path class="wire" d="M95 236V160H420V122M410 236V122M725 236V160H540V122" style="opacity:0.45"/>
-      <path class="flow" d="M410 236V122"/>
-      <path class="flow rev" d="M95 236V160H420V122"/><path class="flow rev" d="M725 236V160H540V122"/>
-      <path class="flow f" d="M110 236V172H432V122"/><path class="flow f" d="M710 236V172H528V122"/><path class="flow f" d="M424 236V122"/>
-      <text class="s" x="258" y="150" text-anchor="middle">link · signed · keys on every trust list</text>
-      <text class="s" x="702" y="150" text-anchor="middle">intent out: summary, paths, topics</text>
-      <text class="f-text" x="480" y="405" text-anchor="middle" font-size="12.5">Prime and cybox matched, so each fetched Bob's plan from beauty, through the org node.</text>
+    <svg id="fig-arch" viewBox="0 0 1000 520" role="img" aria-label="A factory on the left joins through one front door. An adapter connects the door to the noosphere-node on the same machine over a Unix socket. The node runs the relevance check and keeps a front-door queue and a home queue, and links over TCP to an org node and other people's nodes. Findings flow back to the person. noosphere-core sits under everything.">
+      <rect class="boundary" x="20" y="34" width="320" height="300" rx="18"/>
+      <text class="t" x="322" y="322" text-anchor="end" id="ar-fname">factory</text>
+      <g id="ar-workers"></g>
+      <path class="wire" d="M180 222V244"/><path class="flow" d="M180 222V244"/>
+      <rect class="box" x="40" y="244" width="280" height="56" rx="12" style="stroke:var(--signal);stroke-width:2.5"/>
+      <text class="t" x="180" y="267" text-anchor="middle" id="ar-door">front door</text>
+      <text class="s" x="180" y="287" text-anchor="middle" id="ar-door-s"></text>
+      <g class="swap"><rect x="356" y="150" width="228" height="112" rx="12"/>
+        <text x="470" y="182" text-anchor="middle" id="ar-ad">adapter</text>
+        <text class="s" x="470" y="206" text-anchor="middle" id="ar-ad1"></text>
+        <text class="s" x="470" y="228" text-anchor="middle" id="ar-ad2"></text></g>
+      <text class="s" x="470" y="140" text-anchor="middle">the seam it attaches to</text>
+      <rect class="box" x="612" y="70" width="196" height="262" rx="12" style="stroke-width:2.5"/>
+      <text class="t" x="710" y="98" text-anchor="middle">noosphere-node</text>
+      <text class="s" x="710" y="117" text-anchor="middle">one per machine · local socket</text>
+      <g class="chip"><rect x="628" y="136" width="164" height="34" rx="17"/><text x="710" y="158" text-anchor="middle">relevance check</text></g>
+      <g class="chip"><rect x="628" y="182" width="164" height="34" rx="17"/><text x="710" y="204" text-anchor="middle">front door · home</text></g>
+      <g class="chip"><rect x="628" y="228" width="164" height="34" rx="17"/><text x="710" y="250" text-anchor="middle">log and store on disk</text></g>
+      <text class="s" x="710" y="290" text-anchor="middle">signs what starts here</text>
+      <text class="s" x="710" y="310" text-anchor="middle">fetches plans on a match</text>
+      <rect class="box" x="848" y="34" width="132" height="66" rx="12"/>
+      <text class="t" x="914" y="62" text-anchor="middle">org node</text>
+      <text class="s" x="914" y="82" text-anchor="middle">relays once</text>
+      <rect class="box" x="848" y="160" width="132" height="56" rx="12"/>
+      <text class="t" x="914" y="184" text-anchor="middle">Bea's node</text>
+      <text class="s" x="914" y="203" text-anchor="middle">another machine</text>
+      <rect class="box" x="848" y="250" width="132" height="56" rx="12"/>
+      <text class="t" x="914" y="274" text-anchor="middle">Cy's node</text>
+      <text class="s" x="914" y="293" text-anchor="middle">a container</text>
+      <text class="s" x="914" y="336" text-anchor="middle">TCP · signed</text>
+      <text class="s" x="914" y="354" text-anchor="middle">keys on a trust list</text>
+      <path class="wire" d="M320 262H340V200H356M584 200H612M808 140H828V67H848M828 140V278H848M828 188H848"/>
+      <path class="flow" d="M320 262H340V200H356"/><path class="flow" d="M584 200H612"/>
+      <path class="flow" d="M808 140H828V67H848"/><path class="flow rev" d="M828 188H848"/><path class="flow rev" d="M828 278H848"/>
+      <path class="flow f" d="M612 222H598V240H584"/><path class="flow f" d="M356 240H348V286H320"/>
+      <path class="flow f" d="M60 300V380"/>
+      <use class="human" href="#human" x="40" y="380" width="40" height="44" style="color:var(--finding)"/>
+      <text class="f-text" x="96" y="398" font-size="13" id="ar-human">the person</text>
+      <text class="s" x="96" y="418">where findings land</text>
+      <text class="s" x="470" y="300" text-anchor="middle" id="ar-hold"></text>
+      <text class="f-text" x="470" y="324" text-anchor="middle" font-size="12.5" id="ar-hold2"></text>
+      <text class="s" x="710" y="378" text-anchor="middle">out to other machines: summary · repo · paths · topics</text>
+      <text class="s" x="710" y="396" text-anchor="middle">the plan only where someone matched (share-plans)</text>
+      <rect class="box" x="20" y="452" width="960" height="48" rx="12" style="stroke-width:2.5"/>
+      <text class="t" x="40" y="481">noosphere-core</text>
+      <text class="s" x="160" y="481">envelope · categories · work events · identity · no I/O · under every crate</text>
     </svg>
     </div>
-    <figcaption>Each person's node was told only where the org node is; the org node linked back. An envelope that reaches a node twice is delivered once, by id. A message addressed to one participant goes only towards the node they are on. The orange lines are the plan: it leaves beauty only for a node where someone matched, and the org node passes it on without keeping it.</figcaption>
+    <dl class="ar-rows" id="ar-rows"></dl>
+    <figcaption>Blue is an intent going out; orange is what comes back to a person. The node, the links and the core are the same for every integration; only the factory's side and the adapter change. In a cluster each integration runs beside its node and shares its socket (not yet tried on Kubernetes). All of it is Rust, except the gate shims, which a framework only accepts in its own language.</figcaption>
   </figure>
-  <div class="stats">
-    <div><b>6.1 s</b><span>for Alice's finding to reach Bob's live session on another machine, through the org node</span></div>
-    <div><b>0</b><span>machines that got the plan of an unrelated intent: only its topics travelled</span></div>
-    <div><b>5.9 s</b><span>for an intent published while prime was cut off to reach Bob once the org node was back</span></div>
-    <div><b>0</b><span>changes to sessions, hooks or ambassadors for more people</span></div>
+</div>
+
+  <p class="more">More in <a href="docs/concepts/factories.html">Connecting any factory</a> and <a href="docs/concepts/machines.html">Across machines</a>.</p>
+</section>
+
+<section id="start">
+  <h2>Three ways in</h2>
+  <div class="ways">
+    <div><h3><a href="docs/start/install.html">Try it</a></h3><p>Install, then watch two coding sessions on one machine catch an overlap.</p></div>
+    <div><h3><a href="docs/guides/connect/choose.html">Connect a factory</a></h3><p>Answer a few questions about your factory and follow the guides they name. Written so an agent can follow them too.</p></div>
+    <div><h3><a href="docs/start/join-org.html">Join or run an organisation's mesh</a></h3><p>Link your machine to your organisation's org node, or run one, with sign-in through your identity provider.</p></div>
   </div>
-  <div class="cols">
-    <p><strong>Who may link.</strong> Each node makes its own key pair. Every machine keeps the same trust list, one line per node: <span class="mono">&lt;key&gt; &lt;person&gt; &lt;node&gt;</span>, with <span class="mono">org</span> after an org node. Linking, each side signs the other's nonce. A link can only relay, fetch a plan, catch up and list participants.</p>
-    <p><strong>Signed envelopes.</strong> The node an envelope is published on signs it. Every node that receives it checks the signature, and that the sender's id starts with that node's <span class="mono">person/node/</span>. A node in between can pass an envelope on, but not change it or speak for someone else's participants.</p>
-    <p><strong>Names.</strong> On other machines a participant is <span class="mono">person/node/participant</span>, such as <span class="mono">bea/beauty/bob</span>. A short name still works when only one participant has it.</p>
-    <p><strong>Machines that were away.</strong> Each node keeps what it passes on for a day, on disk, so an org node can restart without losing it. A node asks each link for what it missed when the link opens and at every poll, and saves how far it got. The org node holds findings addressed to someone whose machine is away. A session that joins after its machine caught up is checked against what the node holds.</p>
-    <p><strong>More than one org node.</strong> Org nodes link to each other, each to every other, and each person's node links to the nearest. Between org nodes, only what came from people's nodes is passed on, listed or caught up, so nothing goes round in a loop. In field test 10, with one org node on each machine, an intent and its plan crossed both org nodes in about 40 ms, and an org node that restarted had caught up and passed on what it missed in 0.5 s.</p>
-  </div>
-</section>
-
-<!-- ───────────── disclosure ───────────── -->
-<section id="disclosure">
-  <h2>Topics go out; the plan follows only a match</h2>
-  <p class="lede">How much of a plan should leave its machine was measured before it was built: 24 plans against five receiving projects, 120 pairs, 14 of which should get a finding. Topics, made from the plan by a small model, routed as well as the full text. So by default an intent leaves with its summary, paths and topics, and a node where someone matches fetches the plan.</p>
-  <figure class="plate">
-    <div class="plate-bar"><span class="plate-title">Disclosure evaluation · Sonnet judges · $3.80</span></div>
-    <ul class="dis">
-      <li class="head"><span>What leaves the machine</span><span>Findings caught, of 14</span><span>Receivers given the plan text, of 120</span><span>Judgements</span></li>
-      <li class="def"><span><strong>Topics, then the plan on a match</strong><small>the default</small></span><span><i class="bar"><i style="width:92.9%"></i></i><small>13 · all urgent · 3 false alarms</small></span><span><i class="bar f"><i style="width:28.3%"></i></i><small>34</small></span><span>34</span></li>
-      <li><span>Full plan, free check first</span><span><i class="bar"><i style="width:92.9%"></i></i><small>13 · 2 false alarms</small></span><span><i class="bar f"><i style="width:100%"></i></i><small>120</small></span><span>30</span></li>
-      <li><span>Topics only, free check first</span><span><i class="bar"><i style="width:92.9%"></i></i><small>13 · 10 urgent · 1 false alarm</small></span><span><i class="bar f"><i style="width:0%"></i></i><small>0</small></span><span>34</span></li>
-      <li><span>Summary only, free check first</span><span><i class="bar"><i style="width:50%"></i></i><small>7 · 0 false alarms</small></span><span><i class="bar f"><i style="width:0%"></i></i><small>0</small></span><span>16</span></li>
-      <li><span>Full plan to every ambassador</span><span><i class="bar"><i style="width:100%"></i></i><small>14 · 5 false alarms</small></span><span><i class="bar f"><i style="width:100%"></i></i><small>120</small></span><span>120</span></li>
-      <li><span>Topics to every ambassador</span><span><i class="bar"><i style="width:100%"></i></i><small>14 · 11 urgent · 2 false alarms</small></span><span><i class="bar f"><i style="width:0%"></i></i><small>0</small></span><span>120</span></li>
-    </ul>
-    <figcaption>The free relevance check runs before any model call. With topics it missed one pair: "JWT" in the plan against "access tokens" at the receiver, a synonym. No ambassador ever asked for more details on its own, so fetching the plan is the node's job. <span class="mono">"share-plans": "full"</span> sends the plan everywhere; <span class="mono">"never"</span> keeps it home even on a match, for a factory whose briefs must stay there, and the receiver is told so.</figcaption>
-  </figure>
-</section>
-
-<!-- ───────────── fixed core ───────────── -->
-<section id="core">
-  <h2>The fixed core is one envelope</h2>
-  <p class="lede">If everything is configurable, something still has to be identical everywhere or factories cannot understand each other. That part is kept as small as possible.</p>
-  <figure class="plate">
-    <div class="plate-bar"><span class="plate-title">Same envelope, any category</span></div>
-    <div class="core-fig">
-      <div class="env-card" aria-live="polite">
-        <div class="env-row"><span class="env-k">from</span><span class="env-v" id="env-from">Bob's session</span></div>
-        <div class="env-row"><span class="env-k">category</span><span class="env-v is-cat" id="env-cat">intent</span></div>
-        <div class="env-row"><span class="env-k">concerns</span><span class="env-v" id="env-concerns">HTTP client</span></div>
-        <div class="env-row is-body"><span class="env-k">body</span><span class="env-v" id="env-body">About to build a retry wrapper for the HTTP client.</span></div>
-      </div>
-      <div class="cats">
-        <h3>Default categories</h3>
-        <div class="cat-list" id="cat-list" role="group" aria-label="Categories"></div>
-        <p class="small" id="cat-desc">What a participant is about to build and what that touches.</p>
-        <p class="small">Intents and asks come in at the front door; the rest go home. A participant ignores any category it does not understand, so new ones can be added without breaking anyone.</p>
-      </div>
-    </div>
-    <figcaption>Pick a category to see an example message. The seven defaults are implemented in noosphere-core; the examples come from the Alice and Bob demo, and field names here are simplified.</figcaption>
-  </figure>
-</section>
-
-<!-- ───────────── layers ───────────── -->
-<section id="layers">
-  <h2>Configuration resolves in layers</h2>
-  <p class="lede">Principle 1 in practice. The most specific layer that sets a value wins, so an organisation can set policy while each person and each factory keeps its own way of working.</p>
-  <figure class="plate">
-    <div class="plate-bar"><span class="plate-title">Switch layers off to see what each one contributes</span></div>
-    <div class="layers-fig" id="fig-layers">
-      <div class="stack" id="layer-stack">
-        <span class="stack-note">Most specific</span>
-      </div>
-      <div class="eff">
-        <h3>Effective configuration</h3>
-        <table><tbody id="eff-body"></tbody></table>
-      </div>
-    </div>
-    <figcaption>The built-in defaults match the current build. Values in the other layers are examples chosen to show the mechanism.</figcaption>
-  </figure>
-</section>
-
-<!-- ───────────── open ───────────── -->
-<section id="open">
-  <h2>Open questions</h2>
-  <p class="lede">Not decided yet.</p>
-  <ul class="open-q">
-    <li><strong>Passive observation in a plain session.</strong> Which signals stand in for plans, task queues and commits when the ambassador and worker are the same agent.</li>
-    <li><strong>Holding for a peer without an ambassador.</strong> Its reply needs its human's approval, which takes longer than the 20-second hold. The hold could wait longer for such peers, or until they acknowledge.</li>
-    <li><strong>Reverse dependencies.</strong> <span class="mono">uses</span> carries work in a service to its clients. Work in a client that calls a service reaches the service only through keywords today.</li>
-    <li><strong>Revised plans.</strong> A revised plan goes out as a new intent with nothing linking it to the first. Ambassadors now see their own earlier findings, but a peer's session does not, and the node cannot tell a revision from new work.</li>
-    <li><strong>Learning from receipts.</strong> Receipts now say whether a finding was accepted or declined; the relevance check does not use them yet.</li>
-    <li><strong>What the org node sees.</strong> Links are encrypted, but a plan fetched through the org node is readable there, and the sender's node cannot check that the node asking for a plan really matched.</li>
-    <li><strong>Synonyms.</strong> The free check's one miss in the disclosure evaluation was "JWT" against "access tokens". Embeddings are the planned fix.</li>
-    <li><strong>Rules for holding another factory's work.</strong> How long a hold lasts, what happens when the mesh is unreachable, and consent before holding another team's tickets.</li>
-    <li><strong>Chat-launched factories.</strong> Whether factories launched from chat need an eighth pattern: a bot in the channel where work starts.</li>
-    <li><strong>Identity and trust.</strong> Identity sources beyond node keys; how a participant, not its node, proves who it is; how trust lists layer for a factory with no domain.</li>
-    <li><strong>The shape of a finding.</strong> What fields make it actionable, and how interrupt and digest are told apart.</li>
-    <li><strong>Defining a category.</strong> What a new category has to declare, and where that definition lives.</li>
-  </ul>
 </section>
 
 </main>
 
-<footer>This page follows DESIGN.md in the repository, as of field test 14, the integration guides and bridges. The evidence is in FIELD-TESTS.md.</footer>
+<footer>
+  <a href="docs/index.html">Documentation</a>
+  <a href="docs/security/index.html">Security</a>
+  <a href="docs/project/design-record.html">Design record</a>
+  <a href="console.html">Console (sample data)</a>
+  <a href="https://github.com/sashman/noosphere/releases">Releases</a>
+  <span>MIT or Apache-2.0</span>
+</footer>
 </div>
-
+<script src="docs/theme/figures.js"></script>
 <script>
+/* The old design brief's sections now live in the docs: send old links there. */
 (function () {
-  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var NS = 'http://www.w3.org/2000/svg';
-
-  /* segmented toggles */
-  document.querySelectorAll('[data-toggle]').forEach(function (group) {
-    var target = document.getElementById(group.dataset.toggle), attr = group.dataset.attr;
-    group.addEventListener('click', function (e) {
-      var b = e.target.closest('button'); if (!b) return;
-      group.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
-      target.setAttribute(attr, b.value);
-    });
-  });
-
-  /* ── architecture ── */
-  (function () {
-    var V = [
-      { id: 'session', b: 'Session', f: 'a person\'s session', w: ['Claude Code · Codex · opencode', 'plan mode → intent', 'optional headless ambassador'],
-        door: ['the session itself', 'ambassador and worker in one'], ad: ['hooks + noosphere-mcp', 'stdio · approval dialog', 'project-level setup only'],
-        human: 'in the session, at its next pause', hold: 'holds the plan up to 20 s', hold2: 'an urgent finding stops it',
-        rows: [['Seam', 'the harness\'s hooks'], ['Sees', 'plans and turns'], ['Holds work', 'the plan, until all answer or 20 s'], ['Findings reach', 'the session, woken if idle'], ['Guide', 'docs/sessions.md']] },
-      { id: 'queue', b: 'Rig or queue', f: 'an OpenRig rig, a Beads project', w: ['builder seat', 'reviewer seat', 'queue: tickets · missions'],
-        door: ['ambassador seat', 'judges, tells the owning seat'], ad: ['noosphere rig · beads', 'reads the event feed', 'one work-queue driver'],
-        human: 'OpenRig\'s human@host', hold: 'parks new work with its own block', hold2: '15 min backstop',
-        rows: [['Seam', 'the factory\'s queue'], ['Sees', 'pieces of work as they start'], ['Holds work', 'yes, with the queue\'s own block'], ['Findings reach', 'the seat that owns the work'], ['Guide', 'docs/openrig.md · work-queues.md']] },
-      { id: 'hosted', b: 'Hosted agents', f: 'hosted agents', w: ['Copilot on GitHub issues', 'Linear agents', 'Devin sessions'],
-        door: ['the adapter speaks for it', 'with a judge: headless Claude'], ad: ['noosphere github · linear · devin', 'webhooks or polling', 'annotates by default'],
-        human: 'on the issue, in the session', hold: 'a check run, a workflow state', hold2: 'Devin is steered, never held',
-        rows: [['Seam', 'git host, tracker or vendor API'], ['Sees', 'work given to an agent'], ['Holds work', 'only if the org opts in'], ['Findings reach', 'where the work\'s people read'], ['Guide', 'docs/hosted-factories.md · devin.md']] },
-      { id: 'mcp', b: 'Shared MCP', f: 'any factory with MCP', w: ['agent', 'agent', 'agent · any MCP client'],
-        door: ['one endpoint, one participant', 'AGENTS.md: announce first'], ad: ['noosphere-mcp --listen', '/mcp · Streamable HTTP', 'token off loopback'],
-        human: 'through the agent\'s reply', hold: 'holds only if the agent waits', hold2: 'sends approved: input_required',
-        rows: [['Seam', 'the factory\'s MCP connectors'], ['Sees', 'what agents choose to announce'], ['Holds work', 'only if the agent waits'], ['Findings reach', 'the agent that asked'], ['Guide', 'docs/mcp.md']] },
-      { id: 'gate', b: 'Framework gate', f: 'agents on a framework', w: ['LangGraph', 'OpenAI Agents SDK', 'Claude Agent SDK'],
-        door: ['shim before each tool call', 'Python or TypeScript'], ad: ['noosphere gate', 'POST /gate or stdin', 'its allow grants nothing'],
-        human: 'asked before a consequential call', hold: 'asks while a finding is open', hold2: 'the only block without a person',
-        rows: [['Seam', 'the framework\'s check before acting'], ['Sees', 'each tool call'], ['Holds work', 'yes: ask, as the owner set'], ['Findings reach', 'whoever answers; a receipt goes back'], ['Guide', 'docs/gate.md']] },
-      { id: 'bridge', b: 'Bridge · A2A', f: 'a private factory', w: ['orchestrator or lead', 'worker · reused folder', 'worker · reused folder'],
-        door: ['bridge app, the factory\'s own', 'event id → messageId'], ad: ['/a2a on noosphere-mcp', 'signed Agent Card', 'tasks out, artifacts back'],
-        human: 'the lead that owns the work', hold: 'never holds from outside', hold2: 'briefs can stay home: never',
-        rows: [['Seam', 'the factory\'s own events'], ['Sees', 'work created, pull requests'], ['Holds work', 'only the factory\'s own gates'], ['Findings reach', 'the lead, never a worker'], ['Guide', 'docs/bridges.md · a2a.md']] },
-      { id: 'observe', b: 'Observer', f: 'a factory that never announces', w: ['agents emitting OpenTelemetry', 'CI · CloudEvents'],
-        door: ['no announcing needed', 'places only: repo · folders'], ad: ['noosphere observe', 'OTLP · CloudEvents', 'kept for a day'],
-        human: 'others\' intents now reach it', hold: 'never holds', hold2: 'feeds the relevance check',
-        rows: [['Seam', 'telemetry'], ['Sees', 'what happened, after the fact'], ['Holds work', 'never'], ['Findings reach', 'through its other integration'], ['Guide', 'docs/observe.md']] }
-    ];
-    var seg = document.getElementById('ar-seg'), wk = document.getElementById('ar-workers'), rows = document.getElementById('ar-rows');
-    function txt(id, v) { document.getElementById(id).textContent = v; }
-    function show(v) {
-      seg.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x.value === v.id)); });
-      txt('ar-fname', v.f); txt('ar-door', v.door[0]); txt('ar-door-s', v.door[1]);
-      txt('ar-ad', v.ad[0]); txt('ar-ad1', v.ad[1]); txt('ar-ad2', v.ad[2]);
-      txt('ar-human', v.human); txt('ar-hold', v.hold); txt('ar-hold2', v.hold2);
-      wk.textContent = '';
-      var h = 150 / v.w.length;
-      v.w.forEach(function (w, i) {
-        var g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'chip');
-        var r = document.createElementNS(NS, 'rect'), t = document.createElementNS(NS, 'text');
-        var y = 60 + i * (h + 8);
-        r.setAttribute('x', 40); r.setAttribute('y', y); r.setAttribute('width', 280); r.setAttribute('height', h); r.setAttribute('rx', 12);
-        t.setAttribute('x', 180); t.setAttribute('y', y + h / 2 + 4); t.setAttribute('text-anchor', 'middle'); t.textContent = w;
-        g.appendChild(r); g.appendChild(t); wk.appendChild(g);
-      });
-      rows.textContent = '';
-      v.rows.forEach(function (r) {
-        var d = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
-        if (r[0] === 'Holds work') d.className = 'hold';
-        dt.textContent = r[0]; dd.textContent = r[1]; d.appendChild(dt); d.appendChild(dd); rows.appendChild(d);
-      });
-    }
-    V.forEach(function (v) {
-      var b = document.createElement('button'); b.type = 'button'; b.value = v.id; b.textContent = v.b;
-      b.addEventListener('click', function () { show(v); }); seg.appendChild(b);
-    });
-    show(V[0]);
-  })();
-
-  /* ── scenario ── */
-  (function () {
-    var svg = document.getElementById('fig-scenario'), layer = document.getElementById('sc-packets');
-    var items = Array.prototype.slice.call(document.querySelectorAll('#sc-steps li'));
-    var playBtn = document.getElementById('sc-play');
-    var step = 1, run = 0, playing = !reduce;
-
-    function wait(ms, id) { return new Promise(function (res) { setTimeout(function () { res(id === run); }, ms); }); }
-    function fly(pts, ms, label, cls, id) {
-      return new Promise(function (res) {
-        if (reduce) { res(id === run); return; }
-        var g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'packet ' + (cls || ''));
-        var c = document.createElementNS(NS, 'circle'); c.setAttribute('r', 7);
-        var t = document.createElementNS(NS, 'text'); t.setAttribute('y', -13); t.setAttribute('text-anchor', 'middle'); t.textContent = label;
-        g.appendChild(c); g.appendChild(t); layer.appendChild(g);
-        var segs = [], total = 0, i;
-        for (i = 1; i < pts.length; i++) { var d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push(d); total += d; }
-        var t0 = performance.now();
-        function frame(now) {
-          if (id !== run) { g.remove(); res(false); return; }
-          var p = Math.max(0, Math.min(1, (now - t0) / ms));
-          var e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-          var dist = e * total, k = 0;
-          while (k < segs.length - 1 && dist > segs[k]) { dist -= segs[k]; k++; }
-          var f = segs[k] ? dist / segs[k] : 0;
-          var x = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * f, y = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * f;
-          g.setAttribute('transform', 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ')');
-          if (p < 1) requestAnimationFrame(frame);
-          else { setTimeout(function () { g.remove(); }, 220); res(true); }
-        }
-        frame(t0);
-      });
-    }
-    var A2B = [[635, 170], [550, 170], [410, 170], [330, 170]];
-    var WAKE = [[780, 301], [890, 301], [890, 214]];
-    var script = [null,
-      function (id) { return fly([[330, 170], [410, 170]], 1200, 'intent', '', id); },
-      function (id) { return fly([[550, 170], [635, 170]], 1200, 'intent', '', id); },
-      function (id) { return fly(A2B, 1800, 'finding', 'is-finding', id); },
-      function (id) {
-        return Promise.all([
-          fly([[170, 170], [96, 170]], 1300, 'plan stopped', 'is-finding', id),
-          fly([[715, 214], [715, 268]], 1100, 'note', '', id).then(function (ok) { return ok && fly(WAKE, 1200, 'wakes', 'is-finding', id); })
-        ]).then(function (r) { return r[0] && r[1]; });
-      },
-      function (id) {
-        return fly([[330, 170], [410, 170], [550, 170], [600, 170], [600, 301], [650, 301]], 2000, 'waiting', '', id)
-          .then(function (ok) { return ok && fly(WAKE, 1200, 'wakes', 'is-finding', id); });
-      }
-    ];
-    function go(n) {
-      step = n; var id = ++run;
-      while (layer.firstChild) layer.removeChild(layer.firstChild);
-      svg.setAttribute('data-step', n);
-      items.forEach(function (li, i) {
-        li.classList.toggle('is-active', i === n - 1);
-        li.firstElementChild.setAttribute('aria-current', i === n - 1 ? 'step' : 'false');
-      });
-      script[n](id).then(function (ok) {
-        if (!ok || id !== run || !playing) return;
-        return wait(n === 5 ? 2600 : 1500, id).then(function (still) { if (still && playing) go(n % 5 + 1); });
-      });
-    }
-    function setPlaying(v) { playing = v; playBtn.textContent = v ? 'Pause' : 'Play'; playBtn.setAttribute('aria-pressed', String(v)); }
-    document.getElementById('sc-prev').addEventListener('click', function () { setPlaying(false); go((step + 3) % 5 + 1); });
-    document.getElementById('sc-next').addEventListener('click', function () { setPlaying(false); go(step % 5 + 1); });
-    playBtn.addEventListener('click', function () { setPlaying(!playing); if (playing) go(step); });
-    items.forEach(function (li, i) { li.firstElementChild.addEventListener('click', function () { setPlaying(false); go(i + 1); }); });
-    setPlaying(playing);
-    go(1);
-  })();
-
-  /* ── noise funnel ── */
-  (function () {
-    var svg = document.getElementById('fig-noise'), layer = document.getElementById('nz-dots');
-    var GX = [230, 410, 590, 770], END = 880, N = 72, ps = [], visible = true;
-    function fate() { var r = Math.random(); return r < 0.44 ? 1 : r < 0.70 ? 2 : r < 0.86 ? 3 : r < 0.94 ? 4 : 5; }
-    function spawn(p, scatter) {
-      p.f = fate(); p.y = 62 + Math.random() * 176; p.o = 1; p.drop = 0; p.v = 62 + Math.random() * 36;
-      var end = p.f < 5 ? GX[p.f - 1] - 10 : END;
-      p.x = scatter ? 40 + Math.random() * (end - 44) : 10 + Math.random() * 30;
-    }
-    function draw(p) {
-      var kept = p.f === 5 && p.x > 776;
-      p.el.setAttribute('cx', p.x.toFixed(1)); p.el.setAttribute('cy', p.y.toFixed(1));
-      p.el.setAttribute('r', kept ? 5.5 : 3.5); p.el.setAttribute('opacity', p.o.toFixed(2));
-      p.el.setAttribute('class', kept ? 'kept' : '');
-    }
-    for (var i = 0; i < N; i++) {
-      var p = { el: document.createElementNS(NS, 'circle') };
-      spawn(p, true);
-      if (p.f === 5 && p.x > 776) p.y = 150 + (p.y - 150) * Math.max(0, 1 - (p.x - 776) / 60);
-      layer.appendChild(p.el); ps.push(p); draw(p);
-    }
-    if (reduce) return;
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (en) { visible = en[0].isIntersecting; }).observe(svg);
-    }
-    var last = performance.now();
-    function tick(now) {
-      var dt = Math.min(0.05, (now - last) / 1000); last = now;
-      if (visible && !document.hidden) {
-        for (var j = 0; j < ps.length; j++) {
-          var q = ps[j];
-          if (q.f < 5 && q.x >= GX[q.f - 1] - 10) {
-            q.drop += dt; q.y += 70 * dt; q.o = 1 - q.drop / 0.7;
-            if (q.o <= 0) spawn(q, false);
-          } else {
-            q.x += q.v * dt;
-            if (q.f === 5 && q.x > 776) q.y += (150 - q.y) * Math.min(1, dt * 2.6);
-            if (q.x >= END) spawn(q, false);
-          }
-          draw(q);
-        }
-      }
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
-  })();
-
-  /* ── relevance score ── */
-  (function () {
-    var svg = document.getElementById('fig-rel'), bar = document.getElementById('rel-bar');
-    var why = document.getElementById('rel-why'), out = document.getElementById('rel-out');
-    var CASES = {
-      same: { steps: [60, 300, 610], why: 'same repo · paths overlap · shared term: retry', out: "Delivered to Alice's ambassador, with the reasons attached." },
-      diff: { steps: [60, 110, 170, 640], why: 'different repos · no shared terms · embedding: "retry wrapper" ≈ "backoff library"', out: 'Missed by the first build; caught once embeddings are added.' }
-    };
-    var timers = [];
-    function play() {
-      timers.forEach(clearTimeout); timers = [];
-      var c = CASES[svg.getAttribute('data-case')];
-      why.textContent = c.why; out.textContent = c.out;
-      out.style.fill = svg.getAttribute('data-case') === 'diff' ? 'var(--finding)' : '';
-      if (reduce) { bar.setAttribute('width', c.steps[c.steps.length - 1]); return; }
-      bar.style.transition = 'none'; bar.setAttribute('width', 0);
-      c.steps.forEach(function (w, i) {
-        timers.push(setTimeout(function () { bar.style.transition = 'width 0.7s ease'; bar.setAttribute('width', w); }, 300 + i * 900));
-      });
-    }
-    new MutationObserver(play).observe(svg, { attributes: true, attributeFilter: ['data-case'] });
-    play();
-  })();
-
-  /* ── envelope and categories ── */
-  (function () {
-    var CATS = [
-      { id: 'presence', from: "Bob's session", concerns: 'HTTP client work', body: 'A Claude Code session, reachable through the node on this machine.', desc: 'Who a participant is, what it is for, and how to reach its front door.' },
-      { id: 'intent', from: "Bob's session", concerns: 'HTTP client', body: 'About to build a retry wrapper for the HTTP client.', desc: 'What a participant is about to build and what that touches.' },
-      { id: 'in flight', from: "Alice's rig", concerns: 'retry library', body: 'A worker is building a retry library now.', desc: 'What a participant is working on at the moment.' },
-      { id: 'decision', from: "Alice's rig", concerns: 'retry behaviour', body: 'Retries back off exponentially. Callers should build against that.', desc: 'A durable choice others should build against, such as an interface or a convention.' },
-      { id: 'ask', from: "Bob's session", concerns: 'billing API', body: 'Who knows how the billing API limits request rates?', desc: 'A question or a need put to the mesh.' },
-      { id: 'finding', from: "Alice's rig", concerns: 'retry wrapper, retry library', body: "Overlap. Bob's planned wrapper duplicates Alice's in-flight library. Recommendation: Bob consumes Alice's.", desc: 'The outcome of a conversation: an overlap, an incompatibility, or a chance to reuse.' },
-      { id: 'receipt', from: "Bob's session", concerns: "Alice's finding", body: 'Waiting: holding the send() retry plan until retry-kit has a retry predicate and Retry-After support.', desc: 'Where the receiver stands on a message: nothing to say, accepted, declined, or waiting on the sender.' },
-      { id: 'your own', open: true, from: 'any participant', concerns: 'whatever it defines', body: 'A category you add. Participants that do not know it ignore it.', desc: 'Principle 8: the set is a starting point, and anyone can extend it.' }
-    ];
-    var list = document.getElementById('cat-list'), cur = 1, timer = null;
-    var els = { from: document.getElementById('env-from'), cat: document.getElementById('env-cat'), concerns: document.getElementById('env-concerns'), body: document.getElementById('env-body'), desc: document.getElementById('cat-desc') };
-    function show(i, flash) {
-      cur = i; var c = CATS[i];
-      els.from.textContent = c.from; els.cat.textContent = c.id; els.concerns.textContent = c.concerns; els.body.textContent = c.body; els.desc.textContent = c.desc;
-      Array.prototype.forEach.call(list.children, function (b, k) { b.setAttribute('aria-pressed', String(k === i)); });
-      if (flash) [els.from, els.cat, els.concerns, els.body].forEach(function (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); });
-    }
-    CATS.forEach(function (c, i) {
-      var b = document.createElement('button'); b.type = 'button'; b.textContent = c.id; if (c.open) b.className = 'is-open';
-      b.addEventListener('click', function () { if (timer) { clearInterval(timer); timer = null; } show(i, true); });
-      list.appendChild(b);
-    });
-    show(1, false);
-    if (!reduce) timer = setInterval(function () { show((cur + 1) % CATS.length, true); }, 3200);
-  })();
-
-  /* ── layered configuration ── */
-  (function () {
-    var KEYS = [['participation', 'Participation'], ['wait', 'Intent wait window'], ['sends', 'Sending from a session'], ['wake', 'Wake an idle session'], ['inward', 'Inward channels'], ['instruct', 'Peers allowed to instruct'], ['delivery', 'Finding delivery']];
-    var LAYERS = [
-      { id: 'instance', name: 'Instance', who: 'one factory or agent', on: true, vals: { wait: 'never hold', inward: 'observe, report up' } },
-      { id: 'user', name: 'User', who: 'one person', on: true, vals: { participation: 'on', wake: 'no', instruct: 'my orchestrator' } },
-      { id: 'org', name: 'Organisation', who: 'policy for everyone', on: true, vals: { wait: '60 s', delivery: 'interrupt only for work in flight' } },
-      { id: 'default', name: 'Built-in defaults', who: 'always present', on: true, fixed: true, vals: { participation: 'off until you opt in', wait: '20 s', sends: 'ask in a dialog', wake: 'yes', inward: 'observe', instruct: 'nobody', delivery: 'in the session' } }
-    ];
-    var label = {}; KEYS.forEach(function (k) { label[k[0]] = k[1]; });
-    var stack = document.getElementById('layer-stack'), body = document.getElementById('eff-body'), prev = {};
-    LAYERS.forEach(function (L) {
-      var card = document.createElement('div'); card.className = 'layer is-on'; L.card = card;
-      var head = document.createElement(L.fixed ? 'div' : 'label'); head.className = 'layer-head';
-      if (!L.fixed) {
-        var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.id = 'layer-' + L.id;
-        cb.addEventListener('change', function () { L.on = cb.checked; card.classList.toggle('is-on', L.on); render(true); });
-        head.appendChild(cb);
-      }
-      var nm = document.createElement('span'); nm.textContent = L.name; head.appendChild(nm);
-      var who = document.createElement('small'); who.textContent = L.who; head.appendChild(who);
-      var ul = document.createElement('ul'); ul.className = 'layer-vals';
-      Object.keys(L.vals).forEach(function (k) { var li = document.createElement('li'); li.textContent = label[k].toLowerCase() + ': ' + L.vals[k]; ul.appendChild(li); });
-      card.appendChild(head); card.appendChild(ul); stack.appendChild(card);
-    });
-    var note = document.createElement('span'); note.className = 'stack-note'; note.textContent = 'Least specific'; stack.appendChild(note);
-    function render(flash) {
-      body.textContent = '';
-      KEYS.forEach(function (k) {
-        var src = LAYERS.filter(function (L) { return L.on && L.vals[k[0]] !== undefined; })[0];
-        var tr = document.createElement('tr'), th = document.createElement('th'), td = document.createElement('td');
-        th.scope = 'row'; th.textContent = k[1];
-        var v = document.createElement('strong'); v.textContent = src.vals[k[0]];
-        var o = document.createElement('span'); o.className = 'origin'; o.textContent = 'from ' + src.name.toLowerCase();
-        td.appendChild(v); td.appendChild(document.createElement('br')); td.appendChild(o);
-        tr.appendChild(th); tr.appendChild(td); body.appendChild(tr);
-        if (flash && prev[k[0]] !== src.id) tr.classList.add('flash');
-        prev[k[0]] = src.id;
-      });
-    }
-    render(false);
-  })();
+  var moved = { boundary: 'concepts/basics', queues: 'concepts/ambassadors', noise: 'concepts/noise', relevance: 'concepts/noise',
+    delivery: 'concepts/sessions', approval: 'concepts/sessions', codex: 'concepts/sessions', harnesses: 'concepts/sessions',
+    patterns: 'concepts/factories', linked: 'concepts/machines', disclosure: 'concepts/machines', core: 'concepts/protocol',
+    layers: 'concepts/protocol', open: 'project/roadmap' };
+  var to = moved[location.hash.slice(1)];
+  if (to) location.replace('docs/' + to + '.html');
 })();
 </script>
 </body>

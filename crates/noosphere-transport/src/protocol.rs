@@ -384,6 +384,10 @@ pub const NODE_KINDS: &[&str] = &[
     "link",
     "caught-up",
     "trust",
+    // Written with the audit journal (enrollments, revocations taken), so a
+    // participant's note can never pass for one.
+    "enroll",
+    "revoke",
 ];
 
 /// One line of a node's journal: something that happened, with ids,

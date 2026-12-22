@@ -1,0 +1,53 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar"><span class="plate-title">One session over time</span></div>
+    <div class="scroll">
+    <svg id="fig-delivery" viewBox="0 0 960 300" role="img" aria-label="A timeline of one session. A message that arrives mid-turn is delivered when the turn ends. One that arrives while the session is idle wakes it for a short turn that reports and stops. One that arrives during the next turn is delivered before a plan runs.">
+      <text class="t" x="40" y="104">node</text>
+      <text class="t" x="40" y="224">session</text>
+      <path class="wire" d="M130 100H910"/>
+      <path class="seg-busy" d="M134 220H360"/>
+      <path class="seg-idle" d="M368 220H452"/>
+      <path class="seg-busy" d="M468 220H520"/>
+      <path class="seg-idle" d="M528 220H582"/>
+      <path class="seg-busy" d="M590 220H906"/>
+      <text class="s" x="247" y="250" text-anchor="middle">turn in progress</text>
+      <text class="s" x="410" y="250" text-anchor="middle">idle</text>
+      <text class="s" x="496" y="250" text-anchor="middle">reports</text>
+      <text class="s" x="840" y="250" text-anchor="middle">next turn</text>
+      <!-- message 1 -->
+      <path class="solid" d="M200 44V90" marker-end="url(#arr)"/>
+      <text class="s" x="200" y="34" text-anchor="middle">arrives mid-turn</text>
+      <path class="held" d="M206 100H354"/>
+      <path class="observe" d="M360 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
+      <!-- message 2 -->
+      <path class="solid" d="M430 44V90" marker-end="url(#arr)"/>
+      <text class="s" x="430" y="34" text-anchor="middle">arrives while idle</text>
+      <path class="held" d="M436 100H454"/>
+      <path class="observe" d="M460 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
+      <!-- message 3 -->
+      <path class="solid" d="M660 44V90" marker-end="url(#arr)"/>
+      <text class="s" x="660" y="34" text-anchor="middle">arrives mid-turn</text>
+      <path class="held" d="M666 100H724"/>
+      <path class="observe" d="M730 106V204" marker-end="url(#arr-s)" style="stroke-dasharray:none"/>
+      <!-- own intent going up -->
+      <path class="observe" d="M748 208V110" marker-end="url(#arr-s)"/>
+      <text class="s" x="758" y="150">publishes its</text>
+      <text class="s" x="758" y="165">own intent</text>
+      <circle class="pause" cx="360" cy="220" r="8"/>
+      <circle class="pause" cx="460" cy="220" r="8"/>
+      <circle class="pause" cx="590" cy="220" r="8"/>
+      <circle class="pause" cx="730" cy="220" r="8"/>
+      <g text-anchor="middle">
+        <text class="t" x="360" y="282" fill="var(--signal)" style="fill:var(--signal)">turn ends</text>
+        <text class="t" x="460" y="282" style="fill:var(--signal)">woken</text>
+        <text class="t" x="590" y="282" style="fill:var(--signal)">prompt submitted</text>
+        <text class="t" x="730" y="282" style="fill:var(--signal)">before a plan runs</text>
+      </g>
+      <path class="wire" d="M360 230V266M460 230V266M590 230V266M730 230V266"/>
+      <line id="dl-playhead" x1="130" y1="52" x2="130" y2="236"/>
+    </svg>
+    </div>
+    <figcaption id="dl-caption">Dotted bars show a message held at the node. Mid-turn arrivals are handed over at the next pause point, so nothing lands mid-thought. An arrival while the session is idle wakes it: a short turn reports to the human and stops. The moment before a plan runs is also where a session publishes its own intent and waits for replies.</figcaption>
+  </figure>
+</div>

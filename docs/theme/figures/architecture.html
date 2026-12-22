@@ -1,0 +1,60 @@
+<div class="nf">
+<figure class="plate">
+    <div class="plate-bar">
+      <span class="plate-title">Architecture</span>
+      <div class="seg seg-wrap" id="ar-seg" role="group" aria-label="Integration"></div>
+    </div>
+    <div class="scroll">
+    <svg id="fig-arch" viewBox="0 0 1000 520" role="img" aria-label="A factory on the left joins through one front door. An adapter connects the door to the noosphere-node on the same machine over a Unix socket. The node runs the relevance check and keeps a front-door queue and a home queue, and links over TCP to an org node and other people's nodes. Findings flow back to the person. noosphere-core sits under everything.">
+      <rect class="boundary" x="20" y="34" width="320" height="300" rx="18"/>
+      <text class="t" x="322" y="322" text-anchor="end" id="ar-fname">factory</text>
+      <g id="ar-workers"></g>
+      <path class="wire" d="M180 222V244"/><path class="flow" d="M180 222V244"/>
+      <rect class="box" x="40" y="244" width="280" height="56" rx="12" style="stroke:var(--signal);stroke-width:2.5"/>
+      <text class="t" x="180" y="267" text-anchor="middle" id="ar-door">front door</text>
+      <text class="s" x="180" y="287" text-anchor="middle" id="ar-door-s"></text>
+      <g class="swap"><rect x="356" y="150" width="228" height="112" rx="12"/>
+        <text x="470" y="182" text-anchor="middle" id="ar-ad">adapter</text>
+        <text class="s" x="470" y="206" text-anchor="middle" id="ar-ad1"></text>
+        <text class="s" x="470" y="228" text-anchor="middle" id="ar-ad2"></text></g>
+      <text class="s" x="470" y="140" text-anchor="middle">the seam it attaches to</text>
+      <rect class="box" x="612" y="70" width="196" height="262" rx="12" style="stroke-width:2.5"/>
+      <text class="t" x="710" y="98" text-anchor="middle">noosphere-node</text>
+      <text class="s" x="710" y="117" text-anchor="middle">one per machine · local socket</text>
+      <g class="chip"><rect x="628" y="136" width="164" height="34" rx="17"/><text x="710" y="158" text-anchor="middle">relevance check</text></g>
+      <g class="chip"><rect x="628" y="182" width="164" height="34" rx="17"/><text x="710" y="204" text-anchor="middle">front door · home</text></g>
+      <g class="chip"><rect x="628" y="228" width="164" height="34" rx="17"/><text x="710" y="250" text-anchor="middle">log and store on disk</text></g>
+      <text class="s" x="710" y="290" text-anchor="middle">signs what starts here</text>
+      <text class="s" x="710" y="310" text-anchor="middle">fetches plans on a match</text>
+      <rect class="box" x="848" y="34" width="132" height="66" rx="12"/>
+      <text class="t" x="914" y="62" text-anchor="middle">org node</text>
+      <text class="s" x="914" y="82" text-anchor="middle">relays once</text>
+      <rect class="box" x="848" y="160" width="132" height="56" rx="12"/>
+      <text class="t" x="914" y="184" text-anchor="middle">Bea's node</text>
+      <text class="s" x="914" y="203" text-anchor="middle">another machine</text>
+      <rect class="box" x="848" y="250" width="132" height="56" rx="12"/>
+      <text class="t" x="914" y="274" text-anchor="middle">Cy's node</text>
+      <text class="s" x="914" y="293" text-anchor="middle">a container</text>
+      <text class="s" x="914" y="336" text-anchor="middle">TCP · signed</text>
+      <text class="s" x="914" y="354" text-anchor="middle">keys on a trust list</text>
+      <path class="wire" d="M320 262H340V200H356M584 200H612M808 140H828V67H848M828 140V278H848M828 188H848"/>
+      <path class="flow" d="M320 262H340V200H356"/><path class="flow" d="M584 200H612"/>
+      <path class="flow" d="M808 140H828V67H848"/><path class="flow rev" d="M828 188H848"/><path class="flow rev" d="M828 278H848"/>
+      <path class="flow f" d="M612 222H598V240H584"/><path class="flow f" d="M356 240H348V286H320"/>
+      <path class="flow f" d="M60 300V380"/>
+      <use class="human" href="#human" x="40" y="380" width="40" height="44" style="color:var(--finding)"/>
+      <text class="f-text" x="96" y="398" font-size="13" id="ar-human">the person</text>
+      <text class="s" x="96" y="418">where findings land</text>
+      <text class="s" x="470" y="300" text-anchor="middle" id="ar-hold"></text>
+      <text class="f-text" x="470" y="324" text-anchor="middle" font-size="12.5" id="ar-hold2"></text>
+      <text class="s" x="710" y="378" text-anchor="middle">out to other machines: summary · repo · paths · topics</text>
+      <text class="s" x="710" y="396" text-anchor="middle">the plan only where someone matched (share-plans)</text>
+      <rect class="box" x="20" y="452" width="960" height="48" rx="12" style="stroke-width:2.5"/>
+      <text class="t" x="40" y="481">noosphere-core</text>
+      <text class="s" x="160" y="481">envelope · categories · work events · identity · no I/O · under every crate</text>
+    </svg>
+    </div>
+    <dl class="ar-rows" id="ar-rows"></dl>
+    <figcaption>Blue is an intent going out; orange is what comes back to a person. The node, the links and the core are the same for every integration; only the factory's side and the adapter change. In a cluster each integration runs beside its node and shares its socket (not yet tried on Kubernetes). All of it is Rust, except the gate shims, which a framework only accepts in its own language.</figcaption>
+  </figure>
+</div>

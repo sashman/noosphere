@@ -362,7 +362,7 @@ pub enum KeyChangeOutcome {
 pub struct NodeIdentity {
     /// The person the node belongs to, such as `sash`.
     pub person: String,
-    /// The node's name, such as `beauty`. Unique among trusted nodes.
+    /// The node's name, such as `bravo`. Unique among trusted nodes.
     pub node: String,
     /// An org node: it may hold and pass on what is addressed to other
     /// people's participants.
@@ -910,13 +910,13 @@ mod tests {
     #[test]
     fn trust_lists_are_checked() {
         let k = NodeKey::generate().public();
-        let list = TrustList::parse(&format!("# org\n{k} sash beauty\n"), "t").unwrap();
-        assert_eq!(list.by_key(&k).unwrap().prefix(), "sash/beauty/");
-        assert_eq!(list.by_name("beauty").unwrap().0, k);
+        let list = TrustList::parse(&format!("# org\n{k} sash bravo\n"), "t").unwrap();
+        assert_eq!(list.by_key(&k).unwrap().prefix(), "sash/bravo/");
+        assert_eq!(list.by_name("bravo").unwrap().0, k);
         assert!(TrustList::parse("nonsense", "t").is_err());
-        assert!(TrustList::parse(&format!("{k} sash beauty\n{k} bea beauty"), "t").is_err());
-        assert!(TrustList::parse(&format!("{k} sa/sh beauty"), "t").is_err());
-        assert!(!list.by_name("beauty").unwrap().1.org);
+        assert!(TrustList::parse(&format!("{k} sash bravo\n{k} bea bravo"), "t").is_err());
+        assert!(TrustList::parse(&format!("{k} sa/sh bravo"), "t").is_err());
+        assert!(!list.by_name("bravo").unwrap().1.org);
         let hub = TrustList::parse(&format!("{k} platform org org"), "t").unwrap();
         assert!(hub.by_name("org").unwrap().1.org);
         assert!(TrustList::parse(&format!("{k} platform org hub"), "t").is_err());
