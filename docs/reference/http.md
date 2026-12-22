@@ -216,3 +216,8 @@ request needs `Authorization: Bearer <token>`; else 401. It must be set when
 | `POST /v1/logs` | OTLP/HTTP logs, the same. |
 | `POST /v1/metrics` | Accepted and ignored: metrics carry no paths. |
 | `POST /events` | CloudEvents, structured or binary mode. 202. |
+
+Every path refuses a request with an `Origin` header (403), one on a
+loopback address whose `Host` is not that address or `localhost` on its port
+(403), and one whose `Content-Type` is missing, `text/plain`, a form or
+multipart, unless it carries CloudEvents' `ce-type` header (415).

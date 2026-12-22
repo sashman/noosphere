@@ -51,6 +51,22 @@ jobs:
           for values in "--set trust=K" "-f deploy/kubernetes/values.yaml"; do
             helm template t deploy/helm/noosphere $values | ~/go/bin/kubeconform -strict -summary -
           done
+      - name: The console sidecar cannot read the node's state
+        run: |
+          helm template t deploy/helm/noosphere --set trust=K --set enroll.enabled=true \
+            --set console.enabled=true \
+            --set-json 'enroll.settings={"issuer":"https://i.example","client-id":"c","required-group":"g"}' \
+            --set-json 'console.settings={"public-url":"https://c.example","allow":{"groups":["g"]}}' \
+            > console.yaml
+          ~/go/bin/kubeconform -strict -summary console.yaml
+          # The console's mounts: the socket's folder and its own subfolder only.
+          mounts=$(awk '/- name: console$/,/^      volumes:/' console.yaml | grep 'mountPath')
+          echo "$mounts"
+          if echo "$mounts" | grep -q 'mountPath: /var/lib/noosphere}'; then
+            echo "the console mounts the node's whole state volume" >&2
+            exit 1
+          fi
+          echo "$mounts" | grep -q 'subPath: console'
       - name: Build the image from this commit
         run: |
           sudo apt-get update -q && sudo apt-get install -yq clang

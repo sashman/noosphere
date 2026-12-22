@@ -77,6 +77,13 @@ in practice:
 | `POST /v1/metrics` | accepted and ignored: metrics name no files |
 | `POST /events` | CloudEvents: structured (`application/cloudevents+json`), a JSON batch, or binary mode (`ce-type` headers) |
 
+A request a web page could send without asking first is refused, since a
+page you visit could otherwise feed it made-up activity: one with an
+`Origin` header or a `Content-Type` of `text/plain`, a form, or none (403
+or 415), and, on a loopback address, one whose `Host` is not that address or
+`localhost` on its port (403). Exporters send `application/json` or
+`application/x-protobuf` and are not affected.
+
 What it reads:
 
 - **Claude Code** (its events): run it with `CLAUDE_CODE_ENABLE_TELEMETRY=1`,

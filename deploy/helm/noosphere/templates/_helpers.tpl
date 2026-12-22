@@ -48,11 +48,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- toPrettyJson $s -}}
 {{- end -}}
 
-{{/* The console's settings, listening in the pod and auditing on the volume. */}}
+{{/* The console's settings, listening in the pod and auditing in its own
+     folder on the volume (console/audit.jsonl). */}}
 {{- define "noosphere.consoleSettings" -}}
 {{- $s := deepCopy .Values.console.settings -}}
 {{- $_ := set $s "listen" (printf "0.0.0.0:%v" .Values.console.port) -}}
-{{- $_ := set $s "audit" (ternary "/var/lib/noosphere/audit.jsonl" "off" .Values.enroll.audit) -}}
+{{- $_ := set $s "audit" (ternary "/var/lib/noosphere-console/audit.jsonl" "off" .Values.enroll.audit) -}}
 {{- if .Values.console.clientSecret.existingSecret -}}
 {{- $oidc := get $s "oidc" | default dict -}}
 {{- $_ := set $oidc "client-secret-file" (printf "/etc/noosphere/console-secret/%s" .Values.console.clientSecret.secretKey) -}}

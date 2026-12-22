@@ -26,7 +26,7 @@ next to it under the same name. Every file is in
 | GitHub and Linear webhook secrets | `$NOOSPHERE_GITHUB_WEBHOOK_SECRET`, `$NOOSPHERE_LINEAR_WEBHOOK_SECRET` | environment only | Forging webhook deliveries, so the adapter publishes made-up work as that factory. | Rotate at GitHub or Linear and in the environment, restart the adapter. |
 | GitHub, Linear and Devin API tokens | `$NOOSPHERE_GITHUB_TOKEN`, `$NOOSPHERE_LINEAR_TOKEN`, `$NOOSPHERE_DEVIN_TOKEN` | environment only | Whatever that service grants the token; nothing on the mesh beyond what the adapter does. | Rotate at the service. |
 | GitHub App private key | the PEM file named by `github.private-key` in `.noosphere.json` | as you write it | Acting as the GitHub App wherever it is installed. | Make a new key in the App's settings, replace the file, delete the old key, restart the adapter. |
-| `noosphere observe` bearer token | `$NOOSPHERE_OBSERVE_TOKEN` | environment only | Sending telemetry to `noosphere observe`, so feeding the relevance check made-up activity. Required when it listens off loopback. | Set a new value in the environment of `noosphere observe` and of each sender, restart it. |
+| `noosphere observe` bearer token | `$NOOSPHERE_OBSERVE_TOKEN` | environment only | Sending telemetry to `noosphere observe`, so feeding the relevance check made-up activity. Required when it listens off loopback; on loopback, requests a web page could send are refused instead. | Set a new value in the environment of `noosphere observe` and of each sender, restart it. |
 | Local console token | in the address `noosphere console` prints | memory only; new each run | Reading this node's console while it runs. | Stop the console. |
 
 `noosphere github` reads the GitHub token and webhook secret,

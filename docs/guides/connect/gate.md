@@ -18,13 +18,23 @@ allowed, and so is every call that is not consequential (reading, searching).
 When the person answers, the shim passes it back (`answer`). Letting the
 call go ahead declines the findings, and stopping it takes them up. Each
 sender gets a receipt saying which, and the gate stops asking about them.
+An answer covers only findings sent to this participant; any other id in it
+is skipped.
+
+"This participant" means exactly the project's `participant`: a participant
+of another machine with the same name (`alice/laptop/dan` beside a local
+`dan`) is someone else, and its intents, receipts and findings count for it
+alone. The gate asks the node for this participant's own messages, so other
+traffic on a busy node cannot push them out; if even those are more than
+1,000 inside the window it judges by, the gate cannot see them all and
+answers as `on-unreachable` says.
 
 | Answer | Meaning | Shim |
 |---|---|---|
 | `allow` | go ahead | adds nothing: the framework's own permissions still apply |
 | `ask` | a person decides, with the findings as the reason | the framework's question or approval |
 | `deny` | do not go ahead; the reason goes back to the agent | the framework's refusal |
-| `defer` | pause; ask again later with the token | the framework's pause and resume |
+| `defer` | pause; ask again later (the token names the findings, for the shim's log) | the framework's pause and resume |
 
 ## Settings
 
@@ -58,7 +68,7 @@ keeping the mesh advisory.
   beside `/mcp` and behind the same bearer token, for a factory elsewhere
   (a container, a cluster).
 
-The request is `{"tool", "args", "call"?, "session"?, "token"?}`; to record a
+The request is `{"tool", "args", "call"?, "session"?}`; to record a
 person's answer, `{"op": "answer", "tool", "findings": [ids], "approved"}`.
 
 ## Shims

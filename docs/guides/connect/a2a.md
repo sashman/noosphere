@@ -41,7 +41,10 @@ The server looks for changes every `push-every-secs` (15 by default), so a
 finding reaches the peer within that. A push that fails is tried again at
 the next look. Only a peer holding the bearer token can give a URL, but the
 endpoint posts to whatever host it names; `push-hosts` limits that to a
-list. Push configs are for A2A 1.0 only.
+list. The URL must be `http` or `https` with no user name or password, and
+is parsed the way the HTTP client parses it, so the host checked is the host
+the push goes to; a kept config is checked again before each push. Push
+configs are for A2A 1.0 only.
 
 ## The card is signed by the node
 

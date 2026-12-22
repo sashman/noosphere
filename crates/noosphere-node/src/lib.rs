@@ -942,6 +942,30 @@ impl Node {
                         .collect(),
                 }
             }
+            Request::MessagesFor {
+                participant,
+                category,
+                limit,
+            } => {
+                let st = self.state.lock().await;
+                let theirs = |e: &Envelope| {
+                    e.from == participant
+                        || matches!(&e.to, Recipient::Participant(p) if *p == participant)
+                };
+                Response::Messages {
+                    items: st
+                        .store
+                        .recent(category.as_ref(), usize::MAX)
+                        .into_iter()
+                        .filter(theirs)
+                        .take(limit.unwrap_or(50).min(1_000))
+                        .map(|envelope| Logged {
+                            collected: st.store.collected(&envelope.id),
+                            envelope,
+                        })
+                        .collect(),
+                }
+            }
         }
     }
 

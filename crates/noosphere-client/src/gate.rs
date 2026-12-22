@@ -120,8 +120,6 @@ pub struct Ask {
     /// The framework's id for the call, run or session, for the log.
     pub call: Option<String>,
     pub session: Option<String>,
-    /// The token from an earlier `defer`, when asking again.
-    pub token: Option<String>,
     /// For `answer`: the findings the person saw, and whether they let the
     /// call go ahead.
     pub findings: Vec<String>,
@@ -204,8 +202,11 @@ pub fn matches(pattern: &str, name: &str) -> bool {
     true
 }
 
+/// Whether `id` is `me`. Exactly: the node keeps its own participants'
+/// ids bare and everyone else's as `person/node/name`, so a participant of
+/// another machine with the same name is someone else.
 pub(crate) fn is_me(id: &str, me: &str) -> bool {
-    id == me || id.rsplit('/').next() == Some(me)
+    id == me
 }
 
 pub(crate) fn to_me(e: &Envelope, me: &str) -> bool {
@@ -311,23 +312,68 @@ pub fn judge(
     Decision::allow()
 }
 
+/// Most messages of one category the gate and A2A read at a time.
+const RECENT: usize = 1_000;
+
+/// The newest messages of `category` from `me` or addressed to `me`, chosen
+/// by the node before it counts them (`messages-for`), or, from a node too
+/// old for that, from its newest messages overall. `within_ms`: the window
+/// the caller judges by; if the list is full and its oldest message is
+/// still inside the window, some may be missing, which is an error rather
+/// than a silent answer.
 pub(crate) async fn recent(
     c: &mut noosphere_transport::Client<tokio::net::UnixStream>,
+    me: &str,
     category: &str,
+    within_ms: Option<u64>,
 ) -> Result<Vec<Envelope>, String> {
-    match call(
+    let category = CategoryId::new(category).map_err(|e| e.to_string())?;
+    let participant = noosphere_core::ParticipantId::new(me).map_err(|e| e.to_string())?;
+    let answer = call(
         c,
-        Request::Messages {
-            category: Some(CategoryId::new(category).map_err(|e| e.to_string())?),
-            limit: Some(1_000),
+        Request::MessagesFor {
+            participant,
+            category: Some(category.clone()),
+            limit: Some(RECENT),
         },
     )
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let answer = match answer {
+        // A node from before `messages-for`.
+        Response::Error { .. } => call(
+            c,
+            Request::Messages {
+                category: Some(category.clone()),
+                limit: Some(RECENT),
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?,
+        other => other,
+    };
+    let items: Vec<Envelope> = match answer {
+        Response::Messages { items } => items.into_iter().map(|l| l.envelope).collect(),
+        other => return Err(format!("the node answered {other:?}")),
+    };
+    if let Some(window) = within_ms
+        && full_inside(&items, window, crate::now_ms())
     {
-        Response::Messages { items } => Ok(items.into_iter().map(|l| l.envelope).collect()),
-        other => Err(format!("the node answered {other:?}")),
+        return Err(format!(
+            "the node holds more than {RECENT} {category} messages from the last {} hours, so some cannot be read",
+            window / 3_600_000
+        ));
     }
+    Ok(items)
+}
+
+/// Whether `items`, newest first, are a full read whose oldest message is
+/// still inside the window, so older ones that count may be missing.
+fn full_inside(items: &[Envelope], window_ms: u64, now_ms: u64) -> bool {
+    items.len() >= RECENT
+        && items
+            .last()
+            .is_some_and(|e| e.sent_at_ms >= now_ms.saturating_sub(window_ms))
 }
 
 /// Answers one tool call for the project's participant.
@@ -338,9 +384,11 @@ pub async fn decide(project: &ProjectConfig, ask: &Ask) -> Decision {
         let mut c = connect_anon(socket_for(Some(project)))
             .await
             .map_err(|e| e.to_string())?;
-        let f = recent(&mut c, defaults::FINDING).await?;
-        let r = recent(&mut c, defaults::RECEIPT).await?;
-        let i = recent(&mut c, defaults::INTENT).await?;
+        let findings = Some(u64::from(cfg.finding_hours) * 3_600_000);
+        let f = recent(&mut c, me, defaults::FINDING, findings).await?;
+        let r = recent(&mut c, me, defaults::RECEIPT, findings).await?;
+        let announced = Some(u64::from(cfg.announced_hours) * 3_600_000);
+        let i = recent(&mut c, me, defaults::INTENT, announced).await?;
         Ok::<_, String>((f, r, i))
     };
     match read.await {
@@ -365,10 +413,15 @@ pub async fn answer(project: &ProjectConfig, ask: &Ask) -> Result<usize, String>
     let mut c = connect_anon(socket_for(Some(project)))
         .await
         .map_err(|e| e.to_string())?;
-    let findings = recent(&mut c, defaults::FINDING).await?;
+    let me = project.participant.as_str();
+    let findings = recent(&mut c, me, defaults::FINDING, None).await?;
     let mut sent = 0;
     for id in &ask.findings {
-        let Some(e) = findings.iter().find(|e| e.id.to_string() == *id) else {
+        // Only a finding sent to this participant is its to answer.
+        let Some(e) = findings
+            .iter()
+            .find(|e| e.id.to_string() == *id && to_me(e, me))
+        else {
             continue;
         };
         let receipt = Receipt {
@@ -577,6 +630,56 @@ mod tests {
             .verdict,
             Verdict::Allow
         );
+    }
+
+    /// Another machine's participant with the same name is someone else.
+    #[test]
+    fn a_namesake_on_another_machine_is_not_me() {
+        let cfg = GateConfig::default();
+        let strict = GateConfig {
+            unannounced: Answer::Ask,
+            ..Default::default()
+        };
+        // Its intent does not announce this participant's work.
+        let mut theirs = intent(NOW - 1000);
+        theirs.from = ParticipantId::new("alice/laptop/fac").unwrap();
+        assert!(matches!(
+            judge(&strict, "fac", &call("Write"), &[], &[], &[theirs], NOW).verdict,
+            Verdict::Ask { .. }
+        ));
+        // Its receipt does not close a finding sent to this participant.
+        let mut receipt = env(
+            "r1",
+            "alice/laptop/fac",
+            Some("dan"),
+            defaults::RECEIPT,
+            json!({"status": "declined"}),
+            NOW,
+        );
+        receipt.in_reply_to = Some(MessageId::new("f1").unwrap());
+        let f = [finding("f1", "interrupt", NOW - 1000)];
+        assert!(matches!(
+            judge(&cfg, "fac", &call("Bash"), &f, &[receipt], &[], NOW).verdict,
+            Verdict::Ask { .. }
+        ));
+        // A finding sent to it is not this participant's.
+        let mut f = finding("f2", "interrupt", NOW);
+        f.to = Recipient::Participant(ParticipantId::new("alice/laptop/fac").unwrap());
+        assert!(!to_me(&f, "fac"));
+        assert!(open_findings(&cfg, "fac", &[f], &[], NOW).is_empty());
+    }
+
+    #[test]
+    fn a_full_read_inside_the_window_may_miss_some() {
+        let window = 24 * 3_600_000;
+        let many = |oldest: u64| {
+            (0..RECENT as u64)
+                .map(|i| finding(&format!("f{i}"), "interrupt", oldest + (RECENT as u64 - i)))
+                .collect::<Vec<_>>()
+        };
+        assert!(full_inside(&many(NOW - 1000 - RECENT as u64), window, NOW));
+        assert!(!full_inside(&many(NOW - window - 10_000), window, NOW));
+        assert!(!full_inside(&many(NOW)[..10], window, NOW));
     }
 
     #[test]

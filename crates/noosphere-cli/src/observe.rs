@@ -22,9 +22,77 @@ struct Shared {
     window: Mutex<Window>,
     roots: Vec<String>,
     token: Option<String>,
+    /// On a loopback address, the `Host` values a sender may use.
+    hosts: Option<Vec<String>>,
+}
+
+/// Why a request is refused, if it is, before its body is read. OTLP and
+/// CloudEvents senders are programs, not browsers, so a request a web page
+/// could send without asking first is refused: one carrying `Origin`, one
+/// whose `Host` is not this receiver's (a page rebinding its name to this
+/// address), and one whose `Content-Type` a page may send freely.
+fn refuse(headers: &HeaderMap, hosts: Option<&[String]>) -> Option<(StatusCode, &'static str)> {
+    if headers.contains_key(axum::http::header::ORIGIN) {
+        return Some((StatusCode::FORBIDDEN, "browsers may not send here"));
+    }
+    if let Some(hosts) = hosts {
+        let host = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        if !hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+            return Some((StatusCode::FORBIDDEN, "not this receiver's address"));
+        }
+    }
+    let kind = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    // CloudEvents' binary mode sets ce-* headers, which a page cannot send
+    // without asking first, so its data may be of any type.
+    let binary_event = headers.contains_key("ce-type");
+    let safelisted = kind.is_empty()
+        || matches!(
+            kind.as_str(),
+            "text/plain" | "application/x-www-form-urlencoded" | "multipart/form-data"
+        );
+    if safelisted && !binary_event {
+        return Some((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send application/json or application/x-protobuf",
+        ));
+    }
+    None
+}
+
+/// The `Host` values a sender to `addr` may use: the address itself, and
+/// `localhost` on the same port.
+fn loopback_hosts(addr: std::net::SocketAddr) -> Vec<String> {
+    let port = addr.port();
+    let mut hosts = vec![
+        addr.to_string(),
+        format!("localhost:{port}"),
+        format!("127.0.0.1:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    hosts.dedup();
+    hosts
 }
 
 impl Shared {
+    /// Why a request is refused, if it is.
+    fn refused(&self, headers: &HeaderMap) -> Option<axum::response::Response> {
+        if !self.authorised(headers) {
+            return Some((StatusCode::UNAUTHORIZED, "").into_response());
+        }
+        refuse(headers, self.hosts.as_deref()).map(IntoResponse::into_response)
+    }
+
     fn authorised(&self, headers: &HeaderMap) -> bool {
         let Some(t) = &self.token else {
             return true;
@@ -79,8 +147,8 @@ async fn otlp_export(
     headers: HeaderMap,
     body: Bytes,
 ) -> axum::response::Response {
-    if !s.authorised(&headers) {
-        return (StatusCode::UNAUTHORIZED, "").into_response();
+    if let Some(r) = s.refused(&headers) {
+        return r;
     }
     let (protobuf, compressed) = encoding(&headers);
     if compressed {
@@ -127,8 +195,8 @@ async fn logs(State(s): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> 
 
 /// Metrics carry no paths; they are accepted so exporters do not complain.
 async fn metrics(State(s): State<Arc<Shared>>, headers: HeaderMap) -> impl IntoResponse {
-    if !s.authorised(&headers) {
-        return (StatusCode::UNAUTHORIZED, "").into_response();
+    if let Some(r) = s.refused(&headers) {
+        return r;
     }
     axum::Json(serde_json::json!({})).into_response()
 }
@@ -138,8 +206,8 @@ async fn events(
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
-    if !s.authorised(&headers) {
-        return (StatusCode::UNAUTHORIZED, "").into_response();
+    if let Some(r) = s.refused(&headers) {
+        return r;
     }
     let h = |n: &str| headers.get(n).and_then(|v| v.to_str().ok());
     let v = match h("ce-type") {
@@ -228,6 +296,7 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
         window: Mutex::new(Window::default()),
         roots: cfg.roots.clone(),
         token,
+        hosts: addr.ip().is_loopback().then(|| loopback_hosts(addr)),
     });
     let app = axum::Router::new()
         .route("/v1/traces", axum::routing::post(traces))
@@ -265,4 +334,78 @@ pub async fn run(file: PathBuf, project: ProjectConfig) -> Result<()> {
     // What was seen since the last tick is not lost on the way out.
     flush(&project, &cfg, &shared).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn what_a_web_page_could_send_is_refused() {
+        let hosts = loopback_hosts("127.0.0.1:4318".parse().unwrap());
+        let hosts = Some(hosts.as_slice());
+        let code = |h: &[(&'static str, &str)]| refuse(&headers(h), hosts).map(|r| r.0);
+        let json = ("content-type", "application/json");
+        assert_eq!(code(&[("host", "127.0.0.1:4318"), json]), None);
+        assert_eq!(
+            code(&[
+                ("host", "localhost:4318"),
+                ("content-type", "application/x-protobuf")
+            ]),
+            None
+        );
+        assert_eq!(
+            code(&[
+                ("host", "127.0.0.1:4318"),
+                (
+                    "content-type",
+                    "application/cloudevents+json; charset=utf-8"
+                )
+            ]),
+            None
+        );
+        // Binary-mode CloudEvents: a ce-* header a page cannot send freely.
+        assert_eq!(
+            code(&[
+                ("host", "127.0.0.1:4318"),
+                ("ce-type", "x"),
+                ("content-type", "text/plain")
+            ]),
+            None
+        );
+        assert_eq!(
+            code(&[("host", "127.0.0.1:4318"), ("content-type", "text/plain")]),
+            Some(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+        );
+        assert_eq!(
+            code(&[("host", "127.0.0.1:4318")]),
+            Some(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+        );
+        assert_eq!(
+            code(&[
+                ("host", "127.0.0.1:4318"),
+                ("origin", "https://evil.example"),
+                json
+            ]),
+            Some(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(
+            code(&[("host", "attacker.example:4318"), json]),
+            Some(StatusCode::FORBIDDEN)
+        );
+        // Off loopback, behind a token, any Host will do.
+        assert_eq!(
+            refuse(&headers(&[("host", "observe.example"), json]), None),
+            None
+        );
+    }
 }

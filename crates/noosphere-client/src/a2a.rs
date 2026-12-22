@@ -563,15 +563,27 @@ enum Kept {
     },
 }
 
-/// The host a URL names, without port or brackets.
-fn url_host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let hostport = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let hostport = hostport.rsplit_once('@').map_or(hostport, |(_, h)| h);
-    if let Some(v6) = hostport.strip_prefix('[') {
-        return v6.split(']').next().unwrap_or_default();
+/// Where a push may go: an `http(s)` URL with no user name or password,
+/// parsed the way the HTTP client parses it, so the host checked is the
+/// host the request goes to. Returns the URL as the client will send it,
+/// and its host (an IPv6 address without brackets).
+fn push_target(url: &str) -> Option<(String, String)> {
+    let parsed = url::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
     }
-    hostport.split(':').next().unwrap_or_default()
+    let host = parsed
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if host.is_empty() {
+        return None;
+    }
+    let host = host.to_owned();
+    Some((parsed.into(), host))
 }
 
 impl Endpoint {
@@ -594,16 +606,32 @@ impl Endpoint {
             .put(&format!("push:{task}"), Kept::Push { configs, sent });
     }
 
+    /// Whether a push may go to `url`, kept exactly as `push_add` keeps it.
+    fn push_allowed(&self, url: &str) -> bool {
+        push_target(url).is_some_and(|(parsed, host)| {
+            parsed == url
+                && self.cfg.push_hosts.as_ref().is_none_or(|allowed| {
+                    allowed.iter().any(|a| {
+                        a.trim_start_matches('[')
+                            .trim_end_matches(']')
+                            .eq_ignore_ascii_case(&host)
+                    })
+                })
+        })
+    }
+
     /// Adds where to push a task's changes, and returns the config as kept.
     fn push_add(&self, task: &str, mut config: Value) -> Result<Value, RpcError> {
-        let url = config["url"].as_str().unwrap_or_default();
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url_host(url).is_empty()
-        {
-            return Err(RpcError::invalid("a push config needs an http(s) url"));
-        }
+        let Some((url, host)) = push_target(config["url"].as_str().unwrap_or_default()) else {
+            return Err(RpcError::invalid(
+                "a push config needs an http(s) url with no user name or password",
+            ));
+        };
+        // Kept as parsed, so the request goes where the check looked.
+        config["url"] = url.into();
         if let Some(allowed) = &self.cfg.push_hosts {
-            let host = url_host(url);
-            if !allowed.iter().any(|a| a.eq_ignore_ascii_case(host)) {
+            let bare = |a: &str| a.trim_start_matches('[').trim_end_matches(']').to_owned();
+            if !allowed.iter().any(|a| bare(a).eq_ignore_ascii_case(&host)) {
                 return Err(RpcError::invalid(format!(
                     "pushes go only to {} (a2a.push-hosts)",
                     allowed.join(", ")
@@ -675,7 +703,9 @@ impl Endpoint {
             }
             let mut delivered = false;
             for c in &configs {
-                let Some(url) = c["url"].as_str() else {
+                // Checked again: a config kept by an older version may name
+                // a place the check of today refuses.
+                let Some(url) = c["url"].as_str().filter(|u| self.push_allowed(u)) else {
                     continue;
                 };
                 let mut req = http.post(url).json(&json!({"task": t}));
@@ -826,10 +856,11 @@ async fn read_log(project: &ProjectConfig) -> Result<Log, String> {
     let mut c = connect_anon(socket_for(Some(project)))
         .await
         .map_err(|e| e.to_string())?;
-    let intents = recent(&mut c, defaults::INTENT).await?;
-    let mut replies = recent(&mut c, defaults::FINDING).await?;
-    replies.extend(recent(&mut c, defaults::ASK).await?);
-    replies.extend(recent(&mut c, defaults::RECEIPT).await?);
+    let me = project.participant.as_str();
+    let intents = recent(&mut c, me, defaults::INTENT, None).await?;
+    let mut replies = recent(&mut c, me, defaults::FINDING, None).await?;
+    replies.extend(recent(&mut c, me, defaults::ASK, None).await?);
+    replies.extend(recent(&mut c, me, defaults::RECEIPT, None).await?);
     Ok(Log { intents, replies })
 }
 
@@ -1626,11 +1657,16 @@ mod tests {
 
     #[test]
     fn push_configs_are_kept_per_task_and_hosts_can_be_limited() {
+        let host = |u: &str| push_target(u).map(|(_, h)| h);
         assert_eq!(
-            url_host("https://user@hook.example:8443/p?q"),
-            "hook.example"
+            host("https://hook.example:8443/p?q").as_deref(),
+            Some("hook.example")
         );
-        assert_eq!(url_host("http://[::1]:9/"), "::1");
+        assert_eq!(host("http://[::1]:9/").as_deref(), Some("::1"));
+        // A user name or password is refused; so is a URL that does not parse.
+        assert_eq!(host("https://user@hook.example/"), None);
+        assert_eq!(host("http://:pw@hook.example/"), None);
+        assert_eq!(host("http://"), None);
         let dir = tempfile::tempdir().unwrap();
         let p: ProjectConfig = serde_json::from_value(json!({"participant": "dan"})).unwrap();
         let e = Endpoint::new(p, dir.path());
@@ -1673,6 +1709,30 @@ mod tests {
             .push_add("t3", json!({"url": "https://169.254.169.254/"}))
             .unwrap_err();
         assert!(err.1.contains("hook.example"), "{}", err.1);
+        // URLs the client would send elsewhere than they seem to say.
+        for url in [
+            "http://evil.com\\@hook.example/",
+            "http://hook.example@evil.com/",
+            "http://evil.com#@hook.example/",
+            "http://evil.com?@hook.example/",
+        ] {
+            assert!(e.push_add("t3", json!({ "url": url })).is_err(), "{url}");
+        }
+        let kept = e
+            .push_add("t3", json!({"url": "https://HOOK.example:8443/hook"}))
+            .unwrap();
+        assert_eq!(kept["url"], "https://hook.example:8443/hook");
+        assert!(e.push_allowed("https://hook.example:8443/hook"));
+        // A config kept before this check is checked again before a push.
+        assert!(!e.push_allowed("http://evil.com\\@hook.example/"));
+        let p: ProjectConfig =
+            serde_json::from_value(json!({"participant": "dan", "a2a": {"push-hosts": ["::1"]}}))
+                .unwrap();
+        let e = Endpoint::new(p, dir.path());
+        assert!(
+            e.push_add("t4", json!({"url": "http://[::1]:80/x"}))
+                .is_ok()
+        );
     }
 
     #[test]

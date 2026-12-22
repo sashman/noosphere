@@ -116,7 +116,8 @@ kubectl -n noosphere logs deploy/noosphere -c node
 ```
 
 Every `noosphere` command run with `kubectl exec` talks to the node in that
-pod: the image sets `NOOSPHERE_SOCKET` and the other variables the node uses.
+pod: the pod sets `NOOSPHERE_SOCKET` (`/run/noosphere/node.sock`, on a
+volume of its own) and the other variables the node uses.
 
 ## 4. Change the trust list
 
@@ -197,7 +198,10 @@ helm upgrade --install noosphere oci://ghcr.io/sashman/charts/noosphere -n noosp
 
 The chart fills in the paths it owns: the signing key, SCIM's address and
 token, and the audit journal on the node's volume. The console runs as a
-second container in the node's pod, sharing its socket. The Ingress sends
+second container in the node's pod, sharing its socket and nothing else of
+the node: it never sees the node's key, messages or journal, and keeps its
+own audit lines in `console/audit.jsonl` on the volume (before 0.6.2 they
+went into the node's `audit.jsonl`). The Ingress sends
 `/scim/v2` to SCIM and everything else to the console; links still go
 through the load balancer.
 

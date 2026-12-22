@@ -86,7 +86,7 @@ spec:
             - {name: NOOSPHERE_PEERS, value: {{ join "," . | quote }}}
             {{- end }}
             - {name: NOOSPHERE_STATE_DIR, value: /var/lib/noosphere}
-            - {name: NOOSPHERE_SOCKET, value: /var/lib/noosphere/node.sock}
+            - {name: NOOSPHERE_SOCKET, value: /run/noosphere/node.sock}
             {{- if .Values.key.existingSecret }}
             - {name: NOOSPHERE_KEY_FILE, value: /etc/noosphere/key/{{ .Values.key.secretKey }}}
             {{- else }}
@@ -141,6 +141,7 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - {name: state, mountPath: /var/lib/noosphere}
+            - {name: run, mountPath: /run/noosphere}
             - {name: tmp, mountPath: /tmp}
             - {name: config, mountPath: /etc/noosphere/config, readOnly: true}
             {{- if $hasTrust }}
@@ -161,8 +162,8 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: [console, --sign-in, /etc/noosphere/config/console.json]
           env:
-            - {name: NOOSPHERE_SOCKET, value: /var/lib/noosphere/node.sock}
-            - {name: HOME, value: /var/lib/noosphere}
+            - {name: NOOSPHERE_SOCKET, value: /run/noosphere/node.sock}
+            - {name: HOME, value: /tmp}
           ports:
             - {name: console, containerPort: {{ .Values.console.port }}, protocol: TCP}
           readinessProbe:
@@ -175,8 +176,11 @@ spec:
               drop: [ALL]
           resources:
             {{- toYaml .Values.console.resources | nindent 12 }}
+          # Only the socket and its own folder on the volume, for its audit
+          # journal: never the node's key, messages or journal.
           volumeMounts:
-            - {name: state, mountPath: /var/lib/noosphere}
+            - {name: run, mountPath: /run/noosphere}
+            - {name: state, mountPath: /var/lib/noosphere-console, subPath: console}
             - {name: tmp, mountPath: /tmp}
             - {name: config, mountPath: /etc/noosphere/config, readOnly: true}
             {{- if .Values.console.clientSecret.existingSecret }}
@@ -185,6 +189,9 @@ spec:
         {{- end }}
       volumes:
         - name: tmp
+          emptyDir: {}
+        # The node's socket, shared with the console.
+        - name: run
           emptyDir: {}
         - name: config
           configMap:

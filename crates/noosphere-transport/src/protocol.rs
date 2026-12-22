@@ -298,6 +298,16 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
+    /// Like `messages`, but only envelopes from `participant` or addressed
+    /// to it, chosen before `limit` is taken, so a busy node's other
+    /// traffic cannot push them out. Answered with [`Response::Messages`].
+    MessagesFor {
+        participant: ParticipantId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<CategoryId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
 }
 
 /// Who is collecting a participant's messages.

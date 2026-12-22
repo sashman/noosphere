@@ -13,7 +13,10 @@ Each machine runs its own node. Sessions, hooks, tools, ambassadors and
 adapters talk only to the node on their machine, over its Unix socket. So
 nothing about them changes when the mesh spans machines: the same session
 works the same way whether its peers are on the same laptop or another
-continent.
+continent. The node keeps its own participants under their bare names and
+everyone else's as `person/node/name`, so a tool asks it for one
+participant's messages by that exact name, and a namesake on another
+machine is someone else.
 
 A node also holds its state alone: while it runs it locks a file in its
 state folder, so a second node started on the same key and state refuses to

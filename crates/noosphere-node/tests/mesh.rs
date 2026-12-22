@@ -852,3 +852,49 @@ async fn a_withdrawal_reaches_only_those_its_intent_reached() {
     assert_eq!(n, 0);
     assert!(inbox(&mut fac, "fac", 0, None).await.is_empty());
 }
+
+/// `messages-for` picks a participant's messages before counting, so other
+/// traffic on a busy node cannot push them out of the window.
+#[tokio::test]
+async fn messages_for_a_participant_are_chosen_before_the_limit() {
+    let dialer = start().await;
+    let mut a = join(&dialer, "a", true).await;
+    let mut b = join(&dialer, "b", true).await;
+    let intent = |s: &str| Intent {
+        summary: s.into(),
+        ..Default::default()
+    };
+    let (mine, _) = publish(&mut a, draft("a", Recipient::Mesh, &intent("Mine"), None)).await;
+    for i in 0..5 {
+        publish(
+            &mut b,
+            draft("b", Recipient::Mesh, &intent(&format!("Other {i}")), None),
+        )
+        .await;
+    }
+    let category = Some(CategoryId::new("intent").unwrap());
+    let ids = |r: Response| match r {
+        Response::Messages { items } => {
+            items.into_iter().map(|l| l.envelope.id).collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    // The newest overall are b's.
+    let newest = ids(a
+        .request(Request::Messages {
+            category: category.clone(),
+            limit: Some(3),
+        })
+        .await
+        .unwrap());
+    assert!(!newest.contains(&mine));
+    let for_a = ids(a
+        .request(Request::MessagesFor {
+            participant: pid("a"),
+            category,
+            limit: Some(3),
+        })
+        .await
+        .unwrap());
+    assert_eq!(for_a, vec![mine]);
+}
