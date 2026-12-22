@@ -151,7 +151,16 @@ impl Journal {
             return 0;
         }
         let data = match data {
-            serde_json::Value::Object(m) => m,
+            serde_json::Value::Object(mut m) => {
+                // The entry's own fields: a clash would make the entry
+                // unreadable to every client.
+                for own in ["seq", "at_ms", "kind", "conversation"] {
+                    if m.remove(own).is_some() {
+                        tracing::debug!(field = own, kind, "journal entry data clashes; dropped");
+                    }
+                }
+                m
+            }
             serde_json::Value::Null => serde_json::Map::new(),
             other => {
                 let mut m = serde_json::Map::new();
@@ -343,5 +352,22 @@ mod tests {
         }
         let (items, first, _) = j.read(None, None, 10);
         assert_eq!((items.len(), first), (3, 3));
+    }
+
+    #[test]
+    fn data_never_clashes_with_an_entrys_own_fields() {
+        let j = Journal::memory(60_000);
+        j.record(
+            1,
+            "trust",
+            None,
+            serde_json::json!({"kind": "service", "seq": 9, "node": "ci-1"}),
+        );
+        let e = j.since(0).pop().unwrap();
+        let line = serde_json::to_string(&e).unwrap();
+        let back: JournalEntry = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.kind, "trust");
+        assert_eq!(back.seq, e.seq);
+        assert_eq!(back.data["node"], "ci-1");
     }
 }

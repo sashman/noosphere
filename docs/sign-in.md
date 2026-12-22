@@ -67,6 +67,20 @@ over SSH. Note its client id, and make sure ID tokens carry:
 
 Add the people who may enroll to a group, `noosphere-members` by default.
 
+Provider notes:
+
+- **Dex** puts groups in ID tokens only for the `groups` scope: set
+  `"scopes": ["openid", "profile", "email", "offline_access", "groups"]` in the
+  enrollment settings. Its device-flow client must list the device callback as
+  a redirect URI: `/device/callback` up to 2.45, and the issuer's path plus
+  `/device/callback` (such as `/dex/device/callback`) from 2.46. Dex 2.46.1
+  hangs on refresh tokens, so renewal fails with it; 2.45.1 works.
+- **Okta** also needs the `groups` scope, with a groups claim on the
+  authorization server.
+- **Entra ID** sends group ids, not names, unless the app is set to emit names
+  (cloud-only groups) or app roles are used: set `groups-claim` to `roles` and
+  `required-group` to the role's value.
+
 ## 3. Run the org node with enrollment
 
 Write the enrollment settings, for example `/etc/noosphere/enroll.json`:
@@ -171,7 +185,7 @@ the way through its life, the way it enrolled:
 - a GitHub Actions node asks the job for a new token.
 
 The new certificate replaces the old one on every node before the old one
-runs out, and links stay up. If renewing fails (the refresh token was revoked,
+runs out, and links stay up. `noosphere enroll --renew` does the same at once. If renewing fails (the refresh token was revoked,
 or the person left), the node logs why and tries again. When the certificate
 runs out, the node is refused until someone runs `noosphere enroll` again.
 
@@ -244,9 +258,9 @@ same choice: `--signer-command '["…"]' --public-key …`.
 The org node appends one JSON line to `audit.jsonl`, next to the enrollment
 settings, for each:
 
-- enrollment (`"kind": "enroll"`, `"state": "enrolled"`, `"renewed"` or
-  `"refused"` with the reason), with the node, person or team, groups and
-  expiry;
+- enrollment (`"kind": "enroll"`, `"state": "enrolled"`, `"renewed"` (the
+  same key enrolling again, by renewal or a new sign-in) or `"refused"` with
+  the reason), with the node, person or team, groups and expiry;
 - revocation it takes (`"kind": "revoke"`), with what it covers, the reason
   and where it came from (`file`, `scim`, or the node that passed it on);
 - sign-in to the org console, refusal, page opened and sign-out

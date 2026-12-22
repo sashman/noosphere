@@ -509,9 +509,15 @@ async fn main() -> Result<()> {
             .await?;
             eprintln!("Saved the certificate in {}.", cert_path.display());
             println!("{}", cert::describe(&cert, &links.org_ca_path()));
-            eprintln!(
-                "Run the node with --trust-source idp (restart it if it runs) to link with it."
-            );
+            if args.renew {
+                eprintln!(
+                    "Renewed. The org node passes it on to every node; this node sends it from its next restart."
+                );
+            } else {
+                eprintln!(
+                    "Run the node with --trust-source idp (restart it if it runs) to link with it."
+                );
+            }
             return Ok(());
         }
         Command::Cert { command } => {

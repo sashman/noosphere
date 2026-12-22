@@ -562,8 +562,13 @@ pub(crate) async fn discover(http: &reqwest::Client, issuer: &str) -> Result<Dis
 #[derive(clap::Args, Debug)]
 pub struct Args {
     /// The org node's link address, host:port.
-    #[arg(long)]
-    pub org: String,
+    #[arg(long, required_unless_present = "renew")]
+    pub org: Option<String>,
+    /// Renew this node's certificate now, the way it enrolled (refresh
+    /// token, token file or workload token), without signing in. A
+    /// running node does this by itself two thirds of the way through.
+    #[arg(long, conflicts_with_all = ["org", "token_file", "workload"])]
+    pub renew: bool,
     /// Use this ID token instead of signing in: a file, or `-` for stdin.
     #[arg(long)]
     pub token_file: Option<PathBuf>,
@@ -722,22 +727,37 @@ async fn request_cert(
 /// Enrolls this node with the org node at `args.org`, and saves the
 /// certificate and how it enrolled.
 pub async fn run(args: &Args, me: Enrollee<'_>) -> Result<NodeCert> {
-    let (mut client, info, issuers) = connect(&args.org, &me).await?;
+    if args.renew {
+        let text = std::fs::read_to_string(&me.record_path).with_context(|| {
+            format!(
+                "{} says how this node enrolled; run `noosphere enroll --org …` first",
+                me.record_path.display()
+            )
+        })?;
+        let record: Record = serde_json::from_str(&text)
+            .with_context(|| format!("reading {}", me.record_path.display()))?;
+        return renew(&record, &me).await;
+    }
+    let org = args.org.clone().context("--org is needed")?;
+    let (mut client, info, issuers) = connect(&org, &me).await?;
+    let mut refresh = None;
     let token = match (&args.token_file, args.workload) {
         (Some(path), _) => read_token(path)?,
         (None, Some(Workload::GithubActions)) => github_actions_token(&args.audience).await?,
         (None, None) => {
             let signed_in = device_sign_in(&info, !args.no_browser).await?;
-            if let Some(refresh) = &signed_in.refresh_token {
-                write_private(&me.refresh_path, refresh)
-                    .with_context(|| format!("writing {}", me.refresh_path.display()))?;
-            }
+            refresh = signed_in.refresh_token;
             signed_in.id_token
         }
     };
-    let cert = request_cert(&mut client, &args.org, &me, &issuers, token).await?;
+    let cert = request_cert(&mut client, &org, &me, &issuers, token).await?;
+    // Kept only for a node that got a certificate, to renew it.
+    if let Some(refresh) = &refresh {
+        write_private(&me.refresh_path, refresh)
+            .with_context(|| format!("writing {}", me.refresh_path.display()))?;
+    }
     let record = Record {
-        org: args.org.clone(),
+        org,
         workload: args.workload,
         // A token file renews only if it is replaced as it expires, as a
         // projected Kubernetes token is; stdin never.
@@ -1266,7 +1286,8 @@ pub(crate) mod tests {
         let (org, addr, org_ca) = org_node(&idp, dir.path()).await;
         let key = NodeKey::generate();
         let args = Args {
-            org: addr,
+            org: Some(addr),
+            renew: false,
             token_file: None,
             no_browser: true,
             workload: None,
@@ -1299,7 +1320,7 @@ pub(crate) mod tests {
             .trust(Arc::new(trust))
             .own_cert(Some(cert))
             .build();
-        laptop.link(&args.org);
+        laptop.link(args.org.as_deref().unwrap());
         let deadline = Instant::now() + Duration::from_secs(5);
         while org.links().len() != 1 {
             assert!(Instant::now() < deadline, "the enrolled node never linked");
@@ -1317,7 +1338,8 @@ pub(crate) mod tests {
             let path = dir.path().join("token");
             std::fs::write(&path, token).unwrap();
             Args {
-                org: addr.clone(),
+                org: Some(addr.clone()),
+                renew: false,
                 token_file: Some(path),
                 no_browser: true,
                 workload: None,
@@ -1403,7 +1425,8 @@ pub(crate) mod tests {
         std::fs::write(&elsewhere, format!("{}\n", NodeKey::generate().public())).unwrap();
         let key = NodeKey::generate();
         let args = Args {
-            org: addr,
+            org: Some(addr),
+            renew: false,
             token_file: None,
             no_browser: true,
             workload: None,
@@ -1440,7 +1463,8 @@ pub(crate) mod tests {
             let path = dir.path().join("token");
             std::fs::write(&path, sign(&ci.encoding, &ci.url, claims)).unwrap();
             let args = Args {
-                org: addr.clone(),
+                org: Some(addr.clone()),
+                renew: false,
                 token_file: Some(path),
                 no_browser: true,
                 workload: None,
@@ -1472,6 +1496,30 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_person_outside_the_group_keeps_no_refresh_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let idp = FakeIdp::start(serde_json::json!({
+            "preferred_username": "eve", "groups": ["contractors"],
+        }))
+        .await;
+        let (_org, addr, org_ca) = org_node(&idp, dir.path()).await;
+        let key = NodeKey::generate();
+        let args = Args {
+            org: Some(addr),
+            renew: false,
+            token_file: None,
+            no_browser: true,
+            workload: None,
+            audience: default_audience(),
+        };
+        let me = enrollee(&key, dir.path(), &org_ca);
+        let e = run(&args, me).await.unwrap_err().to_string();
+        assert!(e.contains("not in group"), "{e}");
+        assert!(!dir.path().join("laptop.refresh-token").exists());
+        assert!(!dir.path().join("laptop.enroll.json").exists());
+    }
+
+    #[tokio::test]
     async fn a_signed_in_node_renews_with_its_refresh_token() {
         let dir = tempfile::tempdir().unwrap();
         let idp = FakeIdp::start(serde_json::json!({
@@ -1481,7 +1529,8 @@ pub(crate) mod tests {
         let (_org, addr, org_ca) = org_node(&idp, dir.path()).await;
         let key = NodeKey::generate();
         let args = Args {
-            org: addr.clone(),
+            org: Some(addr.clone()),
+            renew: false,
             token_file: None,
             no_browser: true,
             workload: None,
@@ -1508,6 +1557,20 @@ pub(crate) mod tests {
         // stale token fails, and says to sign in again.
         std::fs::write(&me.refresh_path, "stale").unwrap();
         let e = renew(&record, &me).await.unwrap_err().to_string();
+        assert!(e.contains("refused the refresh"), "{e}");
+        // `noosphere enroll --renew` takes the same path, from the record.
+        let now = Args {
+            org: None,
+            renew: true,
+            token_file: None,
+            no_browser: true,
+            workload: None,
+            audience: default_audience(),
+        };
+        let e = run(&now, enrollee(&key, dir.path(), &org_ca))
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("refused the refresh"), "{e}");
         // The audit journal tells the enrollment from the renewal.
         let audit = noosphere_node::audit::read(&dir.path().join("audit.jsonl"));

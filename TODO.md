@@ -139,9 +139,10 @@ in order:
 - [ ] The fallback for a service with no workload identity: `noosphere
       enroll --service --owner <team>` with a one-time join token.
 - [ ] Trust another organisation's signing key for named groups.
-- [ ] Field test: a scratch Keycloak or Dex, two machines, and one service
-      node enrolled from a CI token. Check an Entra ID and a Google client
-      too (Google wants a client secret for the device flow).
+- [x] Field test with Dex on two machines, and a service node enrolled with
+      a client-credentials token (FIELD-TESTS.md, 17).
+- [ ] Check Okta, Entra ID and a Google client (Google wants a client secret
+      for the device flow), and a real GitHub Actions token.
 - [ ] The console shows key conflicts and certificate expiry.
 
 ## Org console sign-in (`noosphere console --sign-in` on an org node)

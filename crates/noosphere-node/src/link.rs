@@ -1064,7 +1064,7 @@ impl Node {
                     tracing::info!(node = %cert.node, subject = %cert.subject, %from, "took a node certificate");
                     self.note_node(
                         "trust",
-                        serde_json::json!({"certificate": cert.node, "subject": cert.subject, "kind": cert.kind, "until": cert.not_after, "from": from}),
+                        serde_json::json!({"certificate": cert.node, "subject": cert.subject, "node_kind": cert.kind, "until": cert.not_after, "from": from}),
                     );
                     taken.push(cert);
                 }
