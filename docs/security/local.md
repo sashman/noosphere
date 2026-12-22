@@ -62,18 +62,16 @@ at `/.well-known/agent-card.json` and `/.well-known/jwks.json`.
   least 16 characters. `/mcp`, `/gate` and `/a2a` then refuse a request
   without `Authorization: Bearer <token>`, compared in constant time. The
   card and key stay public, as A2A expects.
-- **Host check on `/mcp`.** A `Host` that is not `localhost`, `127.0.0.1`,
-  `::1`, the listen address or an `--allow-host` name is refused.
+- **Host check on every route.** `/mcp`, `/gate` and `/a2a` alike refuse
+  a request whose `Host` is not `localhost`, `127.0.0.1`, `::1`, the listen
+  address or an `--allow-host` name, even with the right token, so a web
+  page cannot reach them by rebinding its own name to this address.
 - **Plain HTTP.** It does not serve TLS. Off loopback, run it on a network
   that encrypts (a tailnet), or behind a TLS proxy, or the token travels in
   clear.
 - Every client that connects speaks as the project's one participant, and
   sends still need approval (see
   [Agents and untrusted text](agents.md#approval-of-every-send)).
-
-Every route, `/mcp`, `/gate` and `/a2a` alike, refuses a request whose
-`Host` is not loopback, the listen address or an `--allow-host` name, so a
-web page cannot reach them by rebinding its own name to this address.
 
 <strong class="st">Limit.</strong> On loopback without `--token-file`, any
 process on the machine can call them, and through `/a2a` it could publish
@@ -82,41 +80,32 @@ question. Give `--token-file` on a machine you share.
 
 ## Files and their modes
 
-Everything Noosphere writes is readable only by you, whatever your umask:
-`noosphere` and `noosphere-mcp` set their umask to `077` when they start,
-so every file they create is `0600` and every folder `0700`. That covers the
-keys and tokens, and also the message store (`node-key.messages.jsonl`,
-which holds the text of messages that passed through the node), the
-journal, certificates, remembered participants and hook state. The message
-store and the journal are made `0600` when the node opens them, in case an
-older release wrote them with your default permissions.
+Everything Noosphere writes is readable only by you, whatever your umask
+(the exact modes are in [Files a node writes](../reference/files.md)). That
+matters beyond the keys and tokens: the message store
+(`node-key.messages.jsonl`) holds the text of every message that passed
+through the node, and the journal, certificates, remembered participants
+and hook state say who worked on what. The message store and the journal
+are made `0600` when the node opens them, in case an older release wrote
+them with your default permissions.
 
 <strong class="st">Limit.</strong> Other files an older release wrote, and
 the folder `~/.config/noosphere` if an older release made it, keep the
 permissions they had until rewritten. Run `chmod -R go= ~/.config/noosphere`
-once after upgrading on a machine you share. Every file, its mode and whether it is safe to
-delete is in [Files a node writes](../reference/files.md).
+once after upgrading on a machine you share. Every file, its mode and
+whether it is safe to delete is in
+[Files a node writes](../reference/files.md).
 
 ## Secrets stay out of committed files
 
 `.noosphere.json` is meant to be committed with a project, so no secret has
 a key in it. Tokens and webhook secrets are read from the environment or
-from a file you name:
-
-| Secret | Where Noosphere reads it |
-|---|---|
-| GitHub adapter token and webhook secret | `$NOOSPHERE_GITHUB_TOKEN`, `$NOOSPHERE_GITHUB_WEBHOOK_SECRET` |
-| Linear adapter token and webhook secret | `$NOOSPHERE_LINEAR_TOKEN`, `$NOOSPHERE_LINEAR_WEBHOOK_SECRET` |
-| Devin service user's key | `$NOOSPHERE_DEVIN_TOKEN` |
-| MCP HTTP bearer token | the file given to `--token-file` |
-| SCIM bearer token | `token-file` in the enrollment settings |
-| Console client secret | `client-secret-file`, or `$NOOSPHERE_CONSOLE_CLIENT_SECRET` |
-
-Each adapter section names the variable it reads, so you can point it at
-another. Webhooks from GitHub and Linear are checked against their HMAC
-signature before anything is read from them. A token file you keep inside
-a project (`.noosphere/mcp-token`, say) must be left out of version
-control. All of them are listed in [Keys and key custody](keys.md).
+from a file you name; each adapter section names the variable it reads, so
+you can point it at another. Every secret, where Noosphere reads it and
+what it allows is in [Keys and key custody](keys.md#the-table). Webhooks
+from GitHub and Linear are checked against their HMAC signature before
+anything is read from them. A token file you keep inside a project
+(`.noosphere/mcp-token`, say) must be left out of version control.
 
 ## Setup scripts write only to the project
 

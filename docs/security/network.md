@@ -1,14 +1,11 @@
 # Between machines
 
-Each machine runs its own node, and nodes on different machines talk over
-links: one TCP connection per pair of nodes, used in both directions,
-whichever node dialled. This page says how a link is protected, what a
-linked node may ask for, and how a node refuses one it does not trust. How
-nodes come to be trusted at all is on the next page,
-[Identity and access](identity.md).
-
-The ideas are introduced in [Across machines](../concepts/machines.md) and
-[Trust and identity](../concepts/identity.md).
+How links work, and why, is explained in
+[Across machines](../concepts/machines.md) and
+[Trust and identity](../concepts/identity.md). This page is the reviewer's
+detail: how a link is protected, what a linked node may ask for, and how a
+node refuses one it does not trust. Which keys are trusted at all is on the
+next page, [Identity and access](identity.md).
 
 ## Every link is encrypted
 
@@ -91,7 +88,11 @@ token, which is how enrollment works (see
 [Identity and access](identity.md#enrolling-a-persons-node)).
 
 A node needs no listener to be a full member: one that only dials out
-(`--peer`) is treated exactly like one that was dialled.
+(`--peer`) is treated exactly like one that was dialled. A link carries
+requests both ways. If two nodes end up with two links (both name each
+other with `--peer`, or an old connection lingers after a restart), both
+keep the one dialled by the node whose name sorts first, the newest of
+equals, and close the other quietly.
 
 ## Refused keys
 
@@ -111,10 +112,15 @@ at once.
 `noosphere identity --rotate` makes a new key pair and a record saying
 "node X's key is now N", signed with both the old key and the new one,
 kept next to the key in `node-key.key-changes.jsonl`. The record travels in
-every link handshake. A node that trusts the old key takes the new one,
-keeps the change in `<trust list>.changes` (the list itself is left as you
-wrote it), closes links on the old key and refuses it from then on. See
-[Replace a key](../guides/nodes/keys.md).
+every link handshake, both ways. A node that trusts the old key takes the
+new one, keeps the change in `<trust list>.changes` (the list itself is
+left as you wrote it), closes links on the old key and refuses it from then
+on. It passes the change on at once, so an org node spreads it, and a node
+that was away gets it when it next links. Changes chain (A to B, then B to
+C) and are taken in any order. Since a link is encrypted to the node key in
+X25519 form, a new node key is also a new encryption key. See
+[Replace a key](../guides/nodes/keys.md) and
+[Key-change record](../reference/formats.md#key-change-record).
 
 `--take-key-changes off` turns this off; a new key then goes in the list
 by hand.
@@ -136,7 +142,8 @@ Links speak protocol 1, which nodes have spoken since 0.2. A newer node
 that gets a plain request from an older one answers, in the old protocol,
 that it needs 0.2 or newer, and journals the older node once; a newer node
 that gets a plain error back says the peer runs an older Noosphere. There
-is no fallback to an unencrypted link. Every node in an organisation runs
-one release; see [Upgrade](../guides/nodes/upgrade.md).
+is no fallback to an unencrypted link. Mixed releases from 0.2 on link, so
+an organisation can upgrade one machine at a time; see
+[Which versions link](../guides/nodes/upgrade.md#which-versions-link).
 
 Next: [Identity and access](identity.md).

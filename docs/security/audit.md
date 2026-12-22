@@ -9,25 +9,24 @@ release. The events it records were introduced in
 ## The audit journal
 
 An org node that enrolls nodes (`noosphere node --enroll <settings>`)
-appends one JSON line to its audit journal for each event below. The org
-console run with `--sign-in` appends to the same file by default.
-
-| `kind` | When | Fields besides `at_ms`, `by` and `kind` |
-|---|---|---|
-| `enroll` | a node enrolled, renewed (the same key enrolling again) or was refused | `node`, `state` (`enrolled`, `renewed`, `refused`); when let in, `person`, `node_kind`, `subject`, `groups` and `until`; when refused, `reason` |
-| `revoke` | the org node took a revocation | `revoked` (the `subject`, `node`, `key` and `before` it covers), `reason`, `issuer`, and `from`: `file`, `scim`, or the node that passed it on |
-| `console` | someone signed in to the org console, was refused, opened it or signed out | `state` (`signed-in`, `refused`, `opened`, `signed-out`), `who` when known, and `reason` and `path` for a refusal |
-
-`by` is the node's name for entries the node writes, and `console` for
-those the console writes. A line looks like this:
+appends one JSON line to its audit journal for each enrollment, renewal,
+refusal and revocation. The org console run with `--sign-in` appends its
+sign-ins, refusals, opens and sign-outs to an audit journal of its own
+settings, the same file when both resolve to one path. Each
+`kind` and its fields are listed in
+[Journal and audit entries](../reference/journal.md#audit-journal); a
+line looks like this:
 
 ```json
 {"at_ms":1797927644117,"by":"org","kind":"enroll","node":"laptop","person":"alice","state":"enrolled","until":1798532444}
 ```
 
-- **Where.** `audit` in the enrollment settings and in the console's
-  sign-in settings: a path relative to that settings file's folder,
-  `audit.jsonl` by default, or `off` for none. See
+- **Where.** `audit` in the enrollment settings: `audit.jsonl` by default,
+  or `off` for none. A relative path is taken from the node's `--state-dir`
+  when it is given, else from the enrollment settings file's folder; the
+  container image and the chart set the state dir to `/var/lib/noosphere`,
+  so there it is on the volume. The console's own `audit` setting is
+  relative to its sign-in settings file. See
   [Configuration](../reference/config.md#enrollment-settings).
 - **On disk.** Created readable only by the org node's user (`0600`).
   Each entry is one write, so the node and the console never interleave
@@ -53,7 +52,8 @@ journal. See [Read the audit journal](../guides/watch/audit.md).
 ## The node's journal is a different record
 
 Every node, a person's or an org node, keeps a journal of what happened
-around each message, next to its key (`node-key.journal.jsonl`).
+around each message, next to its key or in `--state-dir`
+(`node-key.journal.jsonl`).
 
 | | Node journal | Audit journal |
 |---|---|---|

@@ -31,9 +31,9 @@ requests:
 - **Scope** is what the mesh matches on: summary, repository, paths, topics.
   The [relevance check](noise.md#the-relevance-check) never looks at
   workflow steps.
-- **Progress** is a small open set with no order: `planned`, `active`,
-  `changed`, `proposed`, `landed`, `withdrawn`, or any other word. A factory
-  that says nothing is fully supported. Progress may shape how loudly a
+- **Progress** is a small open set of words with no order (`planned`,
+  `landed` and [the others](../reference/categories.md#progress-words)), and
+  any other word is accepted. A factory that says nothing is fully supported. Progress may shape how loudly a
   finding is raised, never whether two pieces of work relate.
 - **Native references** go with it, namespaced and untouched
   (`openrig/qitem`, `git/branch`), so a finding can name the item a person

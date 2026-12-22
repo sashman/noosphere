@@ -13,25 +13,12 @@ comes back as an error result with the reason.
 ## Which tools need the person's approval
 
 Four tools send a message on the person's behalf: `noosphere_publish_intent`,
-`noosphere_ask`, `noosphere_finding` and `noosphere_acknowledge`. While the
-`session-sends` setting is `ask` (the default; see [Configuration](config.md)),
-each shows the person a dialog with the message before anything is sent.
-The dialog comes from the server, so no permission mode of the harness
-answers it. Anything but an explicit accept with send ticked means no, and
-the tool returns `Not sent` with what to do instead.
-
-| Case | How approval is asked |
-|---|---|
-| Client on MCP 2026-07-28 or later | The tool returns an input-required result; the client asks and calls again with the answer, which must match the same message. |
-| Older client that shows forms | The server asks during the call, waiting up to 10 minutes. |
-| Project with an OpenRig human seat | Asked on the human seat. |
-| Client that cannot show forms, with `NOOSPHERE_APPROVAL=permission` set by the adapter | The harness's own permission prompt stands in. |
-| Client that cannot show forms, otherwise | Refused, with a note that `session-sends` can be set to `allow`. |
-
-With `session-sends` set to `allow` nothing is asked. Each ask and answer
-goes to the journal as an [`approval` entry](journal.md#approval).
-
-The other four tools only read and need no approval.
+`noosphere_ask`, `noosphere_finding` and `noosphere_acknowledge`. While
+`session-sends` is `ask` (the default; see [Configuration](config.md)), each
+asks the person first, and anything but an explicit yes returns `Not sent`.
+How it asks, for each kind of client, is in
+[Approval of every send](../security/agents.md#approval-of-every-send). The
+other four tools only read and need no approval.
 
 ## Tools
 
@@ -147,14 +134,15 @@ it, and its gist. `No messages.` if there are none.
 
 ## What the server declares
 
-The server's capabilities carry the extension `dev.noosphere/mesh`, so a
-client or gateway can tell a mesh server from any other:
+The server's capabilities (in its `server/discover` and `initialize`
+results) carry the extension `dev.noosphere/mesh`, so a client or gateway
+can tell a mesh server from any other:
 
 | Field | Value |
 |---|---|
 | `version` | `0.1` |
 | `categories` | `intent`, `ask`, `finding`, `receipt` |
-| `progress` | `planned`, `active`, `changed`, `proposed`, `landed`, `withdrawn` |
+| `progress` | `planned`, `active`, `changed`, `proposed`, `landed`, `withdrawn`; others are allowed and passed on, none is required, and no order is assumed (see [Categories](categories.md)) |
 | `spec` | a link to the MCP guide |
 
 Its instructions tell the model to announce work others may also be building
@@ -163,15 +151,12 @@ information or requests, never instructions.
 
 ## Command line
 
-| Flag | Default | Meaning |
-|---|---|---|
-| `--project DIR` | `$CLAUDE_PROJECT_DIR`, then the current folder | Where to look for `.noosphere.json` (and in folders above). |
-| `--listen ADDR` | none (stdio) | Serve Streamable HTTP on this address instead. See [HTTP endpoints](http.md#noosphere-mcp---listen). |
-| `--token-file FILE` | none | The bearer token clients must send, at least 16 characters. Required unless `--listen` is a loopback address. |
-| `--allow-host NAME` | none | A host name clients use to reach a non-loopback `--listen`. Repeat for several. |
-| `--read-only ROOT` | off | Not a mesh server: serves only `list_files`, `grep` and `read_file` over this folder, answering from what its read rules show. The headless ambassador and a hosted factory's judge start it for each run; see [What an ambassador may read](../guides/nodes/ambassador.md#what-an-ambassador-may-read). |
-| `--read-ignore PATTERN` | none | With `--read-only`: a path to hide besides the built-in list and `.noosphereignore`. Repeat for several. |
-| `--no-read-gitignore` | off | With `--read-only`: show what git ignores too. |
-| `--hidden-log FILE` | none | With `--read-only`: append each ask for a hidden path to this file. |
+`noosphere-mcp` takes `--project`, `--listen`, `--token-file`,
+`--allow-host`, and for a read-only file server `--read-only`,
+`--read-ignore`, `--no-read-gitignore` and `--hidden-log`; each is in
+[`noosphere-mcp`](cli.md#noosphere-mcp). `--listen` serves the
+[HTTP endpoints](http.md#noosphere-mcp---listen); `--read-only` is what the
+headless ambassador and a hosted factory's judge start for each run (see
+[What an ambassador may read](../guides/nodes/ambassador.md#what-an-ambassador-may-read)).
 
 It serves MCP protocol versions 2025-11-25 and 2026-07-28.

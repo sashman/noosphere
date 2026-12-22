@@ -21,8 +21,9 @@ intent through its hold.
    pause.
 
 <strong class="st">Not built.</strong> A digest of findings for later
-(`delivery: digest` is accepted but not acted on), and a feedback loop where
-accepting or dismissing a finding tunes the earlier filters.
+(`delivery: digest`), and a feedback loop where accepting or dismissing a
+finding tunes the earlier filters: see [the
+roadmap](../project/roadmap.md#noise-and-relevance).
 
 {{#include ../theme/figures/noise.html}}
 
@@ -56,9 +57,12 @@ The stages run cheapest first. Each can be switched on or off with
 3. **Keywords.** The intent's words against the participant's published
    items. Crude on purpose: it is the cheap stage.
 4. <strong class="st">Not built.</strong> **Embeddings.** Would catch "retry
-   wrapper" against "backoff library". Asking for it is accepted and ignored.
+   wrapper" against "backoff library".
 5. <strong class="st">Not built.</strong> **Model triage.** Would duplicate
    the ambassador's judgement; off by default even when built.
+
+The last two are listed in [the
+roadmap](../project/roadmap.md#noise-and-relevance).
 
 {{#include ../theme/figures/relevance.html}}
 

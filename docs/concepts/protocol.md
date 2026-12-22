@@ -16,17 +16,11 @@ categories.
 
 Every message on the mesh is an
 <dfn title="The fixed shape of every message: who, to whom, which category, about what, and a body">envelope</dfn>:
-
-| Field | Holds |
-|---|---|
-| `id` | the message's id |
-| `from` | the participant that sent it |
-| `to` | everyone the relevance check lets it through to, or one named participant |
-| `category` | which kind of message it is |
-| `concerns` | short names of what it is about (a component, an interface, a path), for matching |
-| `in_reply_to` | the message it answers, if any |
-| `sent_at_ms` | when the sender sent it |
-| `body` | whatever the category defines, kept as raw JSON |
+an id, who sent it (`from`), who it is for (`to`: everyone the relevance
+check lets it through to, or one named participant), its `category`, the
+short names of what it `concerns`, the message it is `in_reply_to`, when it
+was sent, and a `body` that the category defines. The fields and their types
+are in [The envelope](../reference/categories.md#the-envelope).
 
 Because the body is kept as it came, an envelope of a category a node does
 not understand passes through it unchanged.
@@ -40,7 +34,7 @@ receiver's [front door](ambassadors.md#two-queues) or home to its person.
 
 | Category | Carries | Checked | Goes to |
 |---|---|---|---|
-| `presence` | who a participant is, what it is for, how to reach its front door, what its harness can do | no | — |
+| `presence` | who a participant is, what it is for, which repositories it works in and uses, what its harness can do | no | — |
 | `intent` | what a participant is about to build and what it touches | yes | front door |
 | `in-flight` | what a participant is working on now | yes | home |
 | `decision` | a durable choice others should build against | yes | home |
@@ -71,33 +65,9 @@ and the most specific layer that sets a value wins:
 4. **defaults**, built in.
 
 `noosphere join` prints every setting in force and the layer it came from.
-
-| Setting | Default |
-|---|---|
-| `participate` | `false`: off until you opt in |
-| `wait-window-secs` | `20`: hold a plan up to 20 seconds, ending early once all have answered |
-| `relevance-stages` | rules, structure, keywords |
-| `relevance-threshold` | `0.25` |
-| `relevance-hourly-budget` | no cap |
-| `inward-channels` | observe |
-| `may-instruct` | nobody |
-| `delivery` | `in-session`: raised in the session at its next pause |
-| `session-sends` | `ask`: the person approves each send in a dialog no permission mode answers |
-| `wake-idle-session` | `true` |
-| `woken-turn` | `report-only` |
-| `share-plans` | `on-match`: the plan only to machines where someone matched |
-| `read-ignore` | nothing beyond the built-in list of secrets; every layer's patterns add up |
-| `read-gitignore` | `true`: what git ignores is hidden from the ambassador too |
-| `purpose-from` | `file`: the purpose as written in `.noosphere.json` |
-| `purpose-refresh-hours` | `24`, with `purpose-from: agent` |
-
-Other defaults live with the piece they belong to: the headless ambassador
-is not running until started, and then judges with Claude Code and Sonnet,
-two at a time, 60 seconds each, and sends its own replies; OpenRig and Beads
-holds end after 15 minutes; shared trackers annotate rather than hold; the
-gate asks before a consequential tool call while a plan-changing finding is
-open, and allows if the mesh is unreachable. Silence is a `nothing` receipt,
-never shown to anyone.
+Every setting, its default and what it does is in
+[Configuration](../reference/config.md#settings); the settings of each
+adapter, the ambassador and the gate are on the same page, beside them.
 
 {{#include ../theme/figures/layers.html}}
 
@@ -121,16 +91,10 @@ and the console's one page of HTML and script, built into the binary.
 
 ## Releases
 
-Releases are binaries, so joining needs no Rust toolchain. Each tagged
-release builds static Linux archives (x86_64 and arm64, with musl so one
-archive runs on every distribution) and macOS archives (arm64 and x86_64).
-Each holds `noosphere`, `noosphere-mcp` and the setup scripts, with
-`SHA256SUMS` and build provenance. `install.sh` picks the archive, checks
-it, and installs to `~/.local/bin`; [`noosphere
-upgrade`](machines.md#versions) does the same from the running program.
-
-<strong class="st">Limit.</strong> The macOS binaries have not yet run beyond
-`--version`.
+Releases are binaries, so joining needs no Rust toolchain: what an archive
+holds and how it is made are in [Releases](../project/releases.md), and how
+to check one in [Release
+integrity](../security/audit.md#release-integrity).
 
 Next: the [glossary](../reference/glossary.md) collects every term from these
 pages.

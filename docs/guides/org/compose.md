@@ -2,16 +2,16 @@
 
 For one server with Docker and no cluster, the org node runs from one
 Compose file: one container, one volume, the links port published. This
-page sets it up and covers the console, upgrades and what to check. It
-assumes you have read [Run an org node](../../start/run-org-node.md), which
-explains what an org node is and what the trust list holds. For a cluster,
-see [Run the org node on Kubernetes](kubernetes.md).
+page covers only what is particular to Compose; what an org node is, what
+its trust list holds and how people link to it are in
+[Run an org node](../../start/run-org-node.md). For a cluster, see
+[Run the org node on Kubernetes](kubernetes.md).
 
 What you get, with the file's defaults:
 
-- the image `ghcr.io/sashman/noosphere` at the release's version (static
-  binaries on distroless, as a non-root user), with a read-only root
-  filesystem, no capabilities and `no-new-privileges`;
+- the image `ghcr.io/sashman/noosphere` at the release's version
+  ([what it is](../../project/releases.md#what-a-release-holds)), with a
+  read-only root filesystem, no capabilities and `no-new-privileges`;
 - a Docker volume, `noosphere_state`, for the node's key and what it keeps:
   the message store, journal, relay log, certificates and audit journal.
   `docker compose down` keeps it;
@@ -20,9 +20,10 @@ What you get, with the file's defaults:
 
 It needs Docker Compose 2.24 or later.
 
-<strong class="st">Limit.</strong> One org node per mesh, as on Kubernetes.
-A restart or an upgrade takes the node away for a few seconds; linked nodes
-link again on their own and catch up from its relay log.
+<strong class="st">Limit.</strong> One org node per mesh, as
+[on Kubernetes](kubernetes.md). A restart or an upgrade takes the node away
+for a few seconds; linked nodes link again on their own and catch up from
+its relay log.
 
 ## 1. Make the folder
 
@@ -51,7 +52,7 @@ EOF
 | `NOOSPHERE_IMAGE` | `ghcr.io/sashman/noosphere` | The image, such as a mirror of it. |
 | `NOOSPHERE_LINKS_PORT` | `7477` | Where links are published: a port, or `address:port` to publish on one address only, such as a VPN's. |
 | `NOOSPHERE_NAME`, `NOOSPHERE_PERSON` | `org`, `platform` | The org node's name and person, as trust lists name it. |
-| `NOOSPHERE_LOG_FORMAT` | `text` | `json` for a log collector. |
+| `NOOSPHERE_LOG_FORMAT` | `text` | `json` for a log collector. The file defaults to `text`, unlike the image and the chart, because on one server people read `docker compose logs`. |
 | `NOOSPHERE_CONSOLE_PORT` | `127.0.0.1:7720` | Where the console is published (step 5). |
 
 Any other `NOOSPHERE_*` variable in `.env` reaches the node as it is:
@@ -64,16 +65,17 @@ put them in `config/org.json` and set
 
 ## 2. Make the key and the trust list
 
-Make the org node's key on its volume, before it starts:
+Make the org node's key on its volume, before the node first starts, so you
+have its line for the trust list. The key never leaves the volume:
 
 ```sh
 docker compose run --rm node identity
 # 9mA0Fv2kQ+1nI1oQ7yJ0cX4kq0F0q0bV0e7mJbqk1jQ platform org org
 ```
 
-Put that line and every person's line in `trust/trusted-nodes`, as in
-[Collect the trust list](../../start/run-org-node.md#3-collect-the-trust-list).
-The key stays on the volume; back the volume up (step 6) to keep it.
+Put that line and every person's line in `trust/trusted-nodes`
+([Collect the trust list](../../start/run-org-node.md#3-collect-the-trust-list)).
+Back the volume up (step 6) to keep the key.
 
 To bring a key made elsewhere instead, put it in `secrets/node-key`, readable
 by the node's user (`sudo chown 65532 secrets/node-key && chmod 400
@@ -87,12 +89,8 @@ docker compose exec node noosphere identity
 ```
 
 The second prints the line the node runs with; it should match the one in
-the trust list. Then on a person's machine:
-
-```sh
-noosphere node --name laptop --person alice --peer org.example.com:7477
-```
-
+the trust list. Then link a person's node, as in
+[Link the first person](../../start/run-org-node.md#5-link-the-first-person),
 and back on the server:
 
 ```sh
@@ -103,23 +101,23 @@ docker compose logs node
 Every `noosphere` command run with `docker compose exec` talks to the node in
 the container.
 
-Links are encrypted TCP (Noise), authenticated by key, not HTTP: publish the
-port directly rather than through an HTTP proxy. Keep it off the public
-internet where you can, with a firewall, or by publishing it on a VPN address
-only (`NOOSPHERE_LINKS_PORT=100.64.0.1:7477`).
+Links are encrypted TCP, not HTTP ([Pick an address](../../start/run-org-node.md#1-pick-an-address)):
+publish the port directly rather than through an HTTP proxy. Keep it to your
+people's networks with a firewall, or by publishing it on a VPN address only
+(`NOOSPHERE_LINKS_PORT=100.64.0.1:7477`).
 
 ## 4. Change the trust list
 
-Edit `trust/trusted-nodes`. The node reads it again every 5 seconds: no
-restart. A node whose line is gone has its links closed at once. The file's
-folder is mounted rather than the file, so an editor that saves a new file in
-place of the old one is seen too. Keep the new file readable by the node
-(`chmod 644`).
+Edit `trust/trusted-nodes`; the node takes it as on any server
+([Collect the trust list](../../start/run-org-node.md#3-collect-the-trust-list)),
+with no restart. The file's folder is mounted rather than the file, so an
+editor that saves a new file in place of the old one is seen too. Keep the
+new file readable by the node (`chmod 644`).
 
 ## 5. Sign-in, SCIM and the console
 
-For an organisation with an identity provider, first read
-[Sign-in and enrollment](sign-in.md). Make the signing key with
+What sign-in is, and each setting, is in [Sign-in and enrollment](sign-in.md).
+Here, make the signing key with
 `noosphere cert init`, put it and SCIM's token in `secrets/`, readable by the
 node's user:
 
@@ -166,21 +164,10 @@ services:
 
 The console runs as a second service, `console`, beside the node and on its
 volume, so it reaches the node's socket. Write `config/console.json` as
-[The org console](console.md) describes, listening inside the container and
-auditing on the volume:
-
-```json
-{
-  "listen": "0.0.0.0:7720",
-  "audit": "/var/lib/noosphere/audit.jsonl",
-  "public-url": "https://noosphere.example.com",
-  "oidc": {
-    "issuer": "https://login.example.com/realms/acme",
-    "client-id": "noosphere-console"
-  },
-  "allow": { "groups": ["noosphere-admins"] }
-}
-```
+[The org console](console.md) describes, with two values particular to the
+container: `"listen": "0.0.0.0:7720"`, so it listens inside the container,
+and `"audit": "/var/lib/noosphere/audit.jsonl"`, so its audit entries go on
+the volume beside the node's.
 
 Put the OIDC client's secret, if the provider gave one, in `.env` as
 `NOOSPHERE_CONSOLE_CLIENT_SECRET`, and keep `.env` readable by you alone
@@ -207,9 +194,10 @@ Or download the new release's `noosphere-compose.yaml` over `compose.yaml`,
 whose default tag is that release.
 
 Compose stops the old container before starting the new one on the same
-volume. Mixed releases from 0.2 link, so people's nodes need not move at the
-same time. `noosphere upgrade` refuses to run in a container, since the next
-restart would bring back the image's files.
+volume. People's nodes need not move at the same time
+([Which versions link](../nodes/upgrade.md#which-versions-link)), and
+`noosphere upgrade` is not for containers
+([In a container](../nodes/upgrade.md#in-a-container)).
 
 To back up the volume, with the node stopped so its files are whole:
 
@@ -245,3 +233,22 @@ too, with the key.
 
 Then work through the rest of the
 [Security review checklist](../../security/checklist.md).
+
+## Without Compose
+
+The image runs anywhere containers do. With plain Docker:
+
+```sh
+docker run -d --name noosphere-org -p 7477:7477 \
+  -v noosphere-org:/var/lib/noosphere \
+  -v "$PWD/trust:/etc/noosphere/trust:ro" \
+  ghcr.io/sashman/noosphere:latest
+docker exec noosphere-org noosphere identity
+```
+
+The image's defaults: the key, state and socket in `/var/lib/noosphere` (the
+key is made there when the node first starts), the trust list at
+`/etc/noosphere/trust/trusted-nodes`, a hub named `org` for the person
+`platform` listening on 7477, health checks on 7478, and JSON logs for a log
+collector. Every one is a `NOOSPHERE_*` variable, listed with its flag in the
+[command-line reference](../../reference/cli.md#noosphere-node).

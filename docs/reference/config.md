@@ -35,6 +35,11 @@ ignored, so it cannot stop a session. An org file that does not parse stops
 the node from starting. A value out of range in any layer is an error that
 names the layer.
 
+<strong class="st">Limit.</strong> An organisation cannot lock a setting: a
+person's user layer or a project's instance layer can always set it
+otherwise, since the more specific layer wins. Org settings are defaults
+for the node's participants, not rules over them.
+
 ## Settings
 
 Any layer may set any of these.
@@ -60,13 +65,10 @@ Any layer may set any of these.
 | `purpose-refresh-hours` | integer, at least `1` | `24` | With `purpose-from: agent`, how old the purpose may get before it is worked out again, if the project has new commits since (outside git, by age alone). |
 
 <strong class="st">Not built.</strong> The `embeddings` and `model-triage`
-relevance stages are accepted and ignored.
-
-<strong class="st">Not built.</strong> `may-instruct` is accepted and shown
-by `noosphere join`, but nothing acts on it yet: every message is treated
-as information or a request. The same holds, so far, for `inward-channels`,
-`delivery` and `interrupt-only-for-work-in-flight`: they resolve and show
-in `noosphere join`, and no part of the node or the session reads them yet.
+relevance stages are accepted and ignored; `may-instruct`,
+`inward-channels`, `delivery` and `interrupt-only-for-work-in-flight`
+resolve and show in `noosphere join`, but nothing acts on them yet. See
+[the roadmap](../project/roadmap.md#not-built-yet).
 
 ### Example: an org layer
 
@@ -194,7 +196,7 @@ Set when this participant's work is kept in Beads (`noosphere beads`). See
 | `dir` | path | the project's folder | The directory `bd` runs in (`bd -C`). |
 | `actor` | string | `noosphere` | The actor the adapter writes as, in Beads' audit trail. |
 | `hold-minutes` | integer | `15` | Longest a piece of work is held while the mesh is asked about it. |
-| `poll-secs` | integer | `30` | How often the adapter asks `bd` for new issues. |
+| `poll-secs` | integer | `30` | How often the adapter asks `bd` for new issues. At least `5`. |
 | `on-new-work` | `hold`, `annotate` | `hold` | `annotate` suits a database other people share, where a block would change their workflow. |
 
 ### `claude-tasks`
@@ -254,7 +256,7 @@ Set when this participant speaks for an organisation's Devin sessions
 | `token-env` | string | `NOOSPHERE_DEVIN_TOKEN` | Environment variable holding a service user's key (`cog_…`). |
 | `org` | string | `$NOOSPHERE_DEVIN_ORG` | The organisation's id (`org-…`). |
 | `api` | URL | `https://api.devin.ai/v3` | The Devin API. |
-| `poll-secs` | integer | `60` | How often it looks for sessions. |
+| `poll-secs` | integer | `60` | How often it looks for sessions. At least `15`. |
 | `tags` | list of strings | `[]` | Only sessions with one of these tags. Empty: every session. |
 | `repos` | list of `owner/repo` | `[]` | Only sessions on these repositories. Empty: all. |
 | `origins` | list of strings | `[]` | Only sessions started from these places (`webapp`, `slack`, `api`, `linear`, …). Empty: all. |

@@ -53,8 +53,12 @@ one left behind by a crash can be deleted.
 
 ## On an org node
 
-Next to the enrollment settings file (`noosphere node --enroll FILE`),
-unless the settings say otherwise:
+`audit.jsonl` and `scim-state.json` go in the node's `--state-dir` when it
+is given, else next to the enrollment settings file (`noosphere node
+--enroll FILE`), unless the settings name another path (a relative one is
+taken from the same folder). The container image and the chart set the
+state dir to `/var/lib/noosphere`, so there they are on the volume. The
+signing key and revocations files are wherever you put them:
 
 | File | Mode | Contents | Safe to delete? |
 |---|---|---|---|

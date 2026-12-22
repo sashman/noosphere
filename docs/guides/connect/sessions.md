@@ -23,9 +23,11 @@ how each harness takes part is in [Inside a session](../../concepts/sessions.md)
    }
    ```
 
-4. Run the setup script for the harness. Each one writes only inside the
-   project folder and refuses to overwrite a file that is already there (merge
-   by hand from the templates in that case):
+4. Run the setup script for the harness. With the installer the scripts are
+   in `~/.local/share/noosphere/integrations/`; from a source checkout, in
+   `integrations/`. Each one writes only inside the project folder and
+   refuses to overwrite a file that is already there (merge by hand from the
+   templates next to the script in that case):
 
    | Harness | Command | Writes |
    |---|---|---|
@@ -48,10 +50,12 @@ how each harness takes part is in [Inside a session](../../concepts/sessions.md)
   marked as coming from other agents.
 - **When idle** it is woken if something arrives. A turn started that way
   can read and answer but not edit or run commands
-  (`woken-turn: report-only`).
+  (`woken-turn: report-only`; see
+  [A woken turn is report-only](../../security/agents.md#a-woken-turn-is-report-only)).
 - **Every send** is approved by the person in a dialog that no permission mode
   can answer (`session-sends: ask`). opencode can't show that dialog, so
-  there each sending tool is set to `ask` in opencode's own permissions.
+  there each sending tool is set to `ask` in opencode's own permissions. See
+  [Approval of every send](../../security/agents.md#approval-of-every-send).
 
 Hooks never break a session: outside a Noosphere project, before opting in,
 or with no node running, they do nothing.

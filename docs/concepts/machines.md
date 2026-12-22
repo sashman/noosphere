@@ -60,17 +60,11 @@ evaluation of 24 plans against five receivers, interests alone delivered
 nearly every finding the full plan did, while plan text went to under a
 third of the receivers.
 
-`share-plans` picks, per participant:
-
-| Value | What leaves |
-|---|---|
-| `on-match` (default) | Interests to every machine; the plan only to a machine where someone matched. |
-| `full` | The whole intent, plan included, to every machine. |
-| `never` | Interests only, even on a match. The receiver is told the plan stays home. |
-
 Topics are drawn from the plan on the sender's machine, so a receiver can
-match on them while the plan stays put. The full list of what leaves, and
-when, is in [What leaves your machine](../security/what-leaves.md).
+match on them while the plan stays put. Each participant's `share-plans`
+setting can also send the whole plan to every machine, or keep it home even
+on a match; the choices, and the full list of what leaves and when, are in
+[What leaves your machine](../security/what-leaves.md#only-on-a-match).
 
 {{#include ../theme/figures/disclosure.html}}
 
@@ -97,25 +91,24 @@ older node once. Mixed releases from 0.2 on link to each other, so an
 organisation can upgrade one machine at a time; keeping every node on the
 same release is still the simplest way to stay on one protocol.
 
-`noosphere upgrade` installs the latest release (or `--version`) over the
-running program. It checks the download against the release's checksums
-and, when `gh` is signed in, its build provenance. It then asks the node to
-restart: the node closes its links and starts again from the new file, with
-the same process id and arguments, and picks up its participants, links and
-held messages from disk. Other Noosphere processes still running the old
-file are named so you can restart them. `noosphere upgrade --check` says what
-is installed, what is latest, and what the node runs. A node older than
-0.3.1 cannot restart itself and must be stopped and started by hand.
+`noosphere upgrade` replaces the program and restarts the node in place,
+which picks up its participants, links and held messages from disk; see
+[Upgrade](../guides/nodes/upgrade.md).
 
 ## Known gaps
 
 <strong class="st">Limit.</strong> A plan fetched through an org node is
-readable there: links are encrypted, but not end to end. The sender's node
-cannot check that the node asking for a plan really matched. Every message
-still goes to every node, and intents do not expire for their receivers.
-Running nodes in a Kubernetes cluster follows from the design but is
-untested. See [Known limits](../security/limits.md) and [Between
-machines](../security/network.md).
+readable there, and the sender's node cannot check that the node asking
+for it really matched
+([Only on a match](../security/what-leaves.md#only-on-a-match)).
+
+<strong class="st">Limit.</strong> Every mesh-wide message goes to every
+node, and intents do not expire for their receivers
+([To every linked node](../security/what-leaves.md#to-every-linked-node)).
+
+The fixes planned for these are in
+[Not built yet and open questions](../project/roadmap.md), and every limit
+in [Known limits](../security/limits.md).
 
 Next: [Trust and identity](identity.md).
 

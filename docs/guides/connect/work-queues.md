@@ -37,11 +37,12 @@ it with `rig queue block --wake-after`, so OpenRig ends the hold itself.
 }
 ```
 
-Only `ambassador` is required: the assignee whose issues the ambassador takes
+Every key and its default is in
+[Configuration](../../reference/config.md#beads). Only `ambassador` is
+required: the assignee whose issues the ambassador takes
 with `bd ready --assignee amb`. That is an agent with the Noosphere tools
 (the MCP server), such as a Gas Town crew member or a Claude Code session.
-`dir` is where `bd` runs (`bd -C`), the project's folder by default. The
-adapter writes as `actor` and labels what it creates `noosphere`, so it never
+`dir` is where `bd` runs (`bd -C`). The adapter writes as `actor` and labels what it creates `noosphere`, so it never
 raises its own issues. `$NOOSPHERE_BD_BIN` names the `bd` executable if it is
 not on the PATH.
 
@@ -73,7 +74,8 @@ itself.
 
 The `task-created` hook, which `integrations/claude-code/setup-project.sh`
 installs with the others. It covers an agent team and a single session's
-task list alike. An optional `claude-tasks` section sets `on-new-work`.
+task list alike. An optional [`claude-tasks`](../../reference/config.md#claude-tasks)
+section sets `on-new-work`.
 
 Claude Code documents no format for its task files and no way for another
 process to change a task. Its `TaskCreated` hook is the documented gate: a

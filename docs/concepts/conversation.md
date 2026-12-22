@@ -67,7 +67,10 @@ something to decide first.
 A <dfn title="One intent or ask and everything that follows from it">conversation</dfn>
 is one intent or ask and everything that follows from it: who was considered,
 who heard it and why, who answered, how the hold ended, and what the person
-did. Its id is the first message's id. Every reply points back to the
+did. It crosses owners and machines, and most of it is decisions (who
+matched, how a hold ended), not model calls. Its id is the first message's
+id, so nodes on different machines record the same conversation under the
+same id without changing the envelope. Every reply points back to the
 message it answers (`in_reply_to`), so the whole conversation can be put
 together again from the messages alone.
 

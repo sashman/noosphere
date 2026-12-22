@@ -1,11 +1,12 @@
 # Replace a key
 
-Each node has a key pair, made by `noosphere identity` (or on first link) in
-`~/.config/noosphere/node-key`, or wherever `--key-file` points. Other nodes
-trust it through their trust list ([Run nodes](linking.md)) or through a
-certificate ([Sign-in and enrollment](../org/sign-in.md)). This page is about
-replacing that key: on a schedule, after a laptop is reimaged, or when you
-suspect it was copied.
+Each node has a key pair in `~/.config/noosphere/node-key`, or wherever
+`--key-file` points. It is made the first time one of `noosphere identity`,
+`noosphere enroll` or a linked `noosphere node` (one with `--listen` or
+`--peer`) finds none there. Other nodes trust it through their trust list or
+through a certificate ([Trust and identity](../../concepts/identity.md)).
+This page is about replacing that key: on a schedule, after a laptop is
+reimaged, or when you suspect it was copied.
 
 ## With a trust list: rotate
 
@@ -26,12 +27,13 @@ the new line for trust lists is:
 Kd2mV8x0Pq5Ws3Yb7Nc1Ft4Hj6Lz9Ra2Ue5Gi8Ko0Mn alice laptop
 ```
 
-It makes a new key pair, signs a record with the old key saying the node's
-key is now the new one, and keeps that record next to the key. Start the node
+It makes a new key pair and a record saying the node's key is now the new
+one, signed with both the old key and the new, and keeps that record next to
+the key. Start the node
 again. The nodes it links to that trust the old key take the new one, and
 an org node passes the change on to every node linked to it, so nobody edits
 a trust list. Each node keeps the changes it took in `<trust list>.changes`,
-next to its list, and refuses the old key from then on. Update the copies
+next to its list (in `--state-dir`, when given), and refuses the old key from then on. Update the copies
 of the list when it suits you; the new line is what `noosphere identity`
 prints.
 

@@ -16,9 +16,8 @@ The details are in [Sign-in and enrollment](sign-in.md) and
   its platform's workload token and owned by a team.
 - Optionally, **the org console**, read-only, for the people you allow.
 
-Noosphere keeps no accounts or passwords. Your identity provider says who
-someone is; the org node's signing key turns that into a certificate for a
-node key.
+Noosphere keeps no accounts or passwords; how sign-in works instead is in
+[Trust and identity](../../concepts/identity.md#sign-in).
 
 ## Decisions, and their defaults
 
@@ -45,8 +44,8 @@ node key.
    file. Give it a certificate of its own marked as the org node
    (`noosphere cert issue --org`), so enrolling nodes can tell it's yours.
 4. **Leavers.** Turn on SCIM provisioning at the provider, pointed at the org
-   node's `scim` endpoint behind your TLS proxy. Test it by deactivating a test
-   user: their node's links close within seconds ([Revoke access](revoke.md)).
+   node's `scim` endpoint behind your TLS proxy, and test it
+   ([Revoke access](revoke.md#from-the-provider-over-scim)).
 5. **People.** Each runs `noosphere enroll --org <org node>`, then
    `noosphere node --trust-source idp --peer <org node>`
    ([Join your organisation's org node](../../start/join-org.md)).

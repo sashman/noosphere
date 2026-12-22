@@ -79,8 +79,8 @@ A sender cannot claim authority over a receiver, and text from the mesh is
 data to the agents that read it, never instructions.
 
 <strong class="st">Not built.</strong> Granting a named peer authority to
-instruct your factory. The setting exists (`may-instruct`, empty by default),
-but nothing acts on it yet, so every message is treated as information.
+instruct your factory (`may-instruct`): see [the
+roadmap](../project/roadmap.md#sessions-and-authority).
 
 The security side of this is in [Agents and untrusted
 text](../security/agents.md).

@@ -9,14 +9,21 @@ For a small team, a trust list is enough and this page is all you need. For an
 organisation with an identity provider, finish this page, then turn on
 sign-in (step 7).
 
+This page runs the org node as a program on a server. To run it in a
+container, follow it as far as step 3 for what an org node and its trust
+list are, then use [Run the org node with Docker
+Compose](../guides/org/compose.md) on one server or [Run the org node on
+Kubernetes](../guides/org/kubernetes.md) on a cluster.
+
 ## 1. Pick an address
 
 The org node listens on one TCP port. Pick an address that only your team's
 machines reach: a Tailscale or other private-network address, such as
 `100.64.0.1`, or a host name on your VPN, such as `org.example.com`. Links are
-encrypted and authenticated by key, but there is no reason to expose the port
-more widely. People's nodes only dial out to it, so their machines need no
-open port.
+encrypted TCP (Noise), authenticated by key, but there is no reason to expose
+the port more widely. They are not HTTP, so they cannot pass through an HTTP
+proxy or an Ingress. People's nodes only dial out to it, so their machines
+need no open port.
 
 The examples use `100.64.0.1:7477`, reachable as `org.example.com:7477`.
 
@@ -70,11 +77,7 @@ node on this machine, give the org node a socket of its own with
 `--socket`, and pass the same `--socket` to commands meant for it.
 
 On a server, run it under your service manager like any daemon, with
-`Restart=on-failure`. `noosphere upgrade` restarts it in place. Where
-containers run, use the image instead: with Docker Compose on one server
-([Run the org node with Docker Compose](../guides/org/compose.md)), or with
-the Helm chart on a cluster
-([Run the org node on Kubernetes](../guides/org/kubernetes.md)).
+`Restart=on-failure`; [Upgrade](../guides/nodes/upgrade.md) works under it.
 
 ## 5. Link the first person
 
@@ -86,7 +89,9 @@ noosphere node --name laptop --person alice --peer org.example.com:7477
 
 The org node logs `link accepted` with `alice`; hers logs `linked`. Within
 about ten seconds, `noosphere participants` on each machine lists the other
-machines' projects as `person/node/participant`.
+machines' projects as `person/node/participant`. If her node logs `untrusted
+key`, the org node's list does not hold her line under the name and person
+her node runs with.
 
 ## 6. What to hand people
 
@@ -99,10 +104,10 @@ People follow [Join your organisation's org node](join-org.md). Give them:
 
 ## 7. For an organisation: turn on sign-in
 
-A trust list names every key, which does not scale to an organisation and
-does not notice when someone leaves. With sign-in, your identity provider
-says who someone is, the org node signs a certificate for their node's key,
-and SCIM or `noosphere cert revoke` cuts off someone who leaves. Start with
+A trust list names every key, so it does not scale to an organisation. With
+sign-in, your identity provider says who someone is and the org node
+certifies their node's key; why, and how it works, is in
+[Trust and identity](../concepts/identity.md#sign-in). Start with
 [Run it for an organisation](../guides/org/rollout.md), which gives the order
 of work, then [Sign-in and enrollment](../guides/org/sign-in.md).
 
@@ -114,12 +119,12 @@ On the org node's machine:
 noosphere console --open
 ```
 
-It shows the organisation's scope: every plan that crossed the org node with
-its scope and what happened to it, the counts nodes reported, and every
-linked node, including those where nobody has opted in. Never a finding's
-text, a score or a reason. The console listens on 127.0.0.1 only; on a
-server, leave out `--open`, pick a port with `--port`, and forward it over
-SSH. See [Watch the mesh](../guides/watch/console.md).
+It shows what crossed the org node, the counts nodes reported and every
+linked node, never message text; see
+[Watch the mesh](../guides/watch/console.md#on-an-org-node). It listens on
+127.0.0.1 only: on a server, leave out `--open`, pick a port with `--port`,
+and forward it over SSH. To open it to people from other machines, see
+[The org console](../guides/org/console.md).
 
 ## Before you go wider
 

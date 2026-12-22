@@ -52,38 +52,33 @@ without it, a finding can arrive after the other factory has already built
 the thing.
 
 **One message, one judgement.** Each intent or ask that passed the
-[relevance check](noise.md#the-relevance-check) gets one short headless run:
-Claude Code (`claude -p`, with Sonnet by default) or Codex (`codex exec`).
-The run may only read the project, and only what its read rules show
-(`.noosphereignore`, the `read-ignore` setting and a built-in list of
-secrets): it gets no file tools of its own, only Noosphere's, which answer
-from the files the rules leave shown. It loads no hooks, user settings or
-MCP servers, and must answer in a fixed shape: nothing, a finding or an
-ask, plus a note for its own person. It takes about 7 to 8 seconds and 3 to 4 US
-cents a message with Sonnet. By default it judges two messages at once, for
-at most 60 seconds each.
+[relevance check](noise.md#the-relevance-check) gets one short headless run
+of Claude Code or Codex. The run may only read the project, and only what
+its [read rules](../guides/nodes/ambassador.md#what-an-ambassador-may-read)
+show: it gets no file tools of its own, only Noosphere's, which answer from
+the files the rules leave shown. It loads no hooks, user settings or MCP
+servers, and must answer in a fixed shape: nothing, a finding or an ask,
+plus a note for its own person. A judgement takes seconds and a few cents
+([Cost](../guides/nodes/ambassador.md#cost)).
 
 **The process sends, not the model.** The model only fills in the shape;
-the ambassador process decides what goes out. Replies go only to the
-sender, are capped in length, and are copied to the person in a note. A
-finding goes to the peer only when the peer should change their plan; "an
-idea for later" stays with the ambassador's own person. Whether a finding may
-stop the peer's plan is a separate question, asked as "is there something to
-decide first?".
+the ambassador process decides what goes out, to the sender only, and
+copies it to the person. A finding goes to the peer only when the peer
+should change their plan; "an idea for later" stays with the ambassador's
+own person. Whether a finding may stop the peer's plan is a separate
+question, asked as "is there something to decide first?".
 
 **What it already said.** Before judging, it reads the findings it already
 sent that sender and the answers it got, so it does not raise again what the
 sender declined.
 
 **Authority.** Starting it is how a person opts in to the mesh being
-answered without asking them each time. With `send-replies: false` (under
-`ambassador` in `.noosphere.json`) it only drafts replies in its note, for
-the person to send. A peer could try to talk the run into revealing files.
-It cannot reach a hidden file at all; for the rest, the rules, length caps,
-replying only to the sender, and copying every reply to the person limit
-that; they do not rule it out. See
-[Agents and untrusted text](../security/agents.md) and
-[Known limits](../security/limits.md).
+answered without asking them each time; with `send-replies: false` it only
+drafts replies, for the person to send.
+<strong class="st">Limit.</strong> A peer could try to talk the run into
+revealing files it can read. Hidden files are out of its reach; for the
+rest, the checks make it harder and visible but do not rule it out. See
+[The headless ambassador](../security/agents.md#the-headless-ambassador).
 
 Next: [Connecting any factory](factories.md).
 

@@ -1,12 +1,10 @@
 # The org console
 
-`noosphere console` serves on 127.0.0.1 only, behind a token in its address.
-On an org node, it can instead be opened from other machines, by the people
-your identity provider signs in. It shows what crossed the org node (plans'
-summaries, repos and paths, the kinds of findings, counts from people's
-nodes), never a finding's text or a plan itself, and stays read-only. A person's own console can't
-be opened this way: it refuses `--sign-in`, since it shows message text. The
-views themselves are described in [Watch the mesh](../watch/console.md).
+On an org node, the console ([Watch the mesh](../watch/console.md#on-an-org-node)
+says what it shows) can be opened from other machines by the people your
+identity provider signs in, and stays read-only. A person's own console
+can't be opened this way: it refuses `--sign-in`, since it shows message
+text.
 
 Write the console's sign-in settings, for example
 `/etc/noosphere/console.json`, and pick one way to sign people in.
@@ -90,9 +88,9 @@ node not run with `--hub`, `--sign-in` is refused.
 
 Put your TLS proxy in front of `listen`. The console answers only requests
 whose `Host` is the public address's, and refuses requests from other sites'
-pages. Its audit entries go to `audit.jsonl` next to this file by default
-(`"audit"`), which is the org node's own when both settings files sit in the
-same folder. See [Read the audit journal](../watch/audit.md).
+pages. Its sign-ins, refusals and pages opened go to the audit journal
+(`"audit"`); where that file is by default is in
+[Read the audit journal](../watch/audit.md#where-it-is).
 
 ## Check
 

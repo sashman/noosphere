@@ -20,7 +20,7 @@ You should see:
 Downloading noosphere-x86_64-unknown-linux-musl.tar.gz (latest)
 Checksum OK
 Build provenance OK (built by sashman/noosphere's release workflow)
-Installed noosphere 0.4.0 to /home/alice/.local/bin
+Installed noosphere 0.6.0 to /home/alice/.local/bin
 Setup scripts: /home/alice/.local/share/noosphere/integrations
 ```
 
@@ -55,14 +55,14 @@ For example, a pinned version into `/usr/local/bin`, insisting on provenance:
 
 ```sh
 curl -fsSL https://github.com/sashman/noosphere/releases/latest/download/install.sh \
-  | sh -s -- --version 0.4.0 --bin-dir /usr/local/bin --attestation require
+  | sh -s -- --version 0.6.0 --bin-dir /usr/local/bin --attestation require
 ```
 
 ## Check it worked
 
 ```sh
 noosphere --version
-# noosphere 0.4.0
+# noosphere 0.6.0
 noosphere-mcp --help
 ```
 

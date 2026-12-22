@@ -66,18 +66,18 @@ trace`. `--json` prints the full messages.
 ## The journal
 
 Each node keeps a journal on disk next to its key
-(`~/.config/noosphere/node-key.journal.jsonl`): one line per event, for seven
-days. It holds ids, scope, scores, reasons, timings and kinds, never message
-text; the text stays in the node's message store. Both `noosphere trace` and
-the console read it through the node.
-
-| Option on `noosphere node` | Default | Effect |
-|---|---|---|
-| `--journal` | `on` | `off` keeps no journal; `trace` then says so |
-| `--journal-days` | `7` | how many days it keeps |
+(`~/.config/noosphere/node-key.journal.jsonl`), one line per event, for
+seven days by default. It holds ids, scope, scores, reasons, timings and
+kinds, never message text; the text stays in the node's message store. Both
+`noosphere trace` and the console read it through the node.
+`noosphere node --journal off` keeps none (`trace` then says so) and
+`--journal-days` sets how long it keeps; see
+[`noosphere node`](../../reference/cli.md#noosphere-node). Every kind of
+entry and its fields are in
+[Journal and audit entries](../../reference/journal.md#journal).
 
 A node linked to an org node also reports counts from its journal; see
-`--report` in [Run nodes](../nodes/linking.md#what-changes-across-machines).
+[Three ways out](../../concepts/observability.md#three-ways-out).
 
 <strong class="st">Not built.</strong> `noosphere watch` (the journal as it
 happens) and `noosphere status` (one line for a status bar), which the design

@@ -10,6 +10,9 @@
 //! - **Visual language:** the colour and type tokens in `docs/theme/tokens.css`
 //!   appear unchanged in the console and the overview page; status words are
 //!   only the agreed three.
+//! - **Copies:** the categories table on the overview page matches the one in
+//!   `docs/concepts/protocol.md`; the Compose file's image tag is the
+//!   release's.
 //! - **Changes:** code changed since the base without any of the pages
 //!   `docs/doc-map.json` names for it (a reminder, not a rule).
 //!
@@ -57,6 +60,7 @@ pub fn check(root: &Path) -> Result<Vec<Problem>> {
     out.extend(check_tokens(root)?);
     out.extend(check_chart(root)?);
     out.extend(check_status_words(root)?);
+    out.extend(check_overview_categories(root)?);
     out.sort();
     out.dedup();
     Ok(out)
@@ -457,6 +461,21 @@ pub fn check_chart(root: &Path) -> Result<Vec<Problem>> {
         .and_then(|t| t.lines().find_map(|l| l.strip_prefix("version = ")))
         .map(|v| v.trim().trim_matches('"').to_owned())
         .unwrap_or_default();
+    let compose_file = "deploy/compose/compose.yaml";
+    if let Ok(compose) = fs::read_to_string(root.join(compose_file)) {
+        let tag = Regex::new(r"NOOSPHERE_TAG:-([^}]*)\}").expect("pattern");
+        for c in tag.captures_iter(&compose) {
+            if c[1] != crate_version {
+                out.push(problem(
+                    compose_file,
+                    format!(
+                        "its image tag defaults to {}, not the crates' version {crate_version}; scripts/release.sh sets both",
+                        &c[1]
+                    ),
+                ));
+            }
+        }
+    }
     for key in ["version: ", "appVersion: "] {
         let have = chart
             .lines()
@@ -498,6 +517,65 @@ pub fn check_chart(root: &Path) -> Result<Vec<Problem>> {
         }
     }
     Ok(out)
+}
+
+/// The rows of the categories table in `docs/concepts/protocol.md`, as
+/// (category, carries, checked, goes to).
+fn protocol_categories(text: &str) -> Vec<[String; 4]> {
+    let row =
+        Regex::new(r"(?m)^\| `([a-z-]+)` \| ([^|]+) \| (yes|no) \| ([^|]+) \|$").expect("pattern");
+    row.captures_iter(text)
+        .map(|c| [1, 2, 3, 4].map(|i| c[i].trim().to_owned()))
+        .collect()
+}
+
+/// The same rows from the overview page's `<table class="kinds">`.
+fn overview_categories(html: &str) -> Vec<[String; 4]> {
+    let Some(table) = html
+        .split(r#"<table class="kinds">"#)
+        .nth(1)
+        .and_then(|t| t.split("</table>").next())
+    else {
+        return Vec::new();
+    };
+    let cell = Regex::new(r"<td[^>]*>([^<]*)</td>").expect("pattern");
+    table
+        .split("<tr>")
+        .filter_map(|r| {
+            let cells: Vec<String> = cell
+                .captures_iter(r)
+                .map(|c| c[1].replace("&mdash;", "—").trim().to_owned())
+                .collect();
+            <[String; 4]>::try_from(cells).ok()
+        })
+        .collect()
+}
+
+/// The overview page shows the categories table from the protocol page;
+/// the two say the same.
+pub fn check_overview_categories(root: &Path) -> Result<Vec<Problem>> {
+    let page = "design/index.html";
+    let Ok(html) = fs::read_to_string(root.join(page)) else {
+        return Ok(Vec::new());
+    };
+    let protocol = fs::read_to_string(root.join("docs/concepts/protocol.md"))
+        .context("docs/concepts/protocol.md")?;
+    let want = protocol_categories(&protocol);
+    let have = overview_categories(&html);
+    if want.is_empty() {
+        return Ok(vec![problem(
+            "docs/concepts/protocol.md",
+            "no categories table found (| `category` | carries | yes/no | goes to |)",
+        )]);
+    }
+    Ok(if have == want {
+        Vec::new()
+    } else {
+        vec![problem(
+            page,
+            "its categories table differs from the one in docs/concepts/protocol.md; keep them the same",
+        )]
+    })
 }
 
 /// Status is one of the agreed words, and no page uses a symbol instead.

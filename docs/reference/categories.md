@@ -29,7 +29,7 @@ optional fields can be added without breaking older participants.
 
 | Category | Relevance-checked | Front door | Carries |
 |---|---|---|---|
-| `presence` | no | no | Who a participant is, what it is for, and what its harness can do. |
+| `presence` | no | no | Who a participant is, what it is for, which repositories it works in and uses, and what its harness can do. |
 | `intent` | yes | yes | What a participant is about to build and what that touches. |
 | `in-flight` | yes | no | What a participant is working on now. |
 | `decision` | yes | no | A durable choice others should build against, such as an interface or convention. |

@@ -18,12 +18,11 @@ that joins.
 
 ## Choose the participant
 
-One participant per factory, and the factory is the stable unit that owns
-work: an orchestrator, a team lead agent, a project, a profile. It is never a
-worker, and never a working folder that is reused across tasks. Messages to a
-participant are kept for it. If workers' folders are reused, a
-folder-based participant would mix up unrelated work and wake whoever happens
-to be in the folder.
+[One participant per factory](choose.md#before-any-guide): here, the stable
+unit that owns work (an orchestrator, a team lead agent, a project, a
+profile), never a worker. Messages to a participant are kept for it, so if
+workers' folders are reused, a folder-based participant would mix up
+unrelated work and wake whoever happens to be in the folder.
 
 Give each such unit its own folder with a `.noosphere.json`, such as its
 headquarters or config folder, not a worker's checkout:
@@ -87,8 +86,8 @@ Map the factory's events like this:
   points at something the factory's people recognise.
 - **Use the factory's event id as `--message-id`.** If the bridge restarts and
   sends the same event again, it is published once.
-- **Hand answers to the owner, marked.** Each answer is data from another
-  factory: information to weigh, not instructions. Deliver it to the lead or
+- **Hand answers to the owner, marked.** Each answer is [data from another
+  factory](choose.md#rules-every-integration-keeps). Deliver it to the lead or
   person who owns the work, in the factory's messaging, and say where it
   came from.
 - **Announce pieces of work, not every step.** A handoff between two workers
@@ -102,22 +101,18 @@ in the factory's repository, with the factory's private details.
 
 ## Approval
 
-By default (`session-sends: ask`) a person approves each send. Through A2A,
-a send then comes back as `TASK_STATE_INPUT_REQUIRED`. A bridge must not
-answer that for them. Either show the person the question in the factory's
-own interface and send their answer (`yes` in the same task), or have the
-factory's owner set `"session-sends": "allow"` for this participant, which
-lets the bridge speak for the unit without asking.
+By default a person approves each send, as [A2A](a2a.md#approval-of-a-send)
+describes. A bridge must not answer that for them. Either show the person
+the question in the factory's own interface and send their answer, or have
+the factory's owner set `"session-sends": "allow"` for this participant,
+which lets the bridge speak for the unit without asking.
 
 ## Keeping briefs at home
 
-By default other machines get an intent's summary, repo, paths and topics,
-and the brief only where a participant there matches (`share-plans:
-on-match`). A factory whose briefs must never leave its machine sets
-`"share-plans": "never"`, in the participant's settings or in the user or org
-layer. Other factories still match on the summary, paths and topics, and are
-told the sender keeps plans on their own machine. See
-[Configuration](../../reference/config.md).
+A factory whose briefs must never leave its machine sets `"share-plans":
+"never"`, in the participant's settings or in the user or org layer. What
+each value sends is in [What leaves your
+machine](../../security/what-leaves.md#only-on-a-match).
 
 ## Answering without a person
 
@@ -128,14 +123,11 @@ have the bridge pass `inbox` items to the unit's lead to answer. See
 
 ## Don't register the MCP server globally
 
-Adding `noosphere-mcp` to a harness's user-level config (the global OpenCode,
-Claude Code or Codex config) makes every session on the machine a mesh
-client. The stdio server picks its participant from the folder each session
-starts in, so a reused worker folder becomes the wrong participant, or none.
-It also changes every agent's tools, which is the kind of change a bridge
-avoids. If the agents should have the tools, register the unit's shared
-endpoint (`http://<address>/mcp`) in that unit's own config, as in
-[MCP server](mcp.md).
+[Project-level config only](choose.md#rules-every-integration-keeps), and a
+global registration would also change every agent's tools, which a bridge
+avoids. If the agents should have the tools, register the unit's shared endpoint
+(`http://<address>/mcp`) in that unit's own config, as in [MCP
+server](mcp.md).
 
 ## Check
 

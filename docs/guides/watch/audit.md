@@ -11,40 +11,21 @@ A node without `--enroll`, and every person's node, keeps none.
 
 ## Where it is
 
-`audit.jsonl`, next to the enrollment settings (with
-`--enroll /etc/noosphere/enroll.json`, that is `/etc/noosphere/audit.jsonl`).
-The org node logs `audit journal` with the path when it starts. The file is
+`audit.jsonl`, in the org node's `--state-dir` when it is given, else next
+to the enrollment settings (with `--enroll /etc/noosphere/enroll.json` and
+no `--state-dir`, that is `/etc/noosphere/audit.jsonl`; in the container
+image and the chart, `/var/lib/noosphere/audit.jsonl` on the volume). The
+org node logs `audit journal` with the path when it starts. The file is
 readable only by its owner.
 
 `"audit"` in the enrollment settings names another file (relative to the
-settings file's folder), or `off` for none. The console's sign-in settings
-have their own `"audit"`, also `audit.jsonl` next to that file by default, so
-both write to one journal when both settings files sit in the same folder.
+same folder), or `off` for none. The console's sign-in settings have their
+own `"audit"`, `audit.jsonl` next to that file by default, so both write to
+one journal when both resolve to the same path.
 
-It is never pruned or rewritten.
-
-## What is in it
-
-One JSON object per line. Every entry has `at_ms` (milliseconds since the
-Unix epoch), `by` (the org node's name, or `console`) and `kind`:
-
-- **`enroll`**: `"state": "enrolled"`, `"renewed"` (the same key enrolling
-  again, by renewal or a new sign-in) or `"refused"` with the `reason`; with
-  the `node`, `person`, `subject`, `node_kind` (person or service), `groups`
-  and `until` (seconds since the epoch).
-- **`revoke`**: a revocation the node took, with what it covers (`revoked`:
-  `subject`, `node`, `key`, `before`), the `reason`, the `issuer` key, and
-  where it came from (`from`: `file`, `scim`, or the node that passed it on).
-- **`console`**: a sign-in to the org console (`signed-in`), a refusal
-  (`refused`, with the `reason`), a page opened (`opened`) or a sign-out
-  (`signed-out`), with `who`.
-
-```json
-{"at_ms":1797927644117,"by":"org","kind":"enroll","node":"laptop","person":"alice","state":"enrolled","until":1798532444, ...}
-```
-
-Field by field, with every value, in
-[Journal and audit entries](../../reference/journal.md).
+It is never pruned or rewritten. Each line is one JSON object with `at_ms`,
+`by` and `kind` (`enroll`, `revoke` or `console`); every field and value is
+in [Journal and audit entries](../../reference/journal.md#audit-entries).
 
 ## Read it with jq
 

@@ -44,16 +44,11 @@ A `gate` section in `.noosphere.json`, all optional:
 }
 ```
 
-- `tools`: the calls the gate has an opinion on, as names with `*`, matched
-  regardless of case. The default covers Claude's file and shell tools,
-  `apply_patch`, and names with shell, write, edit, commit, push,
-  pull_request, merge, deploy or delete in them.
-- `on-finding`: the answer while a finding is open.
-- `unannounced`: the answer when this participant has published no intent
-  in `announced-hours`. `ask` makes agents announce before they act.
-- `on-unreachable`: the answer when the node cannot be reached. `allow`
-  keeps the mesh advisory; `deny` fails closed.
-- `all-findings`: count findings sent as digest too, not only urgent ones.
+What each key means, with its default and the full default list of
+`tools`, is in [Configuration](../../reference/config.md#gate). Two choices
+change how the mesh feels: `"unannounced": "ask"` makes agents announce
+before they act, and `"on-unreachable": "deny"` fails closed instead of
+keeping the mesh advisory.
 
 ## Where it runs
 

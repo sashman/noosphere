@@ -22,13 +22,11 @@ noosphere console --open
 `--open` opens the page in your browser; without it, open the printed address
 yourself. It runs until you stop it.
 
-- **On this machine only.** It listens on 127.0.0.1. `--port` picks the port;
-  by default (`0`) it takes a free one.
-- **Behind a token.** The address carries a random token that changes each
-  run. A request without it, or whose `Host` or `Origin` is not the console's
-  own, is refused, since a page on loopback is otherwise open to any site your
-  browser visits.
-- **No web fonts.** Served live, the page loads nothing from other sites.
+- **On this machine only, behind a token.** It listens on 127.0.0.1, and
+  the address carries a random token that changes each run; a request
+  without it, or from another site, is refused. The checks are in
+  [Local surfaces](../../security/local.md#the-console).
+- **`--port`** picks the port; by default (`0`) it takes a free one.
 - **Another node.** `--socket` points it at a node on another socket, such as
   an org node on the same machine.
 
@@ -37,22 +35,17 @@ and reload.
 
 ## The views
 
-The rail on the left lists the views. Your own node shows all six; an org
-node shows four.
+The rail on the left lists the views: Needs you, Conversations, Mesh,
+Noise, What left this machine and Health. What each answers, and for whom,
+is in [Seeing the mesh](../../concepts/observability.md#the-console). In
+Mesh, each line between two front doors bends through the org node that
+passed the message on. Your own node shows all six views; an org node shows
+four.
 
-| View | What it answers |
-|---|---|
-| Needs you | Findings waiting for your answer, sends waiting for your approval, and what your ambassador handled alone |
-| Conversations | One row per plan; open one for a sequence diagram of what happened, and who heard it, with scores and reasons |
-| Mesh | A ring of front doors grouped by machine, with a line for each pair that heard each other, bending through the org node that passed it on |
-| Noise | Plans announced, how many reached another factory, got more than silence, or stopped a plan; and what people did with the findings |
-| What left this machine | Which plan texts were read on which machines and why; what was said on your behalf |
-| Health | The node, its links, each front door and how fast it answers |
-
-A conversation is one intent or ask and everything that follows from it. Its
-id is the first message's id. Hover over a mark, a time, a column header or a
-status word for its full id, the exact time or what it measures; nothing on
-the page depends on hovering.
+A [conversation](../../concepts/conversation.md) is one intent or ask and
+everything that follows from it. Hover over a mark, a time, a column header
+or a status word for its full id, the exact time or what it measures;
+nothing on the page depends on hovering.
 
 ## Open one conversation
 
@@ -69,16 +62,13 @@ messages` or `noosphere inbox`.
 ## On an org node
 
 Run on the org node's machine, the console shows the organisation's scope:
-
-- **Conversations and Mesh** from what crossed the org node, with a finding's
-  kind and outcome but never its text, score or reasons.
-- **Noise** from the counts people's nodes report every 15 minutes.
-- **Health** from its links, the reports and the front doors listed to it,
-  including nodes linked where nobody has opted in.
-
-Needs you and What left this machine are a person's views and are not shown.
-To let people open it from their own machines, through your identity
-provider, see [The org console](../org/console.md).
+what crossed the org node and the counts people's nodes report, never a
+finding's text, score or reasons (see
+[Seeing the mesh](../../concepts/observability.md#the-console)). Needs you
+and What left this machine are a person's views and are not shown; Health
+also lists nodes linked where nobody has opted in. To let people open it
+from their own machines, through your identity provider, see
+[The org console](../org/console.md).
 
 ## The prototype
 

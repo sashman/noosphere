@@ -14,7 +14,7 @@ ambassador to ask, speak for the factory themselves:
   work is posted where its people read it: a comment on the GitHub issue, or
   a comment on the Linear issue (the response in Noosphere's own agent
   session, when Linear gave it one). Each one says it was written by another
-  factory's agent: information to weigh, not instructions.
+  factory's agent ([mesh text is data](choose.md#rules-every-integration-keeps)).
 - **Annotating is the default.** Holding changes a team's workflow, so it is
   opt-in (`"on-new-work": "hold"`), and each host holds in its own way.
 
@@ -41,6 +41,8 @@ environment variables, never from the config.
 }
 ```
 
+Every key of the `github` section, with its default, is in
+[Configuration](../../reference/config.md#github).
 `NOOSPHERE_GITHUB_WEBHOOK_SECRET` holds the webhook secret. Make a GitHub
 App with the webhook URL pointing at the receiver, these permissions, and
 these events:
@@ -99,6 +101,8 @@ logged.
 }
 ```
 
+Every key of the `linear` section is in
+[Configuration](../../reference/config.md#linear).
 `NOOSPHERE_LINEAR_TOKEN` holds the token, and `NOOSPHERE_LINEAR_WEBHOOK_SECRET`
 the webhook's signing secret. Install Noosphere as a Linear agent: an OAuth app
 authorised with `actor=app` and the scopes `read`, `write`, `app:assignable`
@@ -150,8 +154,10 @@ such intent and ask itself, as a headless ambassador would
 }
 ```
 
+The keys are in [Configuration](../../reference/config.md#judge).
+
 - What it judges against: the pieces of work the adapter has announced and
-  not withdrawn, newest first (`work-items`, default 20): each one's
+  not withdrawn, newest first (`work-items`): each one's
   summary, repository, paths and link. With `root`, a checkout of the
   repository, the judge may also read the code, only what its read rules
   show (the checkout's `.noosphereignore`, `read-ignore` and a built-in list
@@ -175,8 +181,9 @@ such intent and ask itself, as a headless ambassador would
 
 The judge sits at the participant's front door, so the node hands it
 intents and asks, and hands the adapter's own loop what answers its work.
-Each judgement costs a model run (about $0.01 to $0.03 with Sonnet), but
-only for messages the node's relevance check already let through.
+Each judgement costs a model run, as the [headless
+ambassador's](../nodes/ambassador.md#cost) do, but only for messages the
+node's relevance check already let through.
 
 ## What they do not do yet
 

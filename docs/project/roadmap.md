@@ -1,11 +1,13 @@
 # Not built yet and open questions
 
-This page lists what is designed but not built, what is built but not yet
-tried against the real service, and the questions still open. It follows
-[DESIGN.md](https://github.com/sashman/noosphere/blob/main/DESIGN.md)
-("Not built yet", "Open questions") and
-[TODO.md](https://github.com/sashman/noosphere/blob/main/TODO.md), which
-says what each item needs.
+This page is the one list of what is designed but not built, what is
+built but not yet tried against the real service, and the questions still
+open. [DESIGN.md](https://github.com/sashman/noosphere/blob/main/DESIGN.md)
+points here for both, and
+[TODO.md](https://github.com/sashman/noosphere/blob/main/TODO.md) says what
+each item needs. Where a gap is also how the shipped code behaves today, it
+is explained on its own page and listed in
+[Known limits](../security/limits.md); this page lists the fix.
 
 Each item starts with a status word. <strong class="st">Not built.</strong>
 means it does not exist yet. <strong class="st">Check.</strong> means it is
@@ -113,7 +115,10 @@ with a known gap.
 - <strong class="st">Not built.</strong> Adapters for vendor session APIs
   still in preview (Cursor Cloud Agents, Jules, GitHub agent tasks,
   Factory sessions). Each is built when its API is generally available.
-- <strong class="st">Check.</strong> A cluster on Kubernetes.
+- <strong class="st">Check.</strong> An integration (the MCP server, the
+  A2A endpoint, an adapter) running beside a node in a Kubernetes pod,
+  sharing its socket's folder. The Helm chart and Docker Compose setups
+  themselves are smoke-tested in CI.
 
 ### Installing and upgrading
 

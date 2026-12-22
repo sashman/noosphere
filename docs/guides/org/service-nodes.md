@@ -73,10 +73,8 @@ a `jwks-uri`. A hosted integration must share the node's socket folder; see
 
 ## Renewal
 
-The node renews its certificate two thirds of the way through its life, the
-way it enrolled: a node enrolled with `--token-file` reads the file again (a
-projected Kubernetes token is kept fresh by the cluster), and a GitHub Actions
-node asks the job for a new token. See [Renewal](sign-in.md#renewal).
+A service node renews its certificate by itself, from its platform's token,
+as [Renewal](sign-in.md#renewal) describes.
 
 ## Cutting a team off
 

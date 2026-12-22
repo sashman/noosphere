@@ -35,21 +35,17 @@ Under `ambassador` in `.noosphere.json`. All are optional:
 }
 ```
 
-| Key | Default | Meaning |
-|---|---|---|
-| `engine` | `claude` | `claude` (`claude -p`) or `codex` (`codex exec`). |
-| `command` | the engine's | The executable to run. |
-| `model` | `sonnet` for `claude`; Codex's own default for `codex` | The model for each judgement. |
-| `timeout-secs` | 60 | Longest one judgement may take. |
-| `max-concurrent` | 2 | Judgements running at once. |
-| `send-replies` | `true` | When `false`, replies are only drafted in the note for a person to send. |
-| `instructions` | none | Extra guidance from the factory's people. |
+`engine` is `claude` (`claude -p`) or `codex` (`codex exec`), and `command`
+names another executable for it. `send-replies: false` only drafts replies
+in the note, for a person to send; `instructions` is extra guidance from
+the factory's people. Every key, its type and default is in
+[Configuration](../../reference/config.md#ambassador).
 
-## What a judgement may do
-
-- read the project, only what its read rules show (no edits, no commands);
-- load no user settings, hooks or MCP servers;
-- answer in a fixed shape: nothing, a finding or an ask, plus a note.
+A judgement may only read the project, and only what its read rules show
+(below): no edits, no commands, no user settings, hooks or MCP servers. It
+answers in a fixed shape: nothing, a finding or an ask, plus a note for the
+factory's people. How each engine is locked down is in
+[The headless ambassador](../../security/agents.md#the-headless-ambassador).
 
 ## What an ambassador may read
 
@@ -149,9 +145,14 @@ keep a purpose: it has no project folder to read.
 
 ## Cost
 
-Measured on the demo: about 7 to 8 seconds and 3 to 4 US cents per message
-with Sonnet, about 0.2 cents with Haiku. The free relevance check runs first,
-so only messages that matched this factory are judged.
+Measured with Sonnet, the default model: about 7 to 8 seconds and 3 to 4 US
+cents for a message it answers (field tests saw up to about 10 seconds and
+4 cents), and about 0.2 cents with Haiku. A hosted factory's judge, which
+works the same way, took 4.6 seconds and 3.3 cents to answer with a
+finding, and 2.5 seconds and under 1 cent when it had nothing to say. The
+free relevance check runs first, so only messages that matched this factory
+are judged; each judgement's time and cost are in the journal (`judged`)
+and in `noosphere trace`.
 
 ## Hosted factories
 

@@ -79,8 +79,16 @@ fn command(out: &mut String, cmd: &clap::Command, path: &[String], top: bool) {
     }
 }
 
+/// clap's own `--help` and `--version`, not a command's option that happens
+/// to be called `version` (`noosphere upgrade --version`).
 fn is_builtin(a: &clap::Arg) -> bool {
-    matches!(a.get_id().as_str(), "help" | "version")
+    matches!(
+        a.get_action(),
+        clap::ArgAction::Help
+            | clap::ArgAction::HelpShort
+            | clap::ArgAction::HelpLong
+            | clap::ArgAction::Version
+    )
 }
 
 fn arg_line(out: &mut String, a: &clap::Arg) {

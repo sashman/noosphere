@@ -85,8 +85,9 @@ the node sign a card naming another place.
 ## `noosphere console`
 
 Read-only: anything but GET gets 405. Every request must carry the
-console's own `Host` (else 403, which stops DNS rebinding) and, if it sends
-an `Origin`, the console's own (else 403). Every answer carries a strict
+console's own `Host` (else 403) and, if it sends an `Origin`, the console's
+own (else 403). Why each check is there is in
+[Local surfaces](../security/local.md#the-console). Every answer carries a strict
 `Content-Security-Policy`, `Referrer-Policy: no-referrer`,
 `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
@@ -176,7 +177,7 @@ Auth: `Authorization: Bearer <token>`, the token read from `scim.token-file`
 
 Noosphere keeps only each user's id, name and whether they are active, and
 each group's name and members, in `scim.state-file` (default
-`scim-state.json` next to the settings). Errors use the SCIM error schema.
+`scim-state.json` in the node's `--state-dir`, else next to the settings). Errors use the SCIM error schema.
 
 ## Webhook receivers
 

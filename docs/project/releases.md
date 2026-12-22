@@ -47,58 +47,20 @@ See [Run the org node on Kubernetes](../guides/org/kubernetes.md) and
 A tag with a hyphen, such as `v0.3.0-rc.1`, makes a pre-release.
 `install.sh` skips pre-releases unless you ask for one by version.
 
-Releases from 0.2 on speak the same protocol and link to each other, so nodes
-need not move together; one release everywhere is still simplest.
+Releases from 0.2 on link to each other, so nodes need not move together
+([Which versions link](../guides/nodes/upgrade.md#which-versions-link)).
 
 <strong class="st">Limit.</strong> The macOS binaries are not signed or
 notarised, and have been run on macOS no further than `--version`.
 
-## Installing with `install.sh`
+## Installing and upgrading
 
-```sh
-curl -fsSL https://github.com/sashman/noosphere/releases/latest/download/install.sh | sh
-```
-
-It picks the archive for your machine, checks it against `SHA256SUMS`,
-checks its attestation with `gh attestation verify` when `gh` is signed in,
-and installs. It writes nothing outside its two folders. Every option also
-has an environment variable:
-
-| Option | Variable | Default |
-|---|---|---|
-| `--version V` | `NOOSPHERE_VERSION` | the latest release |
-| `--bin-dir DIR` | `NOOSPHERE_BIN_DIR` | `~/.local/bin` |
-| `--share-dir DIR` | `NOOSPHERE_SHARE_DIR` | `$XDG_DATA_HOME/noosphere` (`~/.local/share/noosphere`) |
-| `--attestation MODE` | `NOOSPHERE_ATTESTATION` | `auto`; also `require` or `skip` |
-| `--from URL` | `NOOSPHERE_RELEASES_URL` | the GitHub releases page |
-
-See [Install](../start/install.md) for the walk-through.
-
-## Upgrading with `noosphere upgrade`
-
+`install.sh` picks the archive for your machine, checks it against
+`SHA256SUMS` and, when `gh` is signed in, its attestation, and installs it:
+see [Install](../start/install.md), which lists its options.
 `noosphere upgrade` installs a release over the running program with the
-same checks as `install.sh`, then moves the node to it:
-
-1. It finds the release: the latest, or `--version`.
-2. It downloads the archive for this machine and `SHA256SUMS`, and checks
-   the archive. The checksum is always checked; the attestation as
-   `--attestation` says (`auto`, `require` or `skip`).
-3. It puts `noosphere` and `noosphere-mcp` next to the running program,
-   each copied beside the old file and renamed into place, so a running
-   process keeps its old file. The setup scripts go to the share folder.
-4. It asks the node to restart. The node closes its links and starts again
-   from the new file in the same process (`exec`): same process id,
-   arguments and state on disk. `--restart none` leaves running processes
-   alone.
-5. It names the other Noosphere processes still running the old file, for
-   you to restart.
-
-`noosphere upgrade --check` only says which release is installed, which is
-the latest, and which the node runs. See [Upgrade](../guides/nodes/upgrade.md).
-
-<strong class="st">Limit.</strong> Naming processes still on the old file
-works on Linux only, where a replaced file shows as deleted. Consoles and
-adapters are not restarted for you.
+same checks and restarts the node on it: see
+[Upgrade](../guides/nodes/upgrade.md).
 
 ## Making a release
 

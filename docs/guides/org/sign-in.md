@@ -1,36 +1,20 @@
 # Sign-in and enrollment
 
-By default, every node lists every trusted node's key in a trust list
-([Run nodes](../nodes/linking.md)). In an organisation with an identity provider
-(Okta, Entra ID, Google, Keycloak, Dex or any OIDC provider), nodes can instead
-be trusted because of who signed in:
+In an organisation with an identity provider (Okta, Entra ID, Google,
+Keycloak, Dex or any OIDC provider), nodes can be trusted because of who
+signed in, instead of through a trust list: a person runs `noosphere enroll`,
+and the org node signs a certificate for their node's key. How certificates,
+renewal and revocation work is in
+[Trust and identity](../../concepts/identity.md#sign-in).
 
-- The organisation has one **signing key**. Every node is given its public
-  half once, in its `org-ca` file.
-- A person runs `noosphere enroll` and signs in with the provider. If they are
-  in the right group, the org node signs a **certificate** for their node's key:
-  "node `laptop` is alice's, until next week".
-- Nodes run with `--trust-source idp`. They trust any node holding a valid
-  certificate and pass certificates on to each other, so nobody edits a list.
-- A running node renews its certificate (7 days by default) two thirds of the
-  way through its life. If it cannot renew, the certificate expires: that
-  node's links close everywhere within seconds, and it must enroll again.
-- When someone leaves, the provider tells the org node over SCIM, or an admin
-  runs `noosphere cert revoke`. Their nodes are cut off everywhere in seconds.
-
-Service nodes, such as a CI runner or a cloud agent, enroll with their
-platform's own token instead of a person's sign-in. A team owns each one:
-see [Service nodes](service-nodes.md).
-
-Noosphere keeps no accounts. The provider says who someone is, and the
-certificate ties that person to a key.
-
-The org node keeps an [audit journal](../watch/audit.md) of enrollments,
-renewals and revocations, and [its console](console.md) can be opened by the
-people your sign-in admits. For a whole rollout, see
-[Run it for an organisation](rollout.md). This page sets up the org node for
-sign-in and enrolls people; a person joining follows
-[Join your organisation's org node](../../start/join-org.md).
+This page sets up the org node for sign-in and enrolls people. A person
+joining follows [Join your organisation's org node](../../start/join-org.md);
+for the whole rollout, in order, see [Run it for an organisation](rollout.md).
+Nodes with no person behind them, such as a CI runner, enroll as
+[Service nodes](service-nodes.md); someone leaving is cut off as in
+[Revoke access](revoke.md). The org node keeps an
+[audit journal](../watch/audit.md), and [its console](console.md) can be
+opened by the people your sign-in admits.
 
 <strong class="st">Not built.</strong> Polling a provider that cannot push
 SCIM, and roles from groups. See [Not built yet and open questions](../../project/roadmap.md).

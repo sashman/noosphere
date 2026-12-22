@@ -31,8 +31,9 @@ Follow [Install](install.md), then check:
 noosphere --version
 ```
 
-Ask your admin which version the org node runs. Any version from 0.2 on can
-link, but you get the fewest surprises on the same one.
+Ask your admin which version the org node runs. Yours need not match
+([Which versions link](../guides/nodes/upgrade.md#which-versions-link)), but
+you get the fewest surprises on the same one.
 
 ## 2. Path A: sign in
 
@@ -91,10 +92,9 @@ The key pair is in `~/.config/noosphere/node-key`; only the public half is in
 the line. Send the line to your admin, who adds it to the org node's list.
 
 Save the trust list your admin sent you as `~/.config/noosphere/trusted-nodes`.
-It must hold every node's line, not only the org node's: each message is
-signed by the node it started on, and your node refuses one from a node it
-has no line for. Count the lines against what your admin says; a line lost
-in copying is a node you won't hear.
+It holds every node's line, not only the org node's
+([why](run-org-node.md#3-collect-the-trust-list)). Count the lines against
+what your admin says; a line lost in copying is a node you won't hear.
 
 Then run the node, linked to the org node:
 
@@ -140,8 +140,7 @@ systemctl --user enable --now noosphere-node
 journalctl --user -u noosphere-node -f      # its log
 ```
 
-`noosphere upgrade` restarts a node in place, with the same process id, so
-it works under systemd too.
+[`noosphere upgrade`](../guides/nodes/upgrade.md) works under systemd too.
 
 On macOS, write a launchd agent that runs the same command, with `KeepAlive`
 set. <strong class="st">Check.</strong> The node's socket is found through
@@ -163,7 +162,7 @@ links, and the org console lists it as linked with nobody taking part.
 
 ```sh
 noosphere ping
-# node is running at /run/user/1000/noosphere/node.sock (noosphere 0.4.0, protocol 1)
+# node is running at /run/user/1000/noosphere/node.sock (noosphere 0.6.0, protocol 1)
 noosphere participants
 ```
 

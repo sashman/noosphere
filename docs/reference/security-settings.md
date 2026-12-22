@@ -61,7 +61,7 @@ Every other key is in [Configuration](config.md) and every flag in
 | `--listen` | none: no listener | Node flag | [Between machines](../security/network.md#who-may-connect) |
 | `--key-file` | `~/.config/noosphere/node-key` | Node flag | [Keys and key custody](../security/keys.md) |
 | `--trust` | `~/.config/noosphere/trusted-nodes` | Node flag | [Identity and access](../security/identity.md#trust-list-or-sign-in) |
-| `--trust-source` | `file` | Node flag | [Identity and access](../security/identity.md#trust-list-or-sign-in) |
+| `--trust-source` | `file`: a trust list, so a small team sees no change | Node flag | [Identity and access](../security/identity.md#trust-list-or-sign-in) |
 | `--org-ca` | `~/.config/noosphere/org-ca` | Node flag | [Identity and access](../security/identity.md#certificates) |
 | `--cert` | `node-key.cert` next to the key | Node flag | [Identity and access](../security/identity.md#certificates) |
 | `--reload-trust-every` | `5` seconds | Node flag | [Between machines](../security/network.md#refused-keys) |
@@ -75,17 +75,21 @@ Every other key is in [Configuration](config.md) and every flag in
 |---|---|---|---|
 | `--enroll` | none | Node flag (org node) | [Identity and access](../security/identity.md#enrolling-a-persons-node) |
 | `required-group` | `noosphere-members` | Enrollment | [Identity and access](../security/identity.md#enrolling-a-persons-node) |
-| `person-hours` | `168` | Enrollment | [Identity and access](../security/identity.md#certificates) |
+| `person-hours` | `168` (7 days) | Enrollment | [Identity and access](../security/identity.md#certificates) |
 | `signing-key` or `signer` | one is required | Enrollment | [Keys and key custody](../security/keys.md#keeping-the-organisations-signing-key-safe) |
 | `services[].claims` | required, at least one | Enrollment | [Identity and access](../security/identity.md#service-nodes) |
 | `services[].audience` | `noosphere` | Enrollment | [Identity and access](../security/identity.md#service-nodes) |
 | `services[].node-prefix` | `""` | Enrollment | [Identity and access](../security/identity.md#service-nodes) |
 | `services[].hours` | `24` | Enrollment | [Identity and access](../security/identity.md#certificates) |
+| `noosphere cert issue --hours` | `168` for a person's node, `24` for a service node | CLI flag | [Certificate](formats.md#certificate) |
+| Longest certificate | 90 days, fixed; revocations older than that are let go | none | [Certificate](formats.md#certificate) |
+| Renewal | two thirds of the way through a certificate's life; `noosphere enroll --renew` at once | none | [Identity and access](../security/identity.md#certificates) |
 | `scim.token-file` | required with `scim`; at least 32 characters | Enrollment | [Keys and key custody](../security/keys.md) |
 | `audit` | `audit.jsonl` | Enrollment, Console sign-in | [Audit and compliance](../security/audit.md#the-audit-journal) |
 | `public-url` | required | Console sign-in | [Identity and access](../security/identity.md#the-org-console) |
 | `allow` | nobody | Console sign-in | [Identity and access](../security/identity.md#the-org-console) |
 | `session-hours` | `8` | Console sign-in | [Identity and access](../security/identity.md#the-org-console) |
+| `$NOOSPHERE_OIDC_CLIENT_SECRET` | none | environment of an enrolling node | [Keys and key custody](../security/keys.md) |
 | `oidc.client-secret-file`, `$NOOSPHERE_CONSOLE_CLIENT_SECRET` | none | Console sign-in, environment | [Keys and key custody](../security/keys.md) |
 | `proxy.header`, `proxy.issuer`, `proxy.audience` | required with `proxy` | Console sign-in | [Identity and access](../security/identity.md#the-org-console) |
 
@@ -99,11 +103,6 @@ Every other key is in [Configuration](config.md) and every flag in
 
 ## Secrets read from the environment
 
-| Variable | Read by | Explained in |
-|---|---|---|
-| `$NOOSPHERE_GITHUB_TOKEN`, `$NOOSPHERE_GITHUB_WEBHOOK_SECRET` | `noosphere github` | [Keys and key custody](../security/keys.md) |
-| `$NOOSPHERE_LINEAR_TOKEN`, `$NOOSPHERE_LINEAR_WEBHOOK_SECRET` | `noosphere linear` | [Keys and key custody](../security/keys.md) |
-| `$NOOSPHERE_DEVIN_TOKEN` | `noosphere devin` | [Keys and key custody](../security/keys.md) |
-
-Each adapter's section in `.noosphere.json` can name another variable; see
-[Configuration](config.md#noospherejson).
+Every secret Noosphere reads, from the environment or a file, with where it
+lives and how to replace it, is in
+[Keys and key custody](../security/keys.md#the-table).

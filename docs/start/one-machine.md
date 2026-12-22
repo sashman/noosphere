@@ -89,12 +89,9 @@ sh $S demo/alice    # prints: Set up /…/demo/alice
 sh $S demo/bob
 ```
 
-The script writes only inside the project folder: `.mcp.json`,
-`.claude/settings.json` (the hooks) and `.claude/skills/noosphere-ambassador/`.
-It refuses to overwrite a `.mcp.json` or `.claude/settings.json` that is
-already there; merge those by hand from the templates next to the script.
-For Codex or opencode, use `integrations/codex/…` or
-`integrations/opencode/…` instead; see [Coding sessions](../guides/connect/sessions.md).
+The script writes only inside the project folder and refuses to overwrite
+a file that is already there. What it writes, and the scripts for Codex and
+opencode, are in [Coding sessions](../guides/connect/sessions.md#steps).
 
 Start Claude Code in each folder, in two terminals:
 

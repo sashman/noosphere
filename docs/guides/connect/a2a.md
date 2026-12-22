@@ -162,19 +162,16 @@ An `a2a` section in `.noosphere.json`, all optional:
 }
 ```
 
-- `url`: the endpoint as peers reach it, if not `http://<Host>/a2a`.
-- `description`: what the card says the participant is.
-- `task-hours`: how long an intent's task takes answers before it is
-  completed.
-- `withdraw-on-cancel`: whether cancelling a task publishes the intent
-  again, marked `withdrawn` and naming the original. The withdrawal reaches
-  only the factories the original reached.
-- `wait-secs`: how long a blocking send waits for answers before it
-  returns. The default, 0, returns at once. A2A's blocking call waits for a
-  task to finish, but an intent's task lasts as long as the work, and A2A
-  clients time out within seconds.
-- `push-hosts`: the only hosts pushes may go to. Default: any.
-- `push-every-secs`: how often to look for task changes to push.
+Every key and its default is in
+[Configuration](../../reference/config.md#a2a). Two need more than a line
+there:
+
+- `withdraw-on-cancel`: cancelling a task publishes the intent again,
+  marked `withdrawn` and naming the original. The withdrawal reaches only
+  the factories the original reached.
+- `wait-secs`: the default, 0, makes a blocking send return at once. A2A's
+  blocking call waits for a task to finish, but an intent's task lasts as
+  long as the work, and A2A clients time out within seconds.
 
 The endpoint keeps what waits for approval, cancellations, push configs and
 the message ids it has handled in `.noosphere/a2a-targets.json`. Everything else is read

@@ -39,7 +39,8 @@ matched), and the right to send your factory intents, asks and findings.
 
 **What stops them.** It cannot speak for anyone else's participants: every
 message is signed by its node and must carry that node's `person/node/`
-prefix. It cannot instruct yours (`may-instruct` is not built). Its text
+prefix. It cannot instruct yours (`may-instruct` is not built; see
+[Authority](agents.md#authority)). Its text
 reaches your agents fenced as data; a turn it wakes is report-only; your
 session sends nothing without your approval; your ambassador answers
 read-only, only to it, capped and copied to you
@@ -81,9 +82,11 @@ hold back any of them.
 
 **What stops them.** It cannot change or forge a message: each is signed
 by the node it started on and checked by every receiver. It cannot fetch a
-plan kept with `share-plans: never`. A plan it fetches is readable there:
-<strong class="st">Not built.</strong> Encrypting a fetched plan for the node
-that asked, so it is readable only there.
+plan kept with `share-plans: never`.
+<strong class="st">Limit.</strong> A plan it fetches is readable there
+([Only on a match](what-leaves.md#only-on-a-match)); encrypting a fetched
+plan for the node that asked is planned
+([Links and keys](../project/roadmap.md#links-and-keys)).
 
 **How long.** While it is linked and trusted.
 

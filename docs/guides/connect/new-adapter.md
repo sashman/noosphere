@@ -112,10 +112,12 @@ from another factory.
 
 ## Rules
 
-- One participant per factory, through one front door.
-- Findings advise. Hold only with the factory's own block, and annotate by
-  default where the queue is shared with other teams.
-- Text from other factories stays fenced and marked as information wherever
-  the adapter posts it.
+An adapter keeps the [rules every integration
+keeps](choose.md#rules-every-integration-keeps), and [one participant per
+factory](choose.md#before-any-guide), through one front door. For an
+adapter that means holding only with the factory's own block, annotating by
+default where the queue is shared with other teams, and fencing text from
+other factories wherever it posts it. Besides those:
+
 - Raise each piece of work once; handoffs inside it are `Inside`, not new
   intents.

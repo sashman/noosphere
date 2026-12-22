@@ -1,16 +1,17 @@
 # Run the org node on Kubernetes
 
 The org node runs well on a cluster: one pod, one volume, one load balancer.
-This page installs it with the Helm chart, or without Helm from one file, and
-covers sign-in, the console, upgrades and what to check. It assumes you have
-read [Run an org node](../../start/run-org-node.md), which explains what an
-org node is and what the trust list holds.
+This page installs it with the Helm chart, or without Helm from one file. It
+covers only what is particular to Kubernetes; what an org node is, what its
+trust list holds and how people link to it are in
+[Run an org node](../../start/run-org-node.md). For one server without a
+cluster, see [Run the org node with Docker Compose](compose.md).
 
 What you get, with the chart's defaults:
 
 - a Deployment of one pod running the image `ghcr.io/sashman/noosphere`
-  (static binaries on distroless, as a non-root user, with a read-only root
-  filesystem);
+  ([what it is](../../project/releases.md#what-a-release-holds)), with a
+  read-only root filesystem;
 - a 1 GiB PersistentVolumeClaim, `noosphere-data`, for what the node keeps:
   the message store, journal, relay log, certificates and audit journal. It is
   kept when the release is uninstalled;
@@ -26,16 +27,17 @@ waits for the old one rather than run beside it.
 
 ## 1. Make the key and the trust list
 
-Make the org node's key on your machine, not in the cluster, so you have its
-line before installing:
+Make the org node's key on your machine, not in the cluster. That way you
+have its line for the trust list, and a copy of the key to keep, before
+anything is installed:
 
 ```sh
 noosphere identity --hub --name org --person platform --key-file ./org/node-key
 # 9mA0Fv2kQ+1nI1oQ7yJ0cX4kq0F0q0bV0e7mJbqk1jQ platform org org
 ```
 
-Put that line and every person's line in a file, `trusted-nodes`, as in
-[Collect the trust list](../../start/run-org-node.md#3-collect-the-trust-list).
+Put that line and every person's line in a file, `trusted-nodes`
+([Collect the trust list](../../start/run-org-node.md#3-collect-the-trust-list)).
 Then store the key as a Secret:
 
 ```sh
@@ -45,7 +47,8 @@ kubectl -n noosphere create secret generic noosphere-org-key --from-file=node-ke
 
 Keep `./org/node-key` somewhere safe, or delete it: the Secret is the copy the
 node uses. If you leave `key.existingSecret` empty, the node makes a key on its
-volume at first start instead; `kubectl exec` then prints its line (step 3).
+volume when it first starts instead; `kubectl exec` then prints its line
+(step 3), and the only copy of the key is on the volume.
 
 ## 2. Install
 
@@ -87,13 +90,13 @@ The ones most often changed:
 | `persistence.size`, `persistence.storageClass` | `1Gi`, the cluster's default | The claim the chart makes. |
 | `persistence.existingClaim` | none | A claim you made, such as one restored from a snapshot; the chart then makes none. |
 | `persistence.enabled` | `true` | `false` keeps the state in an `emptyDir`, gone with the pod. For trials only. |
-| `node.logFormat` | `json` | `text` for people reading `kubectl logs`. |
+| `node.logFormat` | `json` | `json` for a log collector, as a cluster usually has; `text` for people reading `kubectl logs`. |
 
-Links are encrypted TCP (Noise), authenticated by key, not HTTP: give them a
-load balancer, not an Ingress. Keep the port off the public internet where
-you can, with `loadBalancerSourceRanges`, a private load balancer (your
-platform's internal-load-balancer annotation in
-`links.service.annotations`) or a VPN.
+Links are encrypted TCP, not HTTP ([Pick an address](../../start/run-org-node.md#1-pick-an-address)):
+give them a load balancer, not an Ingress. Keep the port to your people's
+networks with `loadBalancerSourceRanges`, a private load balancer (your
+platform's internal-load-balancer annotation in `links.service.annotations`)
+or a VPN.
 
 ## 3. Check it
 
@@ -103,12 +106,8 @@ kubectl -n noosphere get service noosphere-links
 ```
 
 The first prints the line the node runs with; it should match the one you put
-in the trust list. Then on a person's machine:
-
-```sh
-noosphere node --name laptop --person alice --peer org.example.com:7477
-```
-
+in the trust list. Then link a person's node to `node.advertise`, as in
+[Link the first person](../../start/run-org-node.md#5-link-the-first-person),
 and back in the cluster:
 
 ```sh
@@ -127,17 +126,18 @@ Change the value and upgrade, or edit the ConfigMap:
 helm upgrade noosphere oci://ghcr.io/sashman/charts/noosphere -n noosphere --reuse-values --set-file trust=./trusted-nodes
 ```
 
-Kubernetes updates the mounted file within a minute or two, and the node reads
-it again every 5 seconds: no restart. A node whose line is gone has its links
-closed at once. Key changes the node takes from other nodes
+Kubernetes updates the mounted file within a minute or two; the node then
+takes it as on any server
+([Collect the trust list](../../start/run-org-node.md#3-collect-the-trust-list)),
+with no restart. Key changes the node takes from other nodes
 (`noosphere identity --rotate`) are kept on its volume, since the ConfigMap is
 read-only.
 
 ## 5. Sign-in, SCIM and the console
 
-For an organisation with an identity provider, first read
-[Sign-in and enrollment](sign-in.md); the chart takes the same settings.
-Make the organisation's signing key with `noosphere cert init`, and store it,
+What sign-in is, and each setting, is in [Sign-in and enrollment](sign-in.md);
+the chart takes the same settings. Make the organisation's signing key with
+`noosphere cert init`, and store it,
 SCIM's token and the console's OIDC client secret as Secrets:
 
 ```sh
@@ -216,15 +216,16 @@ describes. The rule's `issuer` is the cluster's service account issuer
 Upgrading is a new image tag:
 
 ```sh
-helm upgrade noosphere oci://ghcr.io/sashman/charts/noosphere -n noosphere --reuse-values --version 0.5.1
+helm upgrade noosphere oci://ghcr.io/sashman/charts/noosphere -n noosphere --reuse-values --version 0.6.0
 ```
 
 The chart's version is the release's, and its image tag defaults to it, so
 moving the chart moves the image. Pin `image.tag` to hold the image back.
 The pod restarts on the new image with its volume; linked nodes link again
-and catch up. Mixed releases from 0.2 link, so people's nodes need not move
-at the same time. `noosphere upgrade` refuses to run in a container, since the
-next restart would bring back the image's files.
+and catch up. People's nodes need not move at the same time
+([Which versions link](../nodes/upgrade.md#which-versions-link)), and
+`noosphere upgrade` is not for containers
+([In a container](../nodes/upgrade.md#in-a-container)).
 
 To remove it, `helm uninstall noosphere -n noosphere`. The claim
 `noosphere-data` stays, with the message store and audit journal on it, so
@@ -256,21 +257,5 @@ Then work through the rest of the
 
 ## Running it by hand
 
-The image runs anywhere containers do. On one server, the Compose file does
-it with the same defaults: [Run the org node with Docker
-Compose](compose.md). Or by hand:
-
-```sh
-docker run -d --name noosphere-org -p 7477:7477 \
-  -v noosphere-org:/var/lib/noosphere \
-  -v "$PWD/trusted-nodes:/etc/noosphere/trust/trusted-nodes:ro" \
-  ghcr.io/sashman/noosphere:latest
-docker exec noosphere-org noosphere identity
-```
-
-The image's defaults: the key, state and socket in `/var/lib/noosphere` (the
-key is made there on first start), the trust list at
-`/etc/noosphere/trust/trusted-nodes`, a hub named `org` for the person
-`platform` listening on 7477, health checks on 7478, JSON logs. Every one is
-a `NOOSPHERE_*` variable, listed with its flag in the
-[command-line reference](../../reference/cli.md#noosphere-node).
+To run the image with plain `docker run`, and for the defaults it sets, see
+[Without Compose](compose.md#without-compose).

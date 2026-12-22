@@ -55,18 +55,17 @@ An `observe` section in `.noosphere.json`, all optional:
 }
 ```
 
-- `listen`: where to receive. The default is OTLP/HTTP's usual address, so
-  an exporter left at its defaults reaches it.
-- `token-env`: the environment variable holding a bearer token. When it is
-  set, senders must give the token (`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer …`).
-  Off loopback, a token is required.
-- `every-minutes`: how often to hand the node what was seen. An observation
-  that says nothing new is not repeated for six hours.
-- `roots`: the folders the factory's files live under, removed from the
-  front of absolute paths. The default is the project's folder.
-- `repo`: the repository to assume when telemetry does not name one. The
-  default is the project's `repo`.
-- `share`: also publish observations to the mesh.
+Every key and its default is in
+[Configuration](../../reference/config.md#observe). What the defaults mean
+in practice:
+
+- `listen` defaults to OTLP/HTTP's usual address, so an exporter left at
+  its defaults reaches it.
+- With `token-env`'s variable set, senders must give the token
+  (`OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer …`). Off loopback, a
+  token is required.
+- An observation that says nothing new is not repeated for six hours,
+  however short `every-minutes` is.
 
 ## Sending to it
 

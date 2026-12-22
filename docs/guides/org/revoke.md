@@ -25,7 +25,7 @@ Okta, Entra ID and others push users and groups to apps over SCIM 2.0. Add an
 endpoint to the [enrollment settings](sign-in.md#3-run-the-org-node-with-enrollment):
 
 ```json
-"scim": { "listen": "127.0.0.1:7718", "token-file": "scim-token" }
+"scim": { "listen": "127.0.0.1:7721", "token-file": "scim-token" }
 ```
 
 Put it behind your TLS proxy (the provider needs HTTPS) at

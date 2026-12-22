@@ -16,7 +16,7 @@ timings and kinds; the text stays in the message store.
 
 | Item | Value |
 |---|---|
-| File | `node-key.journal.jsonl`, next to the node key (by default `~/.config/noosphere/`), one JSON object per line |
+| File | `node-key.journal.jsonl`, next to the node key (by default `~/.config/noosphere/`) or in `--state-dir` when given, one JSON object per line |
 | Switch | `noosphere node --journal on\|off`, default `on` |
 | Retention | `--journal-days`, default `7` (at least 1) |
 | Size cap | 200,000 entries; the oldest go first |
@@ -259,11 +259,12 @@ The answer:
 
 | Writer | File | Set by |
 |---|---|---|
-| The org node | `audit.jsonl` next to the enrollment settings | `audit` in the enrollment settings; `off` keeps none |
-| The org console | `audit.jsonl` next to the sign-in settings | `audit` in the sign-in settings; `off` keeps none |
+| The org node | `audit.jsonl` in the node's `--state-dir` when given, else next to the enrollment settings | `audit` in the enrollment settings, a relative path taken from the same folder; `off` keeps none |
+| The org console | `audit.jsonl` next to the sign-in settings | `audit` in the sign-in settings, relative to that file's folder; `off` keeps none |
 
-When both settings files sit in one folder, the node and the console append
-to the same file; each entry is one write, so lines never interleave. The
+When the console's file resolves to the node's (both settings files in one
+folder and no `--state-dir`, or the console's `audit` pointing at it), the
+node and the console append to the same file; each entry is one write, so lines never interleave. The
 file is readable by its owner only, appended to and never rewritten. See
 [Configuration](config.md) for both settings files.
 
@@ -298,7 +299,7 @@ The node took a revocation.
 | `revoked` | What it covers: `subject`, `node`, `key` and `before`, each absent or null when not limited by it. |
 | `reason` | The reason given. |
 | `issuer` | Who signed it. |
-| `from` | Where it came from: `file` (added to the trust list here), `scim` (the identity provider), or the node that passed it on. |
+| `from` | Where it came from: `file` (added to the revocations file, `--revocations`, on this node), `scim` (the identity provider), or the node that passed it on. |
 
 #### `console`
 

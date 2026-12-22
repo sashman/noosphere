@@ -89,12 +89,9 @@ A service node's owner reads `team:<team>` wherever a person's name would
 go, so it can never pass for a person: its participants are named
 `team:<team>/<node>/<participant>`.
 
-How long a certificate lasts:
-
-| Issued by | Person's node | Service node |
-|---|---|---|
-| `noosphere cert issue` | 7 days (`--hours`) | 24 hours (`--hours`) |
-| Enrollment at the org node | `person-hours`, default 168 | the service rule's `hours`, default 24 |
+How long a certificate lasts is set when it is issued, by
+`noosphere cert issue --hours` or the enrollment settings; the defaults are
+in [Security settings](security-settings.md#sign-in-and-enrollment).
 
 Certificates issued at enrollment never set `org`, and a service node's
 carries no groups. A node with an enroll record renews its certificate two
@@ -230,7 +227,9 @@ What a node sends each linked org node, as an envelope of category
 (`noosphere node --report counts|conversations|off`, `--report-every`).
 Nothing is sent when nothing but links, catch-ups, reports and trust
 changes happened since the last one, when the journal is off, or when the
-node has no key.
+node has no key. What a report shows the org node, and what it never
+carries, is explained in
+[What leaves your machine](../security/what-leaves.md#to-the-org-node-as-counts).
 
 Each event counts in the period it happened in: a plan when it was
 announced, a finding when it arrived, a receipt when it was sent. Whether

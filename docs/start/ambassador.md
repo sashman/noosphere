@@ -66,27 +66,15 @@ claude in 7.4 s, $0.035: replied with <reply id>`.
 
 ## 4. Tune it
 
-Settings go under `ambassador` in `.noosphere.json`. Two are worth knowing
-first:
-
-```json
-"ambassador": {
-  "send-replies": false,
-  "instructions": "We own the retry library; point duplicates at it."
-}
-```
-
-`"send-replies": false` drafts each reply in the note for alice to send
-herself. `instructions` is extra guidance from the project's people. The
-engine (Claude Code or Codex), model, timeout and concurrency are in
-[Headless ambassador](../guides/nodes/ambassador.md).
+Settings go under `ambassador` in `.noosphere.json`: `"send-replies": false`
+drafts each reply in the note for alice to send herself, and `instructions`
+gives it extra guidance; the rest are in
+[Headless ambassador](../guides/nodes/ambassador.md#settings).
 
 ## Cost
 
-Measured on this demo: about 7 to 8 seconds and 3 to 4 US cents per message
-with Sonnet, the default model, and about 0.2 cents with Haiku. The free
-relevance check runs first, so only messages that matched the project are
-judged.
+Each judgement here took about 7 seconds and 3 to 4 US cents with Sonnet;
+see [Cost](../guides/nodes/ambassador.md#cost).
 
 ## Next
 

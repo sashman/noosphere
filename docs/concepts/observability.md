@@ -25,33 +25,22 @@ between factories, and was it worth the interruption. Three people ask it:
 
 Everything is recorded and shown per
 [conversation](conversation.md#the-conversation-is-the-unit): one intent or
-ask and everything that followed. A conversation crosses owners and
-machines, and most of it is decisions (who matched, how a hold ended), not
-model calls. Its id is the first message's id, so nodes on different
-machines record the same conversation under the same id without changing
-the envelope.
+ask and everything that followed, across owners and machines, under the
+first message's id.
 
 ## The journal
 
 Each node keeps a
 <dfn title="A node's record, one line per event, of what happened around each message; no content">journal</dfn>
-on disk next to its key: one line per event, for seven days by default
-(`--journal-days 7`, `--journal off` for none). The kinds of event are an
-open set, named like categories.
-
-| Event | Written by | Says |
-|---|---|---|
-| `published` | the node | who, which category, what left the machine with it |
-| `checked` | the node | for each participant considered: the score, the threshold, the reasons, and the outcome: `delivered`, `below` the threshold, `over-budget`, or `excluded` by a rule |
-| `passed-on`, `plan-fetched` | the node | to or by which node, for which participant |
-| `collected` | the node | by which seat: the ambassador or the session |
-| `link`, `caught-up` | the node | linked, lost, refused and why; how many entries arrived |
-| `trust` | the node | a key change taken, a key conflict |
-| `reported` | an org node | the counts a linked node reported |
-| `held` | the plan hook, the intent tool | the window, how it ended, after how long, whether the plan stopped |
-| `judged` | the headless ambassador | the engine, the seconds, the cost, the kind of answer, any error |
-| `shown` | a hook | where a person was shown a finding |
-| `approval` | the MCP server | a send asked, approved or refused, with its kind and never its text |
+on disk next to its key: one line per event, kept for a few days. The kinds
+of event are an open set, named like categories. The node writes what it
+does to a message: `published`, `checked` (each participant considered,
+its score, the reasons and the outcome), `passed-on`, `plan-fetched`,
+`collected`, `link`, `caught-up`, `trust`, and `reported` on an org node.
+Clients write what they did: `held` (a plan held and how the hold ended),
+`judged` (the headless ambassador), `shown` and `approval`. Every kind and
+its fields, where the file is and how long it is kept, are in
+[Journal and audit entries](../reference/journal.md#journal).
 
 Answers are read from the receipts in the message store.
 <strong class="st">Not built.</strong> `door` events from adapters (that
@@ -60,8 +49,8 @@ they are alive, and their errors).
 - **The node writes what it does; clients report theirs** with a `note`
   request, sent with a short timeout and never waited on. The node records
   who sent it, files it in the right conversation, and refuses kinds only it
-  may write and data over 4 KiB. A journal that cannot be written never
-  delays a session or stops the node.
+  may write. A journal that cannot be written never delays a session or
+  stops the node.
 - **No content.** An entry holds ids, scope, scores, reasons, timings and
   kinds. Message text stays in the message store, where it already is; the
   console joins the two only for the person whose machine it is.
@@ -116,12 +105,10 @@ Its rules:
 - **What needs a person comes first.**
 - **The console is the record, not the delivery.** Findings keep reaching
   the session; nobody has to watch the page.
-- **Loopback, a token and a host check.** It binds to 127.0.0.1, puts a
-  random token in its address (new each run), and refuses a request without
-  it, or whose `Host` or `Origin` is not its own: a page on loopback is
-  otherwise open to any site a browser visits. Live, it loads no web fonts,
-  so opening it tells no other site anything.
-- **Read-only.** It answers `GET` and nothing else.
+- **Read-only, on this machine, behind a token.** A page on loopback is
+  otherwise open to any site a browser visits, so it checks a token, the
+  `Host` and the `Origin` of every request; how is in
+  [Local surfaces](../security/local.md#the-console).
   <strong class="st">Not built.</strong> Answering a finding from the
   console.
 - **An org node shows scope and counts.** On an org node the same views show
@@ -132,20 +119,15 @@ Its rules:
   are linked but have no participant joined: they are on the mesh and have
   opted in nowhere, which shows where adoption stops.
 
-See [Local surfaces](../security/local.md) for the console's protections.
-
 ## The org console behind sign-in
 
 `noosphere console --sign-in <settings>` serves an org node's console to the
 people the organisation's [sign-in](identity.md#sign-in) admits, instead of
-on loopback with a token. A person's own console refuses the flag, since it
-shows message text. Either the console signs people in itself (the
-authorization code flow, sessions of 8 hours, held in memory), or a sign-in
-proxy does and the console checks the signed token it attaches to each
-request. An identity header on its own is never trusted. `allow` lists
-emails, verified email domains and groups; empty admits nobody. The console
-stays read-only, and each sign-in, refusal, page opened and sign-out goes in
-the [audit journal](identity.md#sign-in).
+on loopback with a token; a person's own console refuses the flag, since it
+shows message text. The console signs people in itself or trusts a sign-in
+proxy's signed token, stays read-only, and records each sign-in in the
+audit journal: see [Identity and access](../security/identity.md#the-org-console)
+and [The org console](../guides/org/console.md).
 
 ## Measuring noise
 

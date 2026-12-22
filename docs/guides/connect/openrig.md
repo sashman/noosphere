@@ -42,14 +42,9 @@ Two pieces work together:
    }
    ```
 
-   | Key | Default | Meaning |
-   |---|---|---|
-   | `rig` | required | The rig's name, as `rig ps` shows it. |
-   | `seat` | required | The ambassador seat, such as `amb@payments`. |
-   | `human` | none | OpenRig's human address that approves sends (`human@host`). Without it, sends are approved as in any Claude Code session. |
-   | `hold-minutes` | 15 | Longest new work stays parked while the mesh is asked. OpenRig wakes it when the time runs out. |
-   | `approval-minutes` | 10 | Longest a send waits for the human. |
-   | `on-new-work` | `hold` | `hold` parks new work; `annotate` only adds a note to it. |
+   Only `rig` and `seat` are required; every key and its default is in
+   [Configuration](../../reference/config.md#openrig). When `hold-minutes`
+   runs out, OpenRig wakes the parked work itself.
 
 4. Run `integrations/openrig/setup-seat.sh <seat folder>`. It writes the seat's
    `.mcp.json`, `.claude/settings.json` and `CLAUDE.md`, and nothing outside

@@ -3,7 +3,7 @@
 [DESIGN.md](https://github.com/sashman/noosphere/blob/main/DESIGN.md), at
 the root of the repository, is the design record. It keeps what was decided
 and why, with the evidence for each decision. When the code and the record
-disagree, that is a bug in one of them.
+disagree, the code wins and the record is fixed.
 
 It sits next to two other files:
 

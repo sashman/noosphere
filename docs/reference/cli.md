@@ -250,6 +250,7 @@ Installs the latest release (or --version) over this program, after checking it 
 noosphere upgrade [OPTIONS]
 ```
 
+- `--version <VERSION>`: The release to install, such as 0.3.0. Defaults to the latest.
 - `--attestation <ATTESTATION>`: Check the build's provenance with `gh attestation verify`: `auto` when gh is signed in, `require`, or `skip`. The checksum is always checked. One of `auto`, `require`, `skip`. Default `auto`.
 - `--restart <RESTART>`: After installing, restart the node on this socket (`node`), or leave running processes alone (`none`) One of `node`, `none`. Default `node`.
 - `--bin-dir <BIN_DIR>`: Where to put the binaries. Defaults to the folder this program is in.

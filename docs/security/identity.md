@@ -1,14 +1,12 @@
 # Identity and access
 
 A link is only as good as the answer to "is this key really that node, and
-whose is it?". Noosphere keeps no accounts of its own. It answers that
-question one of two ways: a trust list you edit, or your organisation's
-identity provider, through certificates. This page covers both, how
-someone is cut off, and who may open the org console.
-
-[Between machines](network.md) explained how a node proves it holds its
-key; this page is about which keys are trusted. The ideas are introduced
-in [Trust and identity](../concepts/identity.md).
+whose is it?". How Noosphere answers it, with a trust list you edit or with
+your organisation's identity provider through certificates, is explained in
+[Trust and identity](../concepts/identity.md). This page is the reviewer's
+detail: what each way checks, how someone is cut off, and who may open the
+org console. [Between machines](network.md) covers how a node proves it
+holds its key; this page is about which keys are trusted.
 
 ## Trust list or sign-in
 
@@ -32,23 +30,23 @@ A certificate says "key K is node N of person P (or of team T, for a
 service node), until time E", signed with the organisation's signing key.
 A node with `--trust-source idp` trusts any node holding a valid one.
 
-| | Default life | Set with |
-|---|---|---|
-| A person's node | 7 days | `person-hours` in the enrollment settings |
-| A service node | 24 hours | `hours` in each service rule |
-| Any certificate | at most 90 days | fixed |
+A certificate lasts 7 days for a person's node and 24 hours for a service
+node by default, and never more than 90 days; the settings are in
+[Security settings](../reference/security-settings.md#sign-in-and-enrollment).
 
 - **Renewal.** A running node renews two thirds of the way through its
   certificate's life, the way it enrolled: with the provider's refresh
   token, a token file read again, or a fresh GitHub Actions token. The new
   certificate reaches every node before the old one runs out. If renewal
   fails, the certificate expires and the node is refused until someone
-  enrolls it again.
+  enrolls it again. `noosphere enroll --renew` renews at once.
 - **Expiry closes links.** A node lets go of an expired certificate at its
   next trust reload, and links on that key close everywhere.
 - **Spread like key changes.** Certificates travel in the link handshake and
   as soon as a node takes one, so a node can check messages from nodes it
   never linked to.
+- **A newer certificate replaces the older one** for the same node. That
+  is how a key is replaced under sign-in: enroll the new key.
 
 ## Enrolling a person's node
 
@@ -105,6 +103,8 @@ it in every rule, so a service node cannot take a name a person might use.
   enrolling group, or a service team's group emptied or deleted, is revoked
   at once. The org node keeps only each user's id, name and whether they
   are active, and each group's members.
+- **Kept as a set.** Revocations are separate records, never one list that
+  is rewritten, so two admins revoking at once never overwrite each other.
 - **How fast.** A revocation spreads like a certificate, ahead of
   certificates when a link comes up, so a void one is never taken. Links
   close everywhere within seconds, at each node's next trust reload; a node
@@ -142,13 +142,8 @@ the audit journal. See [The org console](../guides/org/console.md).
 cookie is named `noosphere` and is not `Secure`. Serve the org console over
 HTTPS.
 
-## Not built yet
-
-<strong class="st">Not built.</strong> In order: a group poll for providers
-that cannot push SCIM; roles from groups (member, observer, admin), with
-observer replacing the console's `allow`; approvals for a service node
-routed to its owning team; trusting another organisation's signing key for
-named groups; and an org-signed trust list for an organisation without an
-identity provider (see [Known limits](limits.md)).
+<strong class="st">Not built.</strong> The rest of sign-in, such as a group
+poll for providers that cannot push SCIM and roles from groups; see
+[Sign-in](../project/roadmap.md#sign-in) in the roadmap.
 
 Next: [Keys and key custody](keys.md).

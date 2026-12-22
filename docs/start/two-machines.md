@@ -82,5 +82,7 @@ let them dial it. Past three machines, run an [org node](run-org-node.md).
 
 ## Next
 
-[Run nodes](../guides/nodes/linking.md) covers every shape, what changes
-across machines, and the options for reloading, catching up and reporting.
+[Run nodes](../guides/nodes/linking.md) covers every shape and the options
+for reloading, catching up and reporting; [Across
+machines](../concepts/machines.md) explains what changes when the mesh spans
+machines.

@@ -82,17 +82,11 @@ For an organisation using sign-in:
   the project, and nobody added Noosphere to a user-level harness config.
 - [ ] Token files kept in a project are left out of version control.
 
-## On Kubernetes
+## On a container platform
 
-- [ ] The org node's key is a Secret, and only the people who run the org
-  node can read Secrets or `kubectl exec` in its namespace: exec reaches the
-  message store and the node's socket.
-- [ ] The links port is reachable only from your people's networks, and the
-  chart's NetworkPolicy is on.
-- [ ] The volume is encrypted at rest; it holds message text.
-- [ ] The image is verified before it runs, where your cluster can enforce it.
-
-The rest is in [Run the org node on Kubernetes](../guides/org/kubernetes.md#7-check-before-you-go-wider).
+- [ ] The org node's own checklist is done: [on
+  Kubernetes](../guides/org/kubernetes.md#7-check-before-you-go-wider) or
+  [with Docker Compose](../guides/org/compose.md#7-check-before-you-go-wider).
 
 ## What to monitor
 
@@ -109,8 +103,10 @@ The rest is in [Run the org node on Kubernetes](../guides/org/kubernetes.md#7-ch
   agent tried to send something its person did not want sent.
 - [ ] **Certificate expiry and renewal failures,** which show as nodes
   refused after their certificate ran out.
-- [ ] **Releases:** every node runs the same release (`noosphere upgrade
-  --check`), and new releases are installed with the attestation checked.
+- [ ] **Releases:** which release each node runs (`noosphere upgrade
+  --check`); mixed releases from 0.2 on link, so this is about staying
+  current, not about linking. New releases are installed with the
+  attestation checked.
 
 Next: back to [Security at a glance](README.md), or on to the
 [Guides](../guides/connect/choose.md).

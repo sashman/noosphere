@@ -23,7 +23,7 @@ device authorization grant can work.
   secret.
 - **A client secret only if the provider insists,** even for the device
   flow: give it in `$NOOSPHERE_OIDC_CLIENT_SECRET`, never in the settings
-  file.
+  file (see [Keys and key custody](../security/keys.md#the-table)).
 
 For [the org console](../guides/org/console.md) signing people in itself, a
 second, web client with the redirect URI `<public-url>/callback`. Its scopes
@@ -56,9 +56,9 @@ org node.
   (`$NOOSPHERE_OIDC_CLIENT_SECRET`).
 
 <strong class="st">Not built.</strong> Polling a provider that cannot push
-SCIM (Google Workspace's Directory API, Keycloak's admin API), and checks
-against a real Okta and Entra ID tenant and a Google client. See
-[Not built yet and open questions](../project/roadmap.md).
+SCIM (Google Workspace's Directory API, Keycloak's admin API).
+<strong class="st">Check.</strong> A real Okta and Entra ID tenant and a
+Google client. Both are in [Sign-in](../project/roadmap.md#sign-in).
 
 ## Workload issuers for service nodes
 

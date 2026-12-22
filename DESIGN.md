@@ -116,7 +116,7 @@ How it works: [Across machines](docs/concepts/machines.md), [Trust and identity]
 - **The receiver decides:** every node runs its own relevance check.
 - **Interests leave a machine first, the plan only on a match (`share-plans: on-match`).** Evidence: the disclosure evaluation ([eval/disclosure](eval/disclosure), 24 plans, five receivers): a summary alone caught 7 of 14 findings; interests delivered 13 of 14; judging the full plan only where interests matched caught 13 of 14 while sending plan text to 34 of 120 receivers. `full` sends it everywhere; `never` is for a factory whose briefs must stay home.
 - **Offline machines catch up from a day's log and a saved cursor; a node remembers who joined it.** Evidence: field tests 9 and 10 (nothing twice); field test 15 (restarts kept projects on the mesh).
-- **Accepted gaps:** plans readable at an org node in between, no check that an asker matched, every message to every node, no expiry, an untested cluster ([Known gaps](docs/concepts/machines.md#known-gaps)).
+- **Accepted gaps:** plans readable at an org node in between, no check that an asker matched, every message to every node, no expiry ([Known gaps](docs/concepts/machines.md#known-gaps)).
 
 ### Links (0.2)
 

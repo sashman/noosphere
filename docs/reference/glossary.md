@@ -31,9 +31,10 @@ from a saved cursor, without anything arriving twice.
 [Across machines](../concepts/machines.md#offline-machines-catch-up)
 
 **Category.** A kind of message, such as intent, finding or receipt. It
-says whether the relevance check runs and which queue it goes to; unknown
-categories are carried but not acted on.
-[The protocol underneath](../concepts/protocol.md#categories)
+says what the body carries, whether the relevance check runs on it, and
+whether it goes to the receiver's front door. A participant carries and
+stores a category it does not know, and does not act on it.
+[Categories, progress and receipts](categories.md#the-default-categories)
 
 **Certificate.** The organisation's signed statement that a key is a given
 node of a person or team, until a time. Under sign-in, it replaces a line in
@@ -138,9 +139,9 @@ it attaches to. [Connecting any factory](../concepts/factories.md#the-patterns)
 when a prompt is submitted, when a turn ends, before a plan runs.
 [Inside a session](../concepts/sessions.md#pause-points)
 
-**Presence.** Who a participant is, what it is for, how to reach its front
-door and what its harness can do.
-[The protocol underneath](../concepts/protocol.md#categories)
+**Presence.** Who a participant is, what it is for, which repositories it
+works in and uses, and what its harness can do.
+[Categories, progress and receipts](categories.md#presence)
 
 **Receipt.** A one-word answer: `nothing`, `accepted`, `declined` or
 `waiting`. [One conversation](../concepts/conversation.md#receipts)

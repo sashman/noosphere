@@ -73,6 +73,14 @@ ol.principles p { grid-column: 2; color: var(--ink2); font-size: 0.95rem; }
 .ways div { padding-top: 10px; border-top: 1px solid var(--bar); display: flex; flex-direction: column; gap: 6px; }
 .ways p { color: var(--ink2); font-size: 0.95rem; }
 .more { color: var(--ink2); }
+.kinds { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.kinds th { text-align: left; font-weight: 600; color: var(--muted); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; padding: 0 16px 8px 0; border-bottom: 1px solid var(--bar); }
+.kinds td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); vertical-align: baseline; color: var(--ink2); }
+.kinds td:first-child { font: 500 0.9rem/1.4 var(--font-mono); color: var(--ink); white-space: nowrap; }
+.kinds td:nth-child(3), .kinds td:nth-child(4) { white-space: nowrap; }
+.kinds .door { color: var(--signal); font-weight: 600; }
+.kinds .home { color: var(--finding); font-weight: 600; }
+.kinds-scroll { overflow-x: auto; }
 footer { margin-top: 48px; padding: 20px 0 56px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; display: flex; flex-wrap: wrap; gap: 6px 22px; }
 footer a { color: var(--ink2); }
 @media (max-width: 720px) { body { font-size: 16px; } }
@@ -334,6 +342,27 @@ footer a { color: var(--ink2); }
 </div>
 
   <p class="more">More in <a href="docs/concepts/factories.html">Connecting any factory</a> and <a href="docs/concepts/machines.html">Across machines</a>.</p>
+</section>
+
+<section id="kinds">
+  <h2>Eight kinds of message</h2>
+  <p class="lede">Every message travels in the same envelope: who sent it, who it is for, what it concerns, what it answers, and a body. Its category says what the body carries, whether the relevance check runs on it, and where it lands: at the receiver's front door, or home with its person.</p>
+  <div class="kinds-scroll">
+  <table class="kinds">
+    <thead><tr><th scope="col">Category</th><th scope="col">Carries</th><th scope="col">Checked</th><th scope="col">Goes to</th></tr></thead>
+    <tbody>
+      <tr><td>presence</td><td>who a participant is, what it is for, which repositories it works in and uses, what its harness can do</td><td>no</td><td>&mdash;</td></tr>
+      <tr><td>intent</td><td>what a participant is about to build and what it touches</td><td>yes</td><td class="door">front door</td></tr>
+      <tr><td>in-flight</td><td>what a participant is working on now</td><td>yes</td><td class="home">home</td></tr>
+      <tr><td>decision</td><td>a durable choice others should build against</td><td>yes</td><td class="home">home</td></tr>
+      <tr><td>ask</td><td>a question or need put to the mesh</td><td>yes</td><td class="door">front door</td></tr>
+      <tr><td>finding</td><td>the outcome of a conversation: overlap, incompatibility or reuse</td><td>no</td><td class="home">home</td></tr>
+      <tr><td>receipt</td><td>nothing, accepted, declined or waiting</td><td>no</td><td class="home">home</td></tr>
+      <tr><td>report</td><td>what a node counted at its edges, for its org node</td><td>no</td><td>org nodes only</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="more">Replies to a participant's own messages always go home. A node carries a category it does not know unchanged, so adding one needs no change anywhere else. More in <a href="docs/concepts/protocol.html#categories">The protocol underneath</a> and <a href="docs/reference/categories.html">Categories, progress and receipts</a>.</p>
 </section>
 
 <section id="start">
