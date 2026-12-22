@@ -1295,7 +1295,7 @@ async fn run_node(
             builder = builder.enroller(enroller.clone());
             if let Some(audit) = enroller.config().audit_path(written) {
                 builder = builder.audit(
-                    noosphere_node::audit::Audit::open(&audit)
+                    noosphere_node::audit::Audit::open_split(&audit, enroller.config().audit_split)
                         .with_context(|| format!("opening {}", audit.display()))?,
                 );
                 tracing::info!(path = %audit.display(), "audit journal");

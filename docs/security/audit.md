@@ -33,13 +33,34 @@ line looks like this:
   lines. A write that fails is logged and does not stop enrollment.
 - **Kept.** Appended, never pruned or rewritten by Noosphere. How long to
   keep it is your organisation's rule.
+- **Split and rotated.** `audit-split` (`daily` or `monthly`; `none` by
+  default, `monthly` in the Helm chart) writes a file a day or a month
+  beside the one named, such as `audit-2026-12.jsonl`, and leaves the old
+  ones for you to archive or delete. Where a log rotator runs instead,
+  rotate the file by moving it, logrotate's default: before each entry the
+  writer checks the file it holds is still the one at the path, and starts
+  a new one if not, so no entry goes to the moved file or is lost. Avoid
+  `copytruncate`, which can drop an entry written between its copy and its
+  truncate. For example:
+
+  ```text
+  /var/lib/noosphere/audit.jsonl {
+      monthly
+      rotate 24
+      compress
+      delaycompress
+      missingok
+      notifempty
+  }
+  ```
 - **Refusals at the console are coalesced,** since anyone who can reach
   it can be refused: the same refusal (who and why) is written once a
   minute, at most 20 a minute are written, and the rest are counted in one
   `"state": "refusals-not-written"` line after the minute.
 - **Shipping it.** Point the log agent you already run at it (Vector,
   Fluent Bit, the OpenTelemetry Collector's `filelog` receiver) and send it
-  to your log store or SIEM as it is written. That is also what makes it
+  to your log store or SIEM as it is written; with `audit-split`, point it
+  at `audit-*.jsonl`. That is also what makes it
   trustworthy: see the limit below.
 
 <strong class="st">Limit.</strong> The file is not tamper-evident. Whoever

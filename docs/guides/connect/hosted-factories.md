@@ -133,7 +133,9 @@ Holding: Linear has no block of its own. `hold-state` names a workflow state
 to park held work in (by its id), the way Symphony's factories do with a
 state such as "Needs coordination". Releasing puts the issue back in the
 state it was in, kept with the work's record in `.noosphere/`, so a restart
-in between does not lose it. When the adapter has not seen the issue's state
+in between does not lose it. A record the adapter has not used for
+`keep-days` (90 by default) is dropped, so the file holds work still going,
+not every piece ever announced. When the adapter has not seen the issue's state
 since it started, it asks Linear for it before holding; if Linear cannot
 say, the issue is not held. Without `hold-state`, holding is refused with a note in the
 log, and the work runs.

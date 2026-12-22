@@ -74,6 +74,10 @@ pub struct EnrollConfig {
     /// if given, else to the settings file's folder; `off` keeps none.
     #[serde(default = "default_audit")]
     pub audit: String,
+    /// Whether to split the audit journal into a file a day or a month
+    /// (`daily`, `monthly`); `none` keeps one file.
+    #[serde(default)]
+    pub audit_split: noosphere_node::audit::Split,
 }
 
 fn default_audit() -> String {
@@ -1422,6 +1426,7 @@ pub(crate) mod tests {
             services: vec![],
             scim: None,
             audit: "off".into(),
+            audit_split: Default::default(),
         }
     }
 

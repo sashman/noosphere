@@ -231,6 +231,7 @@ Set when this participant speaks for repositories through a GitHub App
 | `inbox-issue` | string | none | An issue (`owner/repo#12`) for mesh messages about no announced work. Without one they are only logged. |
 | `hold-minutes` | integer | `60` | Longest a piece of work is held. |
 | `on-new-work` | `hold`, `annotate` | `annotate` | Annotate by default: holding changes the team's workflow. |
+| `keep-days` | integer | `90` | Days a record of announced work is kept after the adapter last used it, then dropped from `.noosphere/<system>-targets.json`. `0` keeps every record. |
 
 ### `linear`
 
@@ -248,6 +249,7 @@ Set when this participant speaks for a Linear workspace as an agent
 | `hold-state` | string | none | The id of a workflow state to park held work in. Holding needs it. |
 | `hold-minutes` | integer | `60` | Longest a piece of work is held. |
 | `on-new-work` | `hold`, `annotate` | `annotate` | Annotate by default: holding changes the workspace's workflow and needs its consent. |
+| `keep-days` | integer | `90` | Days a record of announced work is kept after the adapter last used it, then dropped from `.noosphere/<system>-targets.json`. `0` keeps every record. |
 
 ### `devin`
 
@@ -263,6 +265,7 @@ Set when this participant speaks for an organisation's Devin sessions
 | `tags` | list of strings | `[]` | Only sessions with one of these tags. Empty: every session. |
 | `repos` | list of `owner/repo` | `[]` | Only sessions on these repositories. Empty: all. |
 | `origins` | list of strings | `[]` | Only sessions started from these places (`webapp`, `slack`, `api`, `linear`, …). Empty: all. |
+| `keep-days` | integer | `90` | Days a record of announced work is kept after the adapter last used it, then dropped from `.noosphere/<system>-targets.json`. `0` keeps every record. |
 | `wake-suspended` | boolean | `false` | Send a message to a suspended session too, which resumes it. |
 | `note-in-session` | boolean | `false` | Send into the session the note other adapters add when they raise work. |
 | `on-new-work` | `hold`, `annotate` | `annotate` | Devin has no block: new work is announced and left running. |
@@ -339,6 +342,7 @@ file's folder. See [Sign-in and enrollment](../guides/org/sign-in.md).
 | `services` | list of objects | `[]` | Rules for service nodes that enroll with a workload token. See below. |
 | `scim` | object | none | A SCIM 2.0 endpoint the provider pushes users and groups to. See below. |
 | `audit` | path or `off` | `audit.jsonl` | The audit journal, relative to the node's `--state-dir` if given, else to this file's folder. `off` keeps none. |
+| `audit-split` | `none`, `daily` or `monthly` | `none` (`monthly` in the Helm chart) | A file a day or a month beside `audit`, such as `audit-2026-12.jsonl`. Nothing is deleted. |
 
 ### `signer`
 
@@ -390,6 +394,7 @@ serve the console to the people the organisation's sign-in admits. Give
 | `allow` | object | nobody | Who may look. See below. |
 | `session-hours` | integer | `8` | How long a sign-in lasts. |
 | `audit` | path or `off` | `audit.jsonl` | The audit journal, relative to this file's folder. By default the org node's own, when this file sits next to its enrollment settings. |
+| `audit-split` | `none`, `daily` or `monthly` | `none` (`monthly` in the Helm chart) | As in the enrollment settings; give both the same value when they write the same journal. |
 
 ### `oidc`
 

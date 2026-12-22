@@ -71,7 +71,8 @@ enroll:
     existingSecret: ""
     secretKey: signing-key
   # Keep an audit journal of enrollments, renewals and revocations on the
-  # node's volume.
+  # node's volume, a file a month (audit-2026-12.jsonl) unless
+  # `audit-split` in settings says otherwise; none is ever deleted.
   audit: true
   # SCIM, so the provider revokes people who leave at once.
   scim:

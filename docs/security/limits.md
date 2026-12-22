@@ -67,9 +67,6 @@ work not yet built.
 - <strong class="st">Limit.</strong> **`noosphere-mcp` on loopback without
   a token is open to every local process**
   ([`noosphere-mcp` over HTTP](local.md#noosphere-mcp-over-http)).
-- <strong class="st">Limit.</strong> **A hosted adapter's records in
-  `.noosphere/<system>-targets.json` are never pruned**
-  ([Files a node writes](../reference/files.md)).
 - <strong class="st">Limit.</strong> **`noosphere-mcp` serves plain HTTP**
   ([`noosphere-mcp` over HTTP](local.md#noosphere-mcp-over-http)).
 
