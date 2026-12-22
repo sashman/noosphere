@@ -19,8 +19,9 @@ byte of the connection is encrypted, in Noise messages of at most 64 KiB.
   key to make, copy or trust. Using one key for both is analysed in
   [ePrint 2021/509](https://eprint.iacr.org/2021/509).
 - **No plain mode.** Encryption has no off switch. A node never sends a
-  message before the handshake, and the handshake must finish within ten
-  seconds.
+  message before the handshake, and the encryption handshake must finish
+  within ten seconds. The time limits on the rest are under
+  [Who may connect](#who-may-connect).
 - **What a tap on the wire sees.** The plain first line, and then only
   ciphertext: no plan, summary, id or handshake text. The link tests check
   exactly that.
@@ -42,6 +43,14 @@ A node that fails any step is refused, and the refusal goes in both nodes'
 journals as a `link` entry with the reason (`untrusted key`, `bad proof`,
 `encryption key does not match`, `key belongs to another node`).
 
+Until a node has proved its key, it is shown, and may show, only what makes
+that key trusted: the other node's own certificate and the changes of its
+own key. The other certificates and key changes each node knows of, which
+say who is in the organisation, travel only once the link is up. So
+whoever reaches the port learns nothing of the roster, and the signatures
+a node checks for a caller that has proved nothing are a handful, not
+thousands. Certificates are checked without holding the trust list's lock.
+
 ## Every message is signed where it starts
 
 The node a message is published on signs it with its node key. Every node
@@ -50,7 +59,10 @@ that receives it, directly or through an org node, checks:
 - the signature, against the key it trusts for the node of origin;
 - that the sender's id starts with that node's `person/node/` prefix, so
   no node can speak for another person's participants;
-- that the body matches its category.
+- that the body matches its category. A `report` must also have a
+  report's fields and types, take at most 512 KiB, and carry lines per plan
+  only at the `conversations` level; an org node keeps only a report's own
+  fields in its journal ([Report envelope body](../reference/formats.md#report-envelope-body)).
 
 So an org node can pass a message on but cannot change it or write one in
 someone else's name. It can still read it, hold it back or drop it (see
@@ -75,17 +87,36 @@ only shown in logs and journals. A catch-up gives an ordinary node only
 mesh-wide messages and those addressed to its own participants; only a
 node marked `org` gets what is addressed to people on other nodes. A node
 keeps what it passed on for `--hold-hours` (24 by default) so nodes that
-were away can catch up.
+were away can catch up. Its saved cursor moves past what it took and what
+it can never take (a bad signature, a body that does not match), but not
+past a message from a node it does not trust yet, whose certificate may
+still be on its way, or for someone not joined yet: that is asked for again
+at each poll, for up to ten minutes.
 
 ## Who may connect
 
 `noosphere node --listen` takes connections from anyone who can reach the
 address, so use an address only trusted machines reach, such as a tailnet
 address. A connection that does not complete the handshake and the proof
-above gets nothing but the refusal. On an org node with `--enroll`, an
+above gets the node's own certificate and key changes, from its challenge,
+and then the refusal. On an org node with `--enroll`, an
 unproven connection may also ask where to sign in and present a sign-in
 token, which is how enrollment works (see
 [Identity and access](identity.md#enrolling-a-persons-node)).
+
+A connection must be linked within 30 seconds of being accepted, sending
+each request within ten; otherwise it is closed. At most 256 connections
+wait to be linked at once, and one more is closed straight away until one
+of them links or goes. `noosphere enroll` holds no connection while its
+person signs in: it asks where to sign in, closes, and dials again with the
+token, so connections that ask and go quiet keep no one from enrolling. For
+nodes from before 0.6.3, which wait on the connection, one that asked where
+to sign in waits apart, for up to 30 minutes, at most 64 at once; when all
+64 are taken, a new one keeps the 30-second limits.
+The dialling side gives up on an answer after the same 30 seconds, and
+`noosphere enroll` after 30 seconds. A failed `accept`, such as running
+out of file descriptors, is logged and the listener carries on; only a
+listener that is gone stops the node.
 
 A node needs no listener to be a full member: one that only dials out
 (`--peer`) is treated exactly like one that was dialled, and nothing dials

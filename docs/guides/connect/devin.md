@@ -46,7 +46,8 @@ The first poll only takes note of the sessions already there: work that was
 running before the adapter started is not announced. What it has seen is
 kept in `.noosphere/` next to the config, so a restart does not announce
 anything twice. A session counts as seen only once it has been announced:
-if the mesh cannot be reached, the next poll tries it again.
+if the mesh cannot be reached, the next poll tries it again. Records of
+announced sessions unused for `keep-days` (90 by default) are dropped.
 
 Every key of the `devin` section, all optional, is in
 [Configuration](../../reference/config.md#devin). The filters (`tags`,

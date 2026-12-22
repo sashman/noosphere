@@ -366,6 +366,111 @@ pub(crate) fn build(
     report
 }
 
+/// The most a report's body may take, as JSON. A day of plans at the
+/// `conversations` level fits many times over.
+pub const MAX_REPORT_BYTES: usize = 512 * 1024;
+
+/// A report's body, as [`build`] writes it. A report that arrives is read
+/// into it, so what an org node keeps in its journal has these fields and
+/// no others; one missing (from an older node) reads as zero or empty.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct ReportBody {
+    level: String,
+    since_ms: u64,
+    until_ms: u64,
+    plans: PlanCounts,
+    findings: FindingCounts,
+    answers: AnswerTimes,
+    doors: Vec<DoorCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversations: Option<Vec<ConversationLine>>,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct PlanCounts {
+    announced: u64,
+    reached: u64,
+    answered: u64,
+    stopped: u64,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct FindingCounts {
+    received: u64,
+    accepted: u64,
+    declined: u64,
+    inside_hold: u64,
+    late: u64,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct AnswerTimes {
+    inside_hold: u64,
+    with_hold: u64,
+    first_s: Vec<f64>,
+    all_s: Vec<f64>,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct DoorCounts {
+    participant: String,
+    ambassador: bool,
+    heard: u64,
+    answer_s: Vec<f64>,
+    judged: u64,
+    errors: u64,
+    cost_usd: f64,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct ConversationLine {
+    id: String,
+    category: String,
+    at_ms: u64,
+    reached: u64,
+    findings: u64,
+    late: u64,
+    stopped: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held: Option<HeldLine>,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct HeldLine {
+    window_s: Value,
+    ended: Value,
+    after_ms: Value,
+}
+
+/// Checks the body of a report another node sent: no bigger than
+/// [`MAX_REPORT_BYTES`], shaped as [`build`] writes it, and at the
+/// `counts` level without a line per plan. The body as this node keeps
+/// it: the fields a report has, and no others.
+pub(crate) fn check_report(body: &Value) -> Result<Value, String> {
+    let size = serde_json::to_vec(body).map_or(usize::MAX, |b| b.len());
+    if size > MAX_REPORT_BYTES {
+        return Err(format!(
+            "a report of {size} bytes is over the {MAX_REPORT_BYTES} a report may take"
+        ));
+    }
+    let report: ReportBody = serde_json::from_value(body.clone()).map_err(|e| e.to_string())?;
+    match report.level.as_str() {
+        "counts" if report.conversations.is_some() => {
+            return Err("a report at the counts level has no lines per plan".into());
+        }
+        "counts" | "conversations" => {}
+        other => return Err(format!("no report level {other:?}")),
+    }
+    Ok(serde_json::to_value(report).expect("a report serialises"))
+}
+
 impl Node {
     /// Sends a report every `every`, for as long as the node runs.
     pub fn start_reports(self: &Arc<Self>, level: ReportLevel, every: Duration) {
@@ -422,7 +527,10 @@ impl Node {
                 status,
                 &members,
             );
-            let from = self.qualify(&ParticipantId::new(REPORTER).expect("a valid name"));
+            // Node and person names are short enough for this one.
+            let from = self
+                .qualify(&ParticipantId::new(REPORTER).expect("a valid name"))
+                .expect("the reporter's full id is short enough");
             (body, from)
         };
         let envelope = Envelope {
@@ -554,6 +662,7 @@ mod tests {
         assert_eq!(r["doors"][0]["answer_s"], json!([4.5]));
         assert_eq!(r["doors"][0]["judged"], 1);
         assert!(r.get("conversations").is_none());
+        assert_eq!(check_report(&r).unwrap(), r);
         let text = r.to_string();
         assert!(
             !text.contains("p1") && !text.contains("f1"),
@@ -572,6 +681,9 @@ mod tests {
         assert_eq!(r["conversations"][0]["id"], "p1");
         assert_eq!(r["conversations"][0]["late"], 1);
         assert_eq!(r["conversations"][0]["held"]["ended"], "timed-out");
+        // What a report holds is what an org node keeps of it, field for
+        // field.
+        assert_eq!(check_report(&r).unwrap(), r);
 
         // Split in two at 25 s: the plans and the hold count in the first,
         // the late finding and its receipt in the second.
@@ -628,5 +740,36 @@ mod tests {
         assert_eq!(a["answers"]["all_s"], json!([5.0]));
         assert_eq!(b["answers"]["with_hold"], 2);
         assert_eq!(b["answers"]["inside_hold"], 1);
+    }
+
+    #[test]
+    fn a_report_that_arrives_is_checked_and_trimmed() {
+        let ok =
+            json!({"level": "counts", "since_ms": 1, "until_ms": 2, "plans": {"announced": 1}});
+        let kept = check_report(&ok).unwrap();
+        assert_eq!(kept["plans"]["announced"], 1);
+        assert_eq!(
+            kept["findings"]["received"], 0,
+            "missing fields read as zero"
+        );
+
+        // Fields a report does not have are not kept.
+        let mut extra = ok.clone();
+        extra["notes"] = json!("anything at all");
+        extra["plans"]["names"] = json!(["a", "b"]);
+        let kept = check_report(&extra).unwrap();
+        assert!(kept.get("notes").is_none() && kept["plans"].get("names").is_none());
+
+        // Refused: the wrong shape, an unknown level, lines per plan at the
+        // counts level, or too big.
+        for bad in [
+            json!("a string"),
+            json!({"level": "counts", "plans": {"announced": "many"}}),
+            json!({"level": "everything"}),
+            json!({"level": "counts", "conversations": [{"id": "p1"}]}),
+            json!({"level": "counts", "padding": "x".repeat(MAX_REPORT_BYTES)}),
+        ] {
+            assert!(check_report(&bad).is_err(), "{bad}");
+        }
     }
 }

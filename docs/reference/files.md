@@ -9,8 +9,10 @@ secret allows is in [Keys and key custody](../security/keys.md).
 Every file `noosphere` and `noosphere-mcp` write is created readable only by
 you (`0600`), and every folder they create is `0700`, whatever your umask:
 each sets its umask to `077` when it starts (`noosphere upgrade`, which
-installs programs, is the exception). The message store and the journal,
-which an older release wrote with your default permissions, are made `0600`
+installs programs, is the exception), and the node creates its own files
+`0600` whatever the umask. The message store, journal, relay log, cursors,
+certificates, key changes and remembered participants, which an older
+release may have written with your default permissions, are made `0600`
 when the node next opens them. Files you write yourself, such as the trust
 list, keep the mode you give them.
 
@@ -71,9 +73,9 @@ signing key and revocations files are wherever you put them:
 
 | Path | Mode | Contents | Safe to delete? |
 |---|---|---|---|
-| `$XDG_RUNTIME_DIR/noosphere/node.sock` (else `<temp dir>/noosphere-$USER/node.sock`) | socket `0600`, folder `0700` when the node makes it | The node's socket | It is removed when the node stops; a stale one is replaced at start |
-| `$XDG_RUNTIME_DIR/noosphere/sessions/<session>.*` (else `<temp dir>/noosphere/sessions/`) | `0600` | Hook state per session: plans published (`.json`), the human's last prompt and the last wake-up (`.turn`, `.wake`), idle and end times, the watcher and its log, and replies kept for the next pause (`.kept.json`, **with their text**) | Yes, between sessions |
-| `$XDG_RUNTIME_DIR/noosphere/task-lists/<list>.json` | `0600` | Pieces of work a Claude Code task list has raised | Yes |
+| `$XDG_RUNTIME_DIR/noosphere/node.sock` (else `<temp dir>/noosphere-$USER/node.sock`) | socket `0600`, folder `0700` when the node makes it; the fallback folder is refused unless it is yours and private | The node's socket | It is removed when the node stops; a stale one is replaced at start |
+| `$XDG_RUNTIME_DIR/noosphere/sessions/<session>.*` (else `<temp dir>/noosphere-$USER/sessions/`) | `0600` | Hook state per session: plans published (`.json`), the human's last prompt and the last wake-up (`.turn`, `.wake`), idle and end times, the watcher and its log, and replies kept for the next pause (`.kept.json`, **with their text**) | Yes, between sessions |
+| `$XDG_RUNTIME_DIR/noosphere/task-lists/<list>.json` (else under `<temp dir>/noosphere-$USER/`) | `0600` | Pieces of work a Claude Code task list has raised | Yes |
 
 ## In a project
 
@@ -87,7 +89,7 @@ signing key and revocations files are wherever you put them:
 | `.mcp.json`, `.claude/settings.json`, `CLAUDE.md` | the OpenRig seat setup script | The seat's MCP server, settings and rules |
 | `.noosphere/purpose.json` | the ambassador or `noosphere purpose --refresh`, with `purpose-from: agent` | The purpose an agent worked out, when, and the commit the project was at |
 | `.noosphere/<system>-state.json` | adapters (`rig`, `beads` and others) | Where the adapter got to: the last event read, work raised, holds to end |
-| `.noosphere/<system>-targets.json` | hosted adapters and the A2A endpoint | Where each announced piece of work lives, and message ids already handled. Written whole to a temporary file and renamed, mode 0600; a file that does not parse is kept as `.json.bak` and logged |
+| `.noosphere/<system>-targets.json` | hosted adapters and the A2A endpoint | Where each announced piece of work lives, and message ids already handled. Written whole to a temporary file and renamed, mode 0600; a file that does not parse is kept as `.json.bak` and logged. The GitHub, Linear and Devin adapters drop a record unused for `keep-days` (90 by default); the A2A endpoint's records are kept |
 | `.noosphere/work/`, `.noosphere/inbox/`, `.noosphere/approvals/` | the OpenRig adapter | Notes, mesh messages and approval questions for rig work items, **with message text** |
 
 The setup scripts refuse to overwrite a file that exists, and write

@@ -94,7 +94,9 @@ Put your TLS proxy in front of `listen`. The console answers only requests
 whose `Host` is the public address's, and refuses requests from other sites'
 pages. Its sign-ins, refusals and pages opened go to the audit journal
 (`"audit"`); where that file is by default is in
-[Read the audit journal](../watch/audit.md#where-it-is).
+[Read the audit journal](../watch/audit.md#where-it-is). `"audit-split"`
+(`daily` or `monthly`) gives it a file a day or a month, as
+[The audit journal](../../security/audit.md) explains.
 
 Anyone who can reach the public address can knock, so what that costs is
 bounded: the same refusal is written to the audit journal once a minute and

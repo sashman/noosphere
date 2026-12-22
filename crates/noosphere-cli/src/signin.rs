@@ -50,6 +50,11 @@ pub struct SignInConfig {
     /// default, when this file sits next to those.
     #[serde(default = "default_audit")]
     pub audit: String,
+    /// Whether to split the audit journal into a file a day or a month
+    /// (`daily`, `monthly`); `none` keeps one file. Set it as the node's
+    /// enrollment settings do when both write the same journal.
+    #[serde(default)]
+    pub audit_split: noosphere_node::audit::Split,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -232,7 +237,8 @@ impl SignIn {
             "off" => Audit::off(),
             file => {
                 let p = dir.join(file);
-                Audit::open(&p).with_context(|| format!("opening {}", p.display()))?
+                Audit::open_split(&p, config.audit_split)
+                    .with_context(|| format!("opening {}", p.display()))?
             }
         };
         Self::new(config, dir, audit).await

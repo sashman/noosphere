@@ -260,10 +260,7 @@ fn append_to(path: &Path) -> std::io::Result<std::fs::File> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
+    noosphere_transport::private::append_private(path)
 }
 
 /// Replaces the file with `entries`, through a file beside it, so a crash
@@ -274,7 +271,7 @@ fn rewrite(path: &Path, entries: &VecDeque<JournalEntry>) -> std::io::Result<std
     }
     let tmp = path.with_extension("jsonl.tmp");
     {
-        let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        let mut f = std::io::BufWriter::new(noosphere_transport::private::create_private(&tmp)?);
         for e in entries {
             writeln!(
                 f,

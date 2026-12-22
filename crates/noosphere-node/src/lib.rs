@@ -13,7 +13,9 @@ pub mod store;
 
 pub use identity::{IdentitySource, NodeIdentity, NodeKey, TrustFile, TrustList, card_signers};
 pub use journal::{DEFAULT_JOURNAL_DAYS, Journal};
-pub use link::{DEFAULT_LOG_MAX, dial_encrypted, serve_links};
+pub use link::{
+    DEFAULT_LOG_MAX, LinkLimits, MAX_UNLINKED, dial_encrypted, serve_links, serve_links_with,
+};
 pub use report::{DEFAULT_REPORT_EVERY, ReportLevel};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -418,7 +420,10 @@ impl NodeBuilder {
                     .unwrap_or_default(),
             ),
             cursor_file: self.cursor_file,
-            members_file: self.members_file,
+            catch_up_held: std::sync::Mutex::new(BTreeMap::new()),
+            members_file: self
+                .members_file
+                .inspect(|p| noosphere_transport::private::make_private(p)),
             members_saved: std::sync::Mutex::new(String::new()),
             peers: std::sync::Mutex::new(Vec::new()),
             links_stopped: std::sync::atomic::AtomicBool::new(false),
@@ -469,6 +474,10 @@ pub struct Node {
     /// How far this node got in each linked node's log, by node name.
     cursors: std::sync::Mutex<BTreeMap<String, noosphere_transport::protocol::Cursor>>,
     cursor_file: Option<std::path::PathBuf>,
+    /// For each linked node whose catch-up is held back by an envelope
+    /// this node cannot take yet: the cursor it is held at, and since when.
+    catch_up_held:
+        std::sync::Mutex<BTreeMap<String, (Option<noosphere_transport::protocol::Cursor>, u64)>>,
     members_file: Option<std::path::PathBuf>,
     /// What was last written to the members file, so an unchanged join
     /// does not write it again.
@@ -565,6 +574,7 @@ pub(crate) fn check_body(
         defaults::FINDING => parse::<Finding>(body),
         defaults::PRESENCE => parse::<Presence>(body),
         defaults::RECEIPT => parse::<Receipt>(body),
+        defaults::REPORT => report::check_report(body).map(|_| ()),
         _ => Ok(()),
     }
 }
@@ -975,6 +985,18 @@ impl Node {
         presence: Presence,
         mut layers: Layers,
     ) -> Response {
+        // Other machines know a participant by this node's prefix and its
+        // id: refuse an id too long for that, rather than let it go out
+        // without the prefix, which every other node would refuse.
+        if self.qualify(&participant).is_none() {
+            return Response::error(
+                ErrorCode::BadRequest,
+                format!(
+                    "{participant} is too long: other machines name it {}{participant}, over 128 characters; use a shorter id",
+                    self.prefix(),
+                ),
+            );
+        }
         let saved = layers.clone();
         layers.set(Layer::Org, self.org.clone());
         let resolved = match layers.resolve() {
@@ -1073,7 +1095,7 @@ impl Node {
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|_| std::fs::write(&tmp, &text))
+            .and_then(|_| noosphere_transport::private::write_private(&tmp, &text))
             .and_then(|_| std::fs::rename(&tmp, path));
         match written {
             Ok(()) => *last = text,
@@ -1167,7 +1189,6 @@ impl Node {
         now: u64,
     ) -> (Vec<(Envelope, Delivered)>, Vec<(Envelope, Delivered)>) {
         let hold = self.hold.as_millis() as u64;
-        let here = format!("-{}", self.id_tag);
         let queued: BTreeSet<MessageId> = st
             .members
             .get(who)
@@ -1186,7 +1207,7 @@ impl Node {
                 Recipient::Participant(p) => p == who,
             };
             if !for_them
-                || e.id.as_str().ends_with(&here)
+                || self.published_here(&e)
                 || e.sent_at_ms + hold < now
                 || queued.contains(&e.id)
                 || st.store.collected(&e.id).iter().any(|c| &c.by == who)
@@ -1347,7 +1368,11 @@ impl Node {
         }
         let remote = if remote_bound {
             let to: Vec<String> = peers.iter().filter_map(|p| p.name()).collect();
-            let reached = self.relay(peers, &self.outgoing(&envelope, share)).await;
+            let reached = match self.outgoing(&envelope, share) {
+                Some(out) => self.relay(peers, &out).await,
+                // A join refuses an id this long: not reached.
+                None => vec![],
+            };
             if !to.is_empty() {
                 self.note(
                     "passed-on",
@@ -1639,14 +1664,39 @@ impl Node {
     }
 }
 
+/// After a failed `accept`: waits a moment and returns `Ok` if the
+/// listener can go on, or gives the error back if it is gone.
+pub(crate) async fn accept_failed(e: std::io::Error, listener: &str) -> std::io::Result<()> {
+    match noosphere_transport::accept_retry(&e) {
+        Some(wait) => {
+            if wait.is_zero() {
+                tracing::debug!(%listener, error = %e, "a connection failed before it was accepted");
+            } else {
+                tracing::warn!(%listener, error = %e, "could not accept a connection; trying again shortly");
+                tokio::time::sleep(wait).await;
+            }
+            Ok(())
+        }
+        None => Err(e),
+    }
+}
+
 pub(crate) fn not_joined(p: &ParticipantId) -> Response {
     Response::error(ErrorCode::NotJoined, format!("{p} has not joined"))
 }
 
-/// Accepts connections and answers their requests until the acceptor fails.
+/// Accepts connections and answers their requests until the acceptor
+/// fails for good: an error that concerns one connection, or a passing
+/// shortage of file descriptors, is logged and the next one accepted.
 pub async fn serve<A: Acceptor>(node: Arc<Node>, mut acceptor: A) -> std::io::Result<()> {
     loop {
-        let stream = acceptor.accept().await?;
+        let stream = match acceptor.accept().await {
+            Ok(s) => s,
+            Err(e) => {
+                accept_failed(e, "local").await?;
+                continue;
+            }
+        };
         let node = node.clone();
         tokio::spawn(async move {
             let mut conn = ServerConn::new(stream);

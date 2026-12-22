@@ -31,6 +31,11 @@ pub const SESSION: &str = "devin/session";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct DevinConfig {
+    /// Days a record of announced work is kept after it was last used,
+    /// then dropped from `.noosphere/<system>-targets.json`. 0 keeps every
+    /// record.
+    #[serde(default = "crate::hosted::default_keep_days")]
+    pub keep_days: u32,
     /// The environment variable holding a service user's key (`cog_…`),
     /// with permission to view the organization's sessions, and to manage
     /// them if messages are to be sent in.
@@ -206,6 +211,7 @@ pub struct DevinQueue {
 
 impl DevinQueue {
     pub fn new(cfg: DevinConfig, mesh: Mesh, dir: &std::path::Path) -> Self {
+        let keep_days = cfg.keep_days;
         Self {
             cfg,
             mesh,
@@ -214,7 +220,7 @@ impl DevinQueue {
                 .timeout(Duration::from_secs(30))
                 .build()
                 .expect("an HTTP client"),
-            targets: Targets::load(dir, "devin"),
+            targets: Targets::load(dir, "devin").keeping_for(keep_days),
             seen: Targets::load(dir, "devin-seen"),
             state: Targets::load(dir, "devin-state"),
         }

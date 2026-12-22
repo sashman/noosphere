@@ -23,7 +23,9 @@ pub const IGNORE_FILE: &str = ".noosphereignore";
 
 /// Always hidden, whatever the settings and `.noosphereignore` say.
 pub const BUILT_IN: &[&str] = &[
-    ".git/",
+    // No trailing slash: in a worktree or submodule `.git` is a file
+    // naming a path outside the project.
+    ".git",
     ".env",
     ".env.*",
     ".envrc",
@@ -47,10 +49,24 @@ pub const BUILT_IN: &[&str] = &[
     ".ssh/",
     ".gnupg/",
     ".docker/config.json",
-    ".kube/config",
+    ".kube/",
+    "kubeconfig*",
     "credentials.json",
+    "*-credentials.json",
+    "service-account*.json",
+    "*.p8",
+    "*.age",
+    ".vault-token",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+    "secrets.toml",
+    "secrets.env",
     "*.tfstate",
     "*.tfstate.*",
+    "*.tfvars",
+    "*.tfvars.json",
+    ".terraform/",
     ".claude/settings.local.json",
     // What a project hides would say where its secrets are.
     ".noosphereignore",
@@ -266,24 +282,40 @@ impl Readable {
     }
 
     /// A shown file's text, if it is text and not too large. Opened by its
-    /// listed path, refusing a link put there since the list was made.
+    /// listed path one folder at a time, refusing a link put in place of
+    /// the file or any folder above it since the list was made.
     fn text(&self, key: &str) -> Option<String> {
-        let path = self.root.join(key);
-        let meta = path.symlink_metadata().ok()?;
+        let file = open_beneath(&self.root, key).ok()?;
+        let meta = file.metadata().ok()?;
         if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
             return None;
         }
         let mut bytes = Vec::new();
-        std::fs::File::open(&path)
-            .ok()?
-            .take(MAX_FILE_BYTES)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        file.take(MAX_FILE_BYTES).read_to_end(&mut bytes).ok()?;
         if bytes.iter().take(8192).any(|b| *b == 0) {
             return None;
         }
         String::from_utf8(bytes).ok()
     }
+}
+
+/// Opens `key` under `root` without following a link at any step, so
+/// nothing swapped in since the scan leads outside the project. Non-blocking,
+/// so a pipe put there cannot hang the run; the caller reads only a
+/// regular file.
+fn open_beneath(root: &Path, key: &str) -> std::io::Result<std::fs::File> {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut dir = openat(CWD, root, dir_flags, Mode::empty())?;
+    let mut parts = key.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            return Ok(openat(&dir, part, flags, Mode::empty())?.into());
+        }
+        dir = openat(&dir, part, dir_flags | OFlags::NOFOLLOW, Mode::empty())?;
+    }
+    Err(std::io::ErrorKind::NotFound.into())
 }
 
 /// A relative path as a key, or `None` if it climbs out (`..`) or is empty.
@@ -398,6 +430,58 @@ mod tests {
         std::fs::remove_file(d.path().join("docs/guide.md")).unwrap();
         std::os::unix::fs::symlink(d.path().join(".env"), d.path().join("docs/guide.md")).unwrap();
         assert_eq!(r.read("docs/guide.md", 1, 10), Found::NotText);
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_after_the_scan_is_refused() {
+        let d = project();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("guide.md"), "outside secret\n").unwrap();
+        let r = Readable::scan(d.path(), &ReadRules::default()).unwrap();
+        std::fs::remove_dir_all(d.path().join("docs")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), d.path().join("docs")).unwrap();
+        assert_eq!(r.read("docs/guide.md", 1, 10), Found::NotText);
+        assert!(r.grep("outside", None, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn infrastructure_secrets_and_a_worktree_git_file_are_hidden() {
+        let d = tempfile::tempdir().unwrap();
+        let w = |p: &str, s: &str| {
+            let p = d.path().join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, s).unwrap();
+        };
+        let secret = [
+            "prod.tfvars",
+            "env/prod.auto.tfvars",
+            ".terraform/terraform.tfstate",
+            ".terraform/providers/x/creds",
+            ".vault-token",
+            "service-account-x.json",
+            "deploy/gcp-credentials.json",
+            ".kube/cache/token",
+            "kubeconfig-prod",
+            "AuthKey_X.p8",
+            "keys.age",
+            "secrets.yaml",
+            // A worktree's or submodule's `.git` is a file.
+            ".git",
+        ];
+        for p in secret {
+            w(p, "gitdir: /home/someone/elsewhere\n");
+        }
+        w("main.tf", "resource {}\n");
+        w("src/secrets.rs", "fn redact() {}\n");
+        let rules = ReadRules {
+            patterns: vec![],
+            gitignore: false,
+        };
+        let r = Readable::scan(d.path(), &rules).unwrap();
+        assert_eq!(files(&r), vec!["main.tf", "src/secrets.rs"]);
+        for p in secret {
+            assert!(r.hides(p), "{p}");
+        }
     }
 
     #[test]

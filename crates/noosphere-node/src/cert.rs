@@ -275,6 +275,11 @@ pub fn verify_cert(cert: &NodeCert, issuers: &[String], now: u64) -> Result<(), 
     if !identity::verify(&cert.issuer, &cert_message(cert), &cert.sig) {
         return Err(CertError::BadSignature);
     }
+    check_times(cert, now)
+}
+
+/// Whether `cert` is in force at `now`, as far as its times go.
+fn check_times(cert: &NodeCert, now: u64) -> Result<(), CertError> {
     if cert.issued > now + CLOCK_SKEW_SECS {
         return Err(CertError::NotYetValid);
     }
@@ -488,6 +493,11 @@ impl CertTrust {
         // What was saved is checked each time it is used, so it is read
         // as it is.
         if let Some(path) = &trust.store_path {
+            // An older release may have left them readable by others.
+            noosphere_transport::private::make_private(path);
+            noosphere_transport::private::make_private(
+                &trust.revoked_path().expect("with a store"),
+            );
             let mut state = trust.state.write().unwrap_or_else(|e| e.into_inner());
             for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
                 if let Ok(cert) = serde_json::from_str::<NodeCert>(line)
@@ -552,7 +562,9 @@ impl CertTrust {
                 text.push('\n');
             }
             let tmp = path.with_extension("tmp");
-            if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
+            if let Err(e) = noosphere_transport::private::write_private(&tmp, text)
+                .and_then(|()| std::fs::rename(&tmp, &path))
+            {
                 tracing::warn!(error = %e, path = %path.display(), "revocations not saved");
             }
         }
@@ -585,9 +597,32 @@ impl CertTrust {
 
     fn take(&self, cert: &NodeCert) -> CertOutcome {
         let now = self.now();
-        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
-        if let Err(e) = state.check(cert, now) {
+        // The signature is checked without holding the lock, so a node
+        // shown many certificates does not hold up every lookup meanwhile.
+        // One taken already had its signature checked then.
+        let (known, issuers) = {
+            let state = self.read();
+            (
+                state.certs.get(&cert.node) == Some(cert),
+                state.issuers.clone(),
+            )
+        };
+        let checked = if known {
+            check_times(cert, now)
+        } else {
+            verify_cert(cert, &issuers, now)
+        };
+        if let Err(e) = checked {
             return CertOutcome::Refused(e);
+        }
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        // Checked again, cheaply: the issuers or revocations may have
+        // changed meanwhile.
+        if !state.issuers.contains(&cert.issuer) {
+            return CertOutcome::Refused(CertError::UnknownIssuer);
+        }
+        if state.revoked.iter().any(|r| revokes(r, cert)) {
+            return CertOutcome::Refused(CertError::Revoked);
         }
         if let Some(have) = state.certs.get(&cert.node)
             && (have == cert || have.issued > cert.issued)
@@ -609,7 +644,9 @@ impl CertTrust {
             text.push('\n');
         }
         let tmp = path.with_extension("tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+        if let Err(e) = noosphere_transport::private::write_private(&tmp, text)
+            .and_then(|()| std::fs::rename(&tmp, path))
+        {
             tracing::warn!(error = %e, path = %path.display(), "certificates not saved");
         }
     }
@@ -825,6 +862,20 @@ mod tests {
         CertTrust::open(&issuers, Some(dir.join("certs.jsonl")), None)
             .unwrap()
             .with_clock(move || clock.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[test]
+    fn saved_certificates_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("certs.jsonl");
+        // As an older release, or a program without the umask, left it.
+        std::fs::write(&store, "").unwrap();
+        std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(1_000));
+        let _trust = source(dir.path(), &NodeKey::generate(), clock);
+        assert_eq!(mode(&store), 0o600);
     }
 
     #[test]

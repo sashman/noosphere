@@ -42,6 +42,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $_ := set $s "signing-key" (printf "/etc/noosphere/signing/%s" .Values.enroll.signingKey.secretKey) -}}
 {{- end -}}
 {{- $_ := set $s "audit" (ternary "audit.jsonl" "off" .Values.enroll.audit) -}}
+{{- if not (hasKey $s "audit-split") -}}
+{{- $_ := set $s "audit-split" "monthly" -}}
+{{- end -}}
 {{- if .Values.enroll.scim.enabled -}}
 {{- $_ := set $s "scim" (dict "listen" (printf "0.0.0.0:%v" .Values.enroll.scim.port) "token-file" (printf "/etc/noosphere/scim/%s" .Values.enroll.scim.tokenSecretKey)) -}}
 {{- end -}}
@@ -54,6 +57,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $s := deepCopy .Values.console.settings -}}
 {{- $_ := set $s "listen" (printf "0.0.0.0:%v" .Values.console.port) -}}
 {{- $_ := set $s "audit" (ternary "/var/lib/noosphere-console/audit.jsonl" "off" .Values.enroll.audit) -}}
+{{- if not (hasKey $s "audit-split") -}}
+{{- $_ := set $s "audit-split" "monthly" -}}
+{{- end -}}
 {{- if .Values.console.clientSecret.existingSecret -}}
 {{- $oidc := get $s "oidc" | default dict -}}
 {{- $_ := set $oidc "client-secret-file" (printf "/etc/noosphere/console-secret/%s" .Values.console.clientSecret.secretKey) -}}

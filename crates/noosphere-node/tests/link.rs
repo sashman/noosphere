@@ -2586,3 +2586,589 @@ async fn a_revocation_on_the_org_node_closes_a_node_out_everywhere() {
     assert_eq!(ann.len(), 1, "{ann:?}");
     assert_eq!(ann[0]["from"], "org");
 }
+
+/// An identity source that notes which node each certificate and key
+/// change it is shown is for.
+struct Counting {
+    inner: Arc<dyn IdentitySource>,
+    shown: std::sync::Mutex<Vec<String>>,
+}
+
+impl Counting {
+    fn shown(&self) -> Vec<String> {
+        self.shown.lock().unwrap().clone()
+    }
+}
+
+impl IdentitySource for Counting {
+    fn by_key(&self, key: &str) -> Option<noosphere_node::NodeIdentity> {
+        self.inner.by_key(key)
+    }
+    fn by_name(&self, node: &str) -> Option<(String, noosphere_node::NodeIdentity)> {
+        self.inner.by_name(node)
+    }
+    fn describe(&self) -> String {
+        self.inner.describe()
+    }
+    fn key_changes(&self) -> Vec<noosphere_node::identity::KeyChange> {
+        self.inner.key_changes()
+    }
+    fn take_key_change(
+        &self,
+        change: &noosphere_node::identity::KeyChange,
+    ) -> noosphere_node::identity::KeyChangeOutcome {
+        self.shown
+            .lock()
+            .unwrap()
+            .push(format!("change {}", change.node));
+        self.inner.take_key_change(change)
+    }
+    fn certificates(&self) -> Vec<noosphere_node::cert::NodeCert> {
+        self.inner.certificates()
+    }
+    fn take_certificate(
+        &self,
+        cert: &noosphere_node::cert::NodeCert,
+    ) -> noosphere_node::cert::CertOutcome {
+        self.shown
+            .lock()
+            .unwrap()
+            .push(format!("cert {}", cert.node));
+        self.inner.take_certificate(cert)
+    }
+}
+
+#[tokio::test]
+async fn a_node_that_has_not_proved_its_key_is_shown_and_costs_little() {
+    let dir = tempfile::tempdir().unwrap();
+    let signing = NodeKey::generate();
+    let issuers = dir.path().join("org-ca");
+    std::fs::write(&issuers, format!("{} acme\n", signing.public())).unwrap();
+    let (hub_key, ann_key, ben_key, cy_key) = (
+        NodeKey::generate(),
+        NodeKey::generate(),
+        NodeKey::generate(),
+        NodeKey::generate(),
+    );
+    let hub_cert = certify(&signing, "org", &hub_key, "platform", 3600, true);
+    let ann_cert = certify(&signing, "ann", &ann_key, "ann", 3600, false);
+    let ben_cert = certify(&signing, "ben", &ben_key, "ben", 3600, false);
+    let cy_cert = certify(&signing, "cy", &cy_key, "cy", 3600, false);
+    let source = Arc::new(Counting {
+        inner: Arc::new(noosphere_node::cert::CertTrust::open(&issuers, None, None).unwrap()),
+        shown: Default::default(),
+    });
+    let links = TcpAcceptor::bind("127.0.0.1:0").await.unwrap();
+    let addr = links.local_addr().unwrap().to_string();
+    let hub = Node::builder()
+        .name("org")
+        .person("platform")
+        .key(hub_key)
+        .trust(source.clone() as Arc<dyn IdentitySource>)
+        .own_cert(Some(hub_cert.clone()))
+        .hub(true)
+        .build();
+    let _serving = tokio::spawn(serve_links(hub.clone(), links));
+    // The org node knows Ben's certificate: the roster it could hand out.
+    source.take_certificate(&ben_cert);
+
+    // Anyone gets the org node's own certificate in its challenge, and
+    // nothing else.
+    let mallory = NodeKey::generate();
+    let mut c = link_client(&addr, &mallory).await;
+    let r = c
+        .request(Request::Hello {
+            node: "mallory".into(),
+            nonce: "n0nce".into(),
+        })
+        .await
+        .unwrap();
+    let Response::Challenge {
+        nonce,
+        certs,
+        changes,
+        ..
+    } = r
+    else {
+        panic!("{r:?}")
+    };
+    assert_eq!(*certs, vec![hub_cert.clone()]);
+    assert!(changes.iter().all(|c| c.node == "org"), "{changes:?}");
+
+    // An untrusted key showing Ann's real certificate and a change of a key
+    // no one knows: refused, and neither is even looked at.
+    let (_, change) = NodeKey::generate().rotate("ghost", 1);
+    source.shown.lock().unwrap().clear();
+    let r = c
+        .request(Request::Link {
+            node: "mallory".into(),
+            addr: None,
+            key: mallory.public(),
+            proof: mallory.sign(&noosphere_node::identity::dial_message(
+                &nonce, "mallory", "org",
+            )),
+            changes: vec![change],
+            certs: vec![ann_cert.clone(), ben_cert.clone()],
+        })
+        .await
+        .unwrap();
+    assert!(is_error(&r, ErrorCode::Unauthorized), "{r:?}");
+    assert!(source.shown().is_empty(), "{:?}", source.shown());
+    assert!(source.certificates().iter().all(|c| c.node != "ann"));
+
+    // Ann, holding her key, links with her certificate and Cy's: her own
+    // is taken to trust her, Cy's once she has proved her key.
+    let mut c = link_client(&addr, &ann_key).await;
+    let r = c
+        .request(Request::Hello {
+            node: "ann".into(),
+            nonce: "n0nce".into(),
+        })
+        .await
+        .unwrap();
+    let Response::Challenge { nonce, .. } = r else {
+        panic!("{r:?}")
+    };
+    let r = c
+        .request(Request::Link {
+            node: "ann".into(),
+            addr: None,
+            key: ann_key.public(),
+            proof: ann_key.sign(&noosphere_node::identity::dial_message(
+                &nonce, "ann", "org",
+            )),
+            changes: vec![],
+            certs: vec![cy_cert.clone(), ann_cert.clone()],
+        })
+        .await
+        .unwrap();
+    assert_eq!(r, Response::Linked { node: "org".into() });
+    assert_eq!(source.shown(), vec!["cert ann", "cert cy"]);
+    assert!(source.certificates().iter().any(|c| c.node == "cy"));
+}
+
+#[tokio::test]
+async fn a_link_connection_must_link_in_time_and_few_may_wait() {
+    let mut o = org(&[("alpha", "sash"), ("bravo", "bea")]);
+    let bravo_key = o.keys.remove("bravo").unwrap();
+    let node = Node::builder()
+        .name("alpha")
+        .person("sash")
+        .key(o.keys.remove("alpha").unwrap())
+        .trust(o.trust.clone())
+        .poll_every(Duration::from_millis(50))
+        .build();
+    let links = TcpAcceptor::bind("127.0.0.1:0").await.unwrap();
+    let addr = links.local_addr().unwrap().to_string();
+    let limits = noosphere_node::LinkLimits {
+        deadline: Duration::from_millis(1_500),
+        idle: Duration::from_millis(1_000),
+        unlinked: 2,
+        ..Default::default()
+    };
+    let _serving = tokio::spawn(noosphere_node::serve_links_with(
+        node.clone(),
+        links,
+        limits,
+    ));
+
+    // Encrypted, then silent: closed once the wait is up.
+    let mut quiet = link_client(&addr, &bravo_key).await;
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    assert!(quiet.request(Request::Ping).await.is_err(), "closed");
+
+    // Two may wait at once; a third is closed before its handshake.
+    let first = link_client(&addr, &bravo_key).await;
+    let _second = link_client(&addr, &bravo_key).await;
+    assert!(
+        noosphere_node::dial_encrypted(&addr, &bravo_key)
+            .await
+            .is_err()
+    );
+    // One goes: there is room again, and a link that comes in time links.
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut c = link_client(&addr, &bravo_key).await;
+    let r = link_as(&mut c, "bravo", &bravo_key, "alpha").await;
+    assert_eq!(
+        r,
+        Response::Linked {
+            node: "alpha".into()
+        }
+    );
+    // Linked, it no longer counts as waiting.
+    let _third = link_client(&addr, &bravo_key).await;
+    // A linked connection has no such wait.
+    let (reader, writer) = c.into_parts();
+    let c = TwoWay::start(
+        reader,
+        writer,
+        Arc::new(|r| {
+            Box::pin(async move {
+                match r {
+                    Request::Participants => Response::Participants { items: vec![] },
+                    _ => Response::error(ErrorCode::NotFound, "nothing here"),
+                }
+            })
+        }),
+    );
+    tokio::time::sleep(Duration::from_millis(1_700)).await;
+    let r = c.request(Request::Ping).await.unwrap();
+    assert!(matches!(r, Response::Pong { .. }), "{r:?}");
+}
+
+#[tokio::test]
+async fn nodes_whose_names_give_the_same_id_tag_are_told_apart() {
+    // `ann.laptop` and `ann_laptop` end their message ids the same way.
+    let mut o = org(&[("ann.laptop", "ann"), ("ann_laptop", "bea")]);
+    let here = start(&mut o, "ann.laptop", &[]).await;
+    let there = start(&mut o, "ann_laptop", &[&here.link_addr]).await;
+    until_links(&here.node, 1).await;
+    let mut bob = join(&there.local, "bob").await;
+    let (intent_id, _) = publish(
+        &mut bob,
+        draft(
+            "bob",
+            Recipient::Mesh,
+            &retry_intent("Wrap send() with retries and exponential backoff."),
+            None,
+        ),
+    )
+    .await;
+    let mut admin = Client::connect(&here.local).await.unwrap();
+    for _ in 0..60 {
+        if messages(&mut admin).await.iter().any(|e| e.id == intent_id) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Alice joins later: the intent from the other node is hers to see,
+    // not taken for one published here, and its plan is fetched.
+    let mut alice = join_with(
+        &here.local,
+        "alice",
+        Some("Retry library with exponential backoff"),
+        None,
+    )
+    .await;
+    let got = inbox_until(&mut alice, "alice", 1, 3_000).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].envelope.id, intent_id);
+    assert_eq!(got[0].envelope.from.as_str(), "bea/ann_laptop/bob");
+    assert!(got[0].envelope.body_as::<Intent>().unwrap().plan.is_some());
+}
+
+/// An org node holding, for Carol on charlie, a finding from alpha, one
+/// from bravo, and one more from alpha; and charlie, which trusts bravo
+/// only as `bravo_line` says, starting to catch up from the org node. Its
+/// cursors are kept in `dir`.
+async fn catch_up_with(
+    dir: &std::path::Path,
+    bravo_line: Option<String>,
+) -> (Started, Started, C, std::path::PathBuf) {
+    let charlie_key = NodeKey::generate();
+    let mut o = org(&[("org", "platform"), ("alpha", "sash"), ("bravo", "bea")]);
+    o.list
+        .push_str(&format!("{} carl charlie\n", charlie_key.public()));
+    o.trust = Arc::new(TrustList::parse(&o.list, "test").unwrap());
+    let trust_file = dir.join("charlie-trust");
+    let mut lines: String = o
+        .list
+        .lines()
+        .filter(|l| !l.ends_with(" bravo"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    if let Some(l) = bravo_line {
+        lines.push_str(&l);
+    }
+    std::fs::write(&trust_file, lines).unwrap();
+
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let alpha = start(&mut o, "alpha", &[&hub.link_addr]).await;
+    let bravo = start(&mut o, "bravo", &[&hub.link_addr]).await;
+    until_links(&hub.node, 2).await;
+    let mut ann = join(&alpha.local, "ann").await;
+    let mut bob = join(&bravo.local, "bob").await;
+    let about = MessageId::new("1-0-elsewhere").unwrap();
+    let carol = Recipient::Participant(pid("carl/charlie/carol"));
+    for (who, n) in [("ann", 1), ("bob", 2), ("ann", 3)] {
+        let c = if who == "ann" { &mut ann } else { &mut bob };
+        publish(
+            c,
+            draft(
+                who,
+                carol.clone(),
+                &finding_for(&about, &format!("{n}")),
+                None,
+            ),
+        )
+        .await;
+    }
+
+    let node = Node::builder()
+        .name("charlie")
+        .person("carl")
+        .key(charlie_key)
+        .trust(Arc::new(
+            noosphere_node::TrustFile::open(&trust_file).unwrap(),
+        ))
+        .cursor_file(dir.join("cursors.json"))
+        .poll_every(Duration::from_millis(50))
+        .build();
+    node.watch_trust(Duration::from_millis(100));
+    let (local, acceptor) = memory::pair();
+    let tasks = vec![tokio::spawn(serve(node.clone(), acceptor)).abort_handle()];
+    let c = join(&local, "carol").await;
+    node.link(&hub.link_addr);
+    let charlie = Started {
+        node,
+        local,
+        link_addr: String::new(),
+        tasks,
+    };
+    (hub, charlie, c, trust_file)
+}
+
+/// The cursors a node saved, by node; none without the file.
+fn saved_cursors(path: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn summaries(got: &[Delivered]) -> Vec<String> {
+    let mut s: Vec<String> = got
+        .iter()
+        .map(|d| d.envelope.body_as::<Finding>().unwrap().summary)
+        .collect();
+    s.sort();
+    s
+}
+
+#[tokio::test]
+async fn a_catch_up_waits_for_what_it_cannot_take_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_hub, _charlie, mut carol, trust_file) = catch_up_with(dir.path(), None).await;
+    let cursors = dir.path().join("cursors.json");
+
+    // Bravo is not trusted on charlie yet: the rest arrives, and the
+    // cursor stays before bravo's finding.
+    let got = inbox_until(&mut carol, "carol", 2, 3_000).await;
+    assert_eq!(summaries(&got), vec!["1", "3"]);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(inbox(&mut carol, "carol", 0, None).await.is_empty());
+    assert!(
+        saved_cursors(&cursors).is_empty(),
+        "the cursor did not move past it"
+    );
+
+    // Charlie comes to trust bravo: its finding arrives at the next poll,
+    // once, and the cursor moves on.
+    let bravo_line = _hub
+        .node
+        .identity_source()
+        .unwrap()
+        .by_name("bravo")
+        .map(|(k, _)| format!("{k} bea bravo\n"))
+        .unwrap();
+    let mut text = std::fs::read_to_string(&trust_file).unwrap();
+    text.push_str(&bravo_line);
+    std::fs::write(&trust_file, text).unwrap();
+    let got = inbox_until(&mut carol, "carol", 1, 3_000).await;
+    assert_eq!(summaries(&got), vec!["2"]);
+    assert!(saved_cursors(&cursors).contains_key("org"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(inbox(&mut carol, "carol", 0, None).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_catch_up_moves_past_what_can_never_be_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    // Charlie trusts another key as bravo's: bravo's signature never
+    // checks out there.
+    let wrong = format!("{} bea bravo\n", NodeKey::generate().public());
+    let (_hub, _charlie, mut carol, _) = catch_up_with(dir.path(), Some(wrong)).await;
+    let cursors = dir.path().join("cursors.json");
+    let got = inbox_until(&mut carol, "carol", 2, 3_000).await;
+    assert_eq!(summaries(&got), vec!["1", "3"]);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !saved_cursors(&cursors).contains_key("org") {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the cursor moved on"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A local acceptor whose first `accept` fails as when the process is out
+/// of file descriptors.
+struct OutOfFiles {
+    inner: memory::MemoryAcceptor,
+    failed: bool,
+}
+
+impl noosphere_transport::Acceptor for OutOfFiles {
+    type Stream = DuplexStream;
+
+    async fn accept(&mut self) -> std::io::Result<DuplexStream> {
+        if !self.failed {
+            self.failed = true;
+            return Err(std::io::Error::from_raw_os_error(24));
+        }
+        self.inner.accept().await
+    }
+}
+
+#[tokio::test]
+async fn a_failed_accept_does_not_stop_a_listener() {
+    use noosphere_transport::Dialer;
+    let mut o = org(&[("alpha", "sash"), ("bravo", "bea")]);
+    let bravo_key = o.keys.remove("bravo").unwrap();
+    let node = Node::builder()
+        .name("alpha")
+        .person("sash")
+        .key(o.keys.remove("alpha").unwrap())
+        .trust(o.trust.clone())
+        .build();
+    let (local, acceptor) = memory::pair();
+    let served = tokio::spawn(serve(
+        node.clone(),
+        OutOfFiles {
+            inner: acceptor,
+            failed: false,
+        },
+    ));
+    let (links, link_acceptor) = memory::pair();
+    let _links = tokio::spawn(serve_links(
+        node.clone(),
+        OutOfFiles {
+            inner: link_acceptor,
+            failed: false,
+        },
+    ));
+
+    let mut c = Client::connect(&local).await.unwrap();
+    let r = c.request(Request::Ping).await.unwrap();
+    assert!(matches!(r, Response::Pong { .. }), "{r:?}");
+
+    let stream = links.dial().await.unwrap();
+    let enc = noosphere_transport::noise::dial(stream, &bravo_key.link_key())
+        .await
+        .unwrap();
+    let mut l = Client::new(Box::new(enc.stream) as BoxStream);
+    let r = l
+        .request(Request::Hello {
+            node: "bravo".into(),
+            nonce: "n0nce".into(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(r, Response::Challenge { .. }), "{r:?}");
+
+    // A listener that is gone for good still ends.
+    drop(c);
+    drop(local);
+    let r = tokio::time::timeout(Duration::from_secs(2), served)
+        .await
+        .expect("serve ended")
+        .unwrap();
+    assert!(r.is_err());
+}
+
+#[tokio::test]
+async fn a_participant_id_too_long_to_name_elsewhere_cannot_join() {
+    let mut o = org(&[("alpha", "sash")]);
+    let alpha = start(&mut o, "alpha", &[]).await;
+    // Elsewhere it is `sash/alpha/` and the id: at most 128 characters.
+    let fits = "a".repeat(128 - "sash/alpha/".len());
+    join(&alpha.local, &fits).await;
+    let mut c = Client::connect(&alpha.local).await.unwrap();
+    let r = c
+        .request(Request::Join {
+            participant: pid(&format!("{fits}b")),
+            presence: Presence {
+                name: "long".into(),
+                purpose: None,
+                repos: vec![],
+                uses: vec![],
+                owner: None,
+                harness: None,
+            },
+            layers: Layers::new(),
+        })
+        .await
+        .unwrap();
+    match r {
+        Response::Error {
+            code: ErrorCode::BadRequest,
+            message,
+        } => assert!(message.contains("too long"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_org_node_keeps_only_what_a_report_has() {
+    let mut o = org(&[("org", "platform"), ("alpha", "sash")]);
+    let alpha_key = o.keys.remove("alpha").unwrap();
+    let hub = start_as(&mut o, "org", &[], true).await;
+    let mut c = link_client(&hub.link_addr, &alpha_key).await;
+    let r = link_as(&mut c, "alpha", &alpha_key, "org").await;
+    assert!(matches!(r, Response::Linked { .. }), "{r:?}");
+    let (reader, writer) = c.into_parts();
+    let c = TwoWay::start(
+        reader,
+        writer,
+        Arc::new(|r| {
+            Box::pin(async move {
+                match r {
+                    Request::Participants => Response::Participants { items: vec![] },
+                    _ => Response::error(ErrorCode::NotFound, "nothing here"),
+                }
+            })
+        }),
+    );
+    let report = |n: u64, body: serde_json::Value| {
+        let e = Envelope {
+            id: MessageId::new(format!("{n}-0-alpha")).unwrap(),
+            from: pid("sash/alpha/node"),
+            to: Recipient::Mesh,
+            category: CategoryId::new("report").unwrap(),
+            concerns: vec![],
+            in_reply_to: None,
+            sent_at_ms: n,
+            body,
+        };
+        Request::Relay {
+            signature: alpha_key.sign_envelope(&e),
+            envelope: e,
+            origin: "alpha".into(),
+        }
+    };
+
+    // Too big, or lines per plan at the counts level: refused.
+    let big = serde_json::json!({"level": "counts", "padding": "x".repeat(600 * 1024)});
+    let r = c.request(report(1, big)).await.unwrap();
+    assert!(is_error(&r, ErrorCode::BadRequest), "{r:?}");
+    let leaky = serde_json::json!({"level": "counts", "conversations": [{"id": "p1"}]});
+    let r = c.request(report(2, leaky)).await.unwrap();
+    assert!(is_error(&r, ErrorCode::BadRequest), "{r:?}");
+
+    // A field a report does not have is not kept in the journal.
+    let odd = serde_json::json!({"level": "counts", "plans": {"announced": 2}, "notes": "hello"});
+    let r = c.request(report(3, odd)).await.unwrap();
+    assert!(matches!(r, Response::Relayed { .. }), "{r:?}");
+    let mut watch = Client::connect(&hub.local).await.unwrap();
+    let got: Vec<JournalEntry> = journal(&mut watch, None)
+        .await
+        .into_iter()
+        .filter(|e| e.kind == "reported")
+        .collect();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].data["plans"]["announced"], 2);
+    assert_eq!(got[0].data["node"], "alpha");
+    assert!(got[0].data.get("notes").is_none(), "{:?}", got[0].data);
+}

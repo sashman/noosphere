@@ -100,10 +100,35 @@ pub fn intent_of(work: &WorkEvent, repo: Option<&str>) -> Intent {
 /// synced, then renamed over the old one, so a crash or a full disk leaves
 /// the old file as it was. A file that does not parse is kept as `.bak` and
 /// reported, not silently read as empty.
+///
+/// Each record carries when it was last used (put or read). With
+/// [`Targets::keeping_for`], records unused for that many days are dropped
+/// when the file is loaded and when it is written: work abandoned long ago,
+/// not work still going, which the adapter reads or updates as it goes.
 pub struct Targets<T> {
     path: PathBuf,
-    map: std::sync::Mutex<BTreeMap<String, T>>,
+    map: std::sync::Mutex<BTreeMap<String, Kept<T>>>,
+    /// Drop records unused for this long; `None` keeps every one.
+    keep_ms: Option<u64>,
 }
+
+/// A record and when it was last used.
+#[derive(Clone, Serialize, serde::Deserialize)]
+struct Kept<T> {
+    target: T,
+    used_ms: u64,
+}
+
+/// Days a hosted adapter keeps a record it has not used.
+pub fn default_keep_days() -> u32 {
+    90
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+/// Reading a record writes the file again only when its time is at least
+/// this old, so a busy adapter does not rewrite it on every read.
+const USED_WRITE_MS: u64 = DAY_MS;
 
 impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
     pub fn load(dir: &Path, system: &str) -> Self {
@@ -111,7 +136,7 @@ impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
             .join(".noosphere")
             .join(format!("{system}-targets.json"));
         let map = match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_json::from_str(&text) {
+            Ok(text) => match parse::<T>(&text) {
                 Ok(map) => map,
                 Err(e) => {
                     let bak = path.with_extension("json.bak");
@@ -137,6 +162,47 @@ impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
         Self {
             path,
             map: std::sync::Mutex::new(map),
+            keep_ms: None,
+        }
+    }
+
+    /// Drops records unused for `days` days (0: keeps every one), now and
+    /// whenever the file is written.
+    pub fn keeping_for(mut self, days: u32) -> Self {
+        self.keep_ms = (days > 0).then(|| u64::from(days) * DAY_MS);
+        if let Ok(mut map) = self.map.lock()
+            && self.prune(&mut map, crate::now_ms())
+            && let Err(e) = self.write(&map)
+        {
+            eprintln!("noosphere: writing {}: {e}", self.path.display());
+        }
+        self
+    }
+
+    /// Drops records unused for longer than the keep time; whether any were.
+    fn prune(&self, map: &mut BTreeMap<String, Kept<T>>, now_ms: u64) -> bool {
+        let Some(keep) = self.keep_ms else {
+            return false;
+        };
+        let before = map.len();
+        map.retain(|_, k| now_ms.saturating_sub(k.used_ms) <= keep);
+        map.len() != before
+    }
+
+    /// Notes that `handle` was used now, writing the file if its time was
+    /// old enough to matter.
+    fn used(&self, map: &mut BTreeMap<String, Kept<T>>, handle: &str) {
+        let now = crate::now_ms();
+        let Some(k) = map.get_mut(handle) else {
+            return;
+        };
+        let stale = now.saturating_sub(k.used_ms) >= USED_WRITE_MS;
+        k.used_ms = now;
+        if stale
+            && self.keep_ms.is_some()
+            && let Err(e) = self.write(map)
+        {
+            eprintln!("noosphere: writing {}: {e}", self.path.display());
         }
     }
 
@@ -154,29 +220,43 @@ impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
     }
 
     pub fn get(&self, handle: &str) -> Option<T> {
-        self.map.lock().ok()?.get(handle).cloned()
+        let mut map = self.map.lock().ok()?;
+        let found = map.get(handle).map(|k| k.target.clone())?;
+        self.used(&mut map, handle);
+        Some(found)
     }
 
     /// The first target that `pick` accepts, with its handle.
     pub fn find(&self, pick: impl Fn(&T) -> bool) -> Option<(String, T)> {
-        let map = self.map.lock().ok()?;
-        map.iter()
-            .find(|(_, t)| pick(t))
-            .map(|(h, t)| (h.clone(), t.clone()))
+        let mut map = self.map.lock().ok()?;
+        let (handle, target) = map
+            .iter()
+            .find(|(_, k)| pick(&k.target))
+            .map(|(h, k)| (h.clone(), k.target.clone()))?;
+        self.used(&mut map, &handle);
+        Some((handle, target))
     }
 
     /// Records `target` under `handle` and writes the file. A write that
     /// fails is logged; the record is still kept for this run.
     pub fn put(&self, handle: &str, target: T) {
         if let Ok(mut map) = self.map.lock() {
-            map.insert(handle.to_owned(), target);
+            let now = crate::now_ms();
+            map.insert(
+                handle.to_owned(),
+                Kept {
+                    target,
+                    used_ms: now,
+                },
+            );
+            self.prune(&mut map, now);
             if let Err(e) = self.write(&map) {
                 eprintln!("noosphere: writing {}: {e}", self.path.display());
             }
         }
     }
 
-    fn write(&self, map: &BTreeMap<String, T>) -> std::io::Result<()> {
+    fn write(&self, map: &BTreeMap<String, Kept<T>>) -> std::io::Result<()> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let dir = self.path.parent().unwrap_or(Path::new("."));
@@ -201,6 +281,27 @@ impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
         }
         written
     }
+}
+
+/// Reads a targets file: records with when they were last used, or, from
+/// before 0.6.2, bare records, counted as used now.
+fn parse<T: DeserializeOwned>(text: &str) -> serde_json::Result<BTreeMap<String, Kept<T>>> {
+    serde_json::from_str::<BTreeMap<String, Kept<T>>>(text).or_else(|e| {
+        let old: BTreeMap<String, T> = serde_json::from_str(text).map_err(|_| e)?;
+        let now = crate::now_ms();
+        Ok(old
+            .into_iter()
+            .map(|(h, target)| {
+                (
+                    h,
+                    Kept {
+                        target,
+                        used_ms: now,
+                    },
+                )
+            })
+            .collect())
+    })
 }
 
 /// Whether `sig_hex` is the HMAC-SHA256 of `body` under `secret`, compared
@@ -342,6 +443,59 @@ mod tests {
         let file = dir.path().join(".noosphere/fake-targets.json");
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn records_unused_for_the_keep_time_are_dropped_and_used_ones_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".noosphere");
+        std::fs::create_dir_all(&state).unwrap();
+        let file = state.join("fake-targets.json");
+        let now = crate::now_ms();
+        let days_ago = |d: u64| now - d * DAY_MS;
+        std::fs::write(
+            &file,
+            serde_json::json!({
+                "old": {"target": 1, "used_ms": days_ago(91)},
+                "recent": {"target": 2, "used_ms": days_ago(89)},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Without a keep time nothing is dropped.
+        let t: Targets<u64> = Targets::load(dir.path(), "fake");
+        assert_eq!(t.get("old"), Some(1));
+        // Kept for 90 days: the abandoned one goes, from the file too.
+        std::fs::write(
+            &file,
+            serde_json::json!({
+                "old": {"target": 1, "used_ms": days_ago(91)},
+                "recent": {"target": 2, "used_ms": days_ago(89)},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let t: Targets<u64> = Targets::load(dir.path(), "fake").keeping_for(90);
+        assert_eq!(t.get("old"), None);
+        assert_eq!(t.get("recent"), Some(2));
+        let on_disk: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(on_disk.get("old").is_none());
+        // Reading it counted as use, and was written: it is now fresh.
+        assert!(on_disk["recent"]["used_ms"].as_u64().unwrap() >= now);
+        // 0 keeps every record.
+        let t: Targets<u64> = Targets::load(dir.path(), "fake").keeping_for(0);
+        assert_eq!(t.get("recent"), Some(2));
+    }
+
+    #[test]
+    fn a_targets_file_from_before_0_6_2_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".noosphere");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("fake-targets.json"), r#"{"h1": 7}"#).unwrap();
+        let t: Targets<u64> = Targets::load(dir.path(), "fake").keeping_for(90);
+        assert_eq!(t.get("h1"), Some(7));
     }
 
     #[test]

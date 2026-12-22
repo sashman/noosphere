@@ -11,7 +11,8 @@
 _nf_check() {
   case $2 in
     *[[:space:]\|\&\"\'\\]*)
-      echo "$1 is $2, which has a space or one of | & \" ' \\ in it." >&2
+      # printf, not echo: dash's echo reads backslashes in the path.
+      printf '%s is %s, which has a space or one of | & " '"'"' \\ in it.\n' "$1" "$2" >&2
       echo "The setup scripts cannot write it into config safely; use a path without them (for the binaries, NOOSPHERE_BIN_DIR)." >&2
       exit 1 ;;
   esac

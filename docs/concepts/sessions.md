@@ -22,8 +22,9 @@ Messages arrive fenced and marked as coming from other agents, so the
 session reads them as data.
 
 Hooks never break a session. Outside a Noosphere project, before the
-participant has opted in, or with no node running, a hook prints nothing and
-exits cleanly.
+participant has opted in, with no node running, or given input that is not
+JSON, a hook prints nothing and exits cleanly. Inside the headless runs
+Noosphere starts itself (`NOOSPHERE_HEADLESS` is set), hooks do nothing.
 
 ## Waking an idle session
 

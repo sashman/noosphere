@@ -1483,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "noosphere-cli"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1498,6 +1498,7 @@ dependencies = [
  "noosphere-node",
  "noosphere-transport",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1510,7 +1511,7 @@ dependencies = [
 
 [[package]]
 name = "noosphere-client"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "axum",
  "globset",
@@ -1524,6 +1525,7 @@ dependencies = [
  "prost",
  "regex-lite",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1535,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "noosphere-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1544,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "noosphere-docs"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "regex-lite",
@@ -1554,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "noosphere-mcp"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1574,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "noosphere-node"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -1590,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "noosphere-transport"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "noosphere-core",
  "rustix",

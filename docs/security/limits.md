@@ -20,6 +20,9 @@ work not yet built.
   every node** ([To every linked node](what-leaves.md#to-every-linked-node)).
 - <strong class="st">Limit.</strong> **Intents do not expire for their
   receivers** ([To every linked node](what-leaves.md#to-every-linked-node)).
+- <strong class="st">Limit.</strong> **A missed message a node still
+  cannot take ten minutes into catching up is skipped,** with a warning
+  ([What a link may do](network.md#what-a-link-may-do)).
 - <strong class="st">Limit.</strong> **Addressed messages are readable at
   the org node** ([Only to the one it is for](what-leaves.md#only-to-the-one-it-is-for)).
 
@@ -55,18 +58,15 @@ work not yet built.
 
 - <strong class="st">Limit.</strong> **Anything that can open the socket
   is every participant on the node** ([The node's socket](local.md#the-nodes-socket)).
-- <strong class="st">Limit.</strong> **Without `$XDG_RUNTIME_DIR`, the
-  socket and hook state go in the shared temp folder**
-  ([The node's socket](local.md#the-nodes-socket)).
+- <strong class="st">Limit.</strong> **Without `$XDG_RUNTIME_DIR`, another
+  user can block the socket's folder** in the shared temp folder; it is
+  refused, not used ([The node's socket](local.md#the-nodes-socket)).
 - <strong class="st">Limit.</strong> **Files from 0.4.0 and earlier keep
   their old permissions** until rewritten
   ([Files and their modes](local.md#files-and-their-modes)).
 - <strong class="st">Limit.</strong> **`noosphere-mcp` on loopback without
   a token is open to every local process**
   ([`noosphere-mcp` over HTTP](local.md#noosphere-mcp-over-http)).
-- <strong class="st">Limit.</strong> **A hosted adapter's records in
-  `.noosphere/<system>-targets.json` are never pruned**
-  ([Files a node writes](../reference/files.md)).
 - <strong class="st">Limit.</strong> **`noosphere-mcp` serves plain HTTP**
   ([`noosphere-mcp` over HTTP](local.md#noosphere-mcp-over-http)).
 
@@ -74,6 +74,10 @@ work not yet built.
 
 - <strong class="st">Limit.</strong> **A key change cannot recover from a
   stolen key** ([Replacing a key](network.md#replacing-a-key)).
+- <strong class="st">Limit.</strong> **Whoever reaches a link port can
+  hold its 256 places for connections not linked yet,** 30 seconds at a
+  time, and delay real links meanwhile
+  ([Who may connect](network.md#who-may-connect)).
 - <strong class="st">Limit.</strong> **A revocation takes effect at each
   node's next trust reload,** and a node that is away learns of it when it
   links again ([Cutting someone off](identity.md#cutting-someone-off)).

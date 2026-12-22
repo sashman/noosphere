@@ -852,15 +852,20 @@ struct Log {
     replies: Vec<Envelope>,
 }
 
-async fn read_log(project: &ProjectConfig) -> Result<Log, String> {
+/// The participant's intents and the replies to them, from the last
+/// `task-hours`; an error, not a short answer, when the node holds more
+/// inside that time than one read returns, so a live task is never reported
+/// missing.
+async fn read_log(project: &ProjectConfig, cfg: &A2aConfig) -> Result<Log, String> {
     let mut c = connect_anon(socket_for(Some(project)))
         .await
         .map_err(|e| e.to_string())?;
     let me = project.participant.as_str();
-    let intents = recent(&mut c, me, defaults::INTENT, None).await?;
-    let mut replies = recent(&mut c, me, defaults::FINDING, None).await?;
-    replies.extend(recent(&mut c, me, defaults::ASK, None).await?);
-    replies.extend(recent(&mut c, me, defaults::RECEIPT, None).await?);
+    let live = Some(u64::from(cfg.task_hours) * 3_600_000);
+    let intents = recent(&mut c, me, defaults::INTENT, live).await?;
+    let mut replies = recent(&mut c, me, defaults::FINDING, live).await?;
+    replies.extend(recent(&mut c, me, defaults::ASK, live).await?);
+    replies.extend(recent(&mut c, me, defaults::RECEIPT, live).await?);
     Ok(Log { intents, replies })
 }
 
@@ -1308,7 +1313,7 @@ impl Endpoint {
             }
             _ => shown.to_owned(),
         };
-        let log = read_log(&self.project)
+        let log = read_log(&self.project, &self.cfg)
             .await
             .map_err(|e| RpcError(-32603, e))?;
         let e = log
@@ -1343,7 +1348,7 @@ impl Endpoint {
     }
 
     async fn list_tasks(&self, params: &Value) -> Result<Value, RpcError> {
-        let log = read_log(&self.project)
+        let log = read_log(&self.project, &self.cfg)
             .await
             .map_err(|e| RpcError(-32603, e))?;
         let now = now_ms();
@@ -1425,7 +1430,7 @@ impl Endpoint {
     /// Tells the mesh an intent's work is dropped: the same scope again,
     /// marked withdrawn, naming the intent.
     async fn withdraw(&self, intent: &str) -> Result<(), RpcError> {
-        let log = read_log(&self.project)
+        let log = read_log(&self.project, &self.cfg)
             .await
             .map_err(|e| RpcError(-32603, e))?;
         let Some(e) = log.intents.iter().find(|e| e.id.as_str() == intent) else {

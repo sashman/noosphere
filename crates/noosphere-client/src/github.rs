@@ -43,6 +43,11 @@ const RELEASE: &str = "release";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GithubConfig {
+    /// Days a record of announced work is kept after it was last used,
+    /// then dropped from `.noosphere/<system>-targets.json`. 0 keeps every
+    /// record.
+    #[serde(default = "crate::hosted::default_keep_days")]
+    pub keep_days: u32,
     /// The App's client ID (or app ID), which signs its tokens. With
     /// `private-key`; leave both out to use a token from `token-env`.
     #[serde(default)]
@@ -314,6 +319,7 @@ pub struct GithubQueue {
 
 impl GithubQueue {
     pub fn new(cfg: GithubConfig, mesh: Mesh, dir: &std::path::Path) -> Self {
+        let keep_days = cfg.keep_days;
         Self {
             cfg,
             mesh,
@@ -322,7 +328,7 @@ impl GithubQueue {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .expect("an HTTP client"),
-            targets: Targets::load(dir, "github"),
+            targets: Targets::load(dir, "github").keeping_for(keep_days),
             installs: Mutex::new(HashMap::new()),
             tokens: tokio::sync::Mutex::new(HashMap::new()),
         }

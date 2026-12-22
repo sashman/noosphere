@@ -55,23 +55,7 @@ pub async fn from_model(
     within: Duration,
 ) -> Option<Vec<String>> {
     use tokio::io::AsyncWriteExt;
-    let mut child = tokio::process::Command::new(command)
-        .args([
-            "-p",
-            "--model",
-            "haiku",
-            "--strict-mcp-config",
-            "--tools=",
-            "--permission-mode",
-            "dontAsk",
-            "--no-session-persistence",
-            "--output-format",
-            "json",
-            "--json-schema",
-            SCHEMA,
-        ])
-        .current_dir(std::env::temp_dir())
-        .env("NOOSPHERE_HEADLESS", "1")
+    let mut child = command_for(command)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -89,6 +73,31 @@ pub async fn from_model(
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let topics = v["structured_output"]["topics"].as_array()?;
     Some(tidy(topics.iter().filter_map(|t| t.as_str())))
+}
+
+/// The headless run: a small model, no tools, no MCP servers, and
+/// `--restricted`, so the person's settings files and the hooks in them
+/// (Noosphere's own among them) are not loaded either.
+fn command_for(command: &str) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(command);
+    cmd.args([
+        "-p",
+        "--model",
+        "haiku",
+        "--restricted",
+        "--strict-mcp-config",
+        "--tools=",
+        "--permission-mode",
+        "dontAsk",
+        "--no-session-persistence",
+        "--output-format",
+        "json",
+        "--json-schema",
+        SCHEMA,
+    ])
+    .current_dir(std::env::temp_dir())
+    .env(crate::HEADLESS, "1");
+    cmd
 }
 
 fn tidy<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -136,6 +145,22 @@ pub fn words(summary: &str, plan: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_run_loads_no_settings_or_hooks() {
+        let cmd = command_for("claude");
+        let args: Vec<_> = cmd.as_std().get_args().collect();
+        assert!(
+            args.contains(&std::ffi::OsStr::new("--restricted")),
+            "{args:?}"
+        );
+        assert!(args.contains(&std::ffi::OsStr::new("--tools=")));
+        assert!(
+            cmd.as_std()
+                .get_envs()
+                .any(|(k, v)| k == crate::HEADLESS && v.is_some())
+        );
+    }
 
     #[test]
     fn words_pick_names_not_prose() {

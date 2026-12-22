@@ -167,7 +167,9 @@ volume, so it reaches the node's socket. Write `config/console.json` as
 [The org console](console.md) describes, with two values particular to the
 container: `"listen": "0.0.0.0:7720"`, so it listens inside the container,
 and `"audit": "/var/lib/noosphere/audit.jsonl"`, so its audit entries go on
-the volume beside the node's.
+the volume beside the node's. The container has no log rotator, so set
+`"audit-split": "monthly"` in both `console.json` and `enroll.json` to get a
+file a month (see [The audit journal](../../security/audit.md)).
 
 Put the OIDC client's secret, if the provider gave one, in `.env` as
 `NOOSPHERE_CONSOLE_CLIENT_SECRET`, and keep `.env` readable by you alone

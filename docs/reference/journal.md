@@ -139,6 +139,7 @@ No conversation.
 | `node` | The other node. |
 | `offered` | Messages it offered. |
 | `taken` | Messages taken here. |
+| `waiting` | Messages it cannot take yet (from a node it does not trust yet, or for someone not joined): it asks for them again at the next poll. |
 
 #### `trust`
 
@@ -163,7 +164,7 @@ A node's report to its org node. No conversation.
 |---|---|
 | `direction` | `out` (this node sent a report) or `in` (an org node took one). |
 | `to`, `level`, `since_ms`, `until_ms`, `plans` | `out`: the org nodes it went to, the `--report` level (`counts` or `conversations`), the span it covers, and the plans announced in it. |
-| `node`, `via` | `in`: the node that made the report and the node it came through. The report's own fields follow (see [the report body](formats.md)). |
+| `node`, `via` | `in`: the node that made the report and the node it came through. The report's own fields follow, and no others (see [the report body](formats.md#report-envelope-body)). |
 
 #### `enroll` and `revoke`
 

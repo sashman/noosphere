@@ -38,6 +38,11 @@ const ISSUE_ID: &str = "linear/issue-id";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct LinearConfig {
+    /// Days a record of announced work is kept after it was last used,
+    /// then dropped from `.noosphere/<system>-targets.json`. 0 keeps every
+    /// record.
+    #[serde(default = "crate::hosted::default_keep_days")]
+    pub keep_days: u32,
     /// The environment variable holding the token: the agent's OAuth token,
     /// or a personal API key to try it out.
     #[serde(default = "default_token_env")]
@@ -218,6 +223,7 @@ pub struct LinearQueue {
 
 impl LinearQueue {
     pub fn new(cfg: LinearConfig, mesh: Mesh, dir: &std::path::Path) -> Self {
+        let keep_days = cfg.keep_days;
         Self {
             cfg,
             mesh,
@@ -226,7 +232,7 @@ impl LinearQueue {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .expect("an HTTP client"),
-            targets: Targets::load(dir, "linear"),
+            targets: Targets::load(dir, "linear").keeping_for(keep_days),
             states: Mutex::new(HashMap::new()),
         }
     }

@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_STORE_MAX: usize = 10_000;
 
 pub trait Store: Send {
+    /// Keeps `envelope`. One whose id the store already keeps is ignored:
+    /// the first copy stays.
     fn append(&mut self, envelope: Envelope);
 
     /// Newest first, optionally only one category, at most `limit`.
@@ -56,8 +58,13 @@ impl MemoryStore {
         }
     }
 
-    /// Appends; the envelope dropped for room, with its collections.
+    /// Appends, unless the id is kept already; the envelope dropped for
+    /// room, with its collections. Keeping one id once matters: dropping
+    /// the older of two copies would take the index entry of the newer.
     fn push(&mut self, envelope: Envelope) -> Option<(Envelope, usize)> {
+        if self.index.contains_key(&envelope.id) {
+            return None;
+        }
         let dropped = if self.log.len() == self.capacity {
             self.log.pop_front().map(|old| {
                 self.index.remove(&old.id);
@@ -160,9 +167,7 @@ impl FileStore {
             for line in text.lines() {
                 match serde_json::from_str::<Line>(line) {
                     Ok(Line::Envelope(e)) => {
-                        if !mem.index.contains_key(&e.id) {
-                            mem.push(e);
-                        }
+                        mem.push(e);
                     }
                     Ok(Line::Collected { id, by }) => {
                         mem.collect(&id, by);
@@ -196,7 +201,8 @@ impl FileStore {
     fn rewrite(&mut self) -> std::io::Result<()> {
         let tmp = self.path.with_extension("tmp");
         {
-            let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+            let mut w =
+                std::io::BufWriter::new(noosphere_transport::private::create_private(&tmp)?);
             for e in &self.mem.log {
                 serde_json::to_writer(&mut w, &Line::Envelope(e.clone()))?;
                 w.write_all(b"\n")?;
@@ -214,7 +220,7 @@ impl FileStore {
             w.flush()?;
         }
         std::fs::rename(&tmp, &self.path)?;
-        self.out = Some(std::fs::OpenOptions::new().append(true).open(&self.path)?);
+        self.out = Some(noosphere_transport::private::append_private(&self.path)?);
         self.stale = 0;
         Ok(())
     }
@@ -232,6 +238,9 @@ impl FileStore {
 
 impl Store for FileStore {
     fn append(&mut self, envelope: Envelope) {
+        if self.mem.index.contains_key(&envelope.id) {
+            return;
+        }
         self.write(&Line::Envelope(envelope.clone()));
         if let Some((_, collections)) = self.mem.push(envelope) {
             self.stale += 1 + collections;
@@ -323,6 +332,34 @@ mod tests {
         assert!(s.collected(&env(2).id).is_empty());
         assert_eq!(s.recent(None, 10)[0].id, env(2).id, "newest first");
         assert_eq!(lines(&path), 3, "rewritten without the torn line");
+    }
+
+    #[test]
+    fn an_id_kept_twice_is_kept_once() {
+        let mut s = MemoryStore::new(2);
+        s.append(env(1));
+        let mut again = env(1);
+        again.sent_at_ms = 99;
+        s.append(again);
+        assert_eq!(s.recent(None, 10).len(), 1, "the second copy is ignored");
+        assert_eq!(s.get(&env(1).id).unwrap().sent_at_ms, 1, "the first stays");
+        // Filling the store drops the one copy, and leaves the rest whole.
+        s.append(env(2));
+        s.append(env(3));
+        assert!(s.get(&env(1).id).is_none());
+        assert!(s.get(&env(2).id).is_some() && s.get(&env(3).id).is_some());
+        // Appended again after it was dropped, it is kept again.
+        s.append(env(1));
+        s.append(env(1));
+        s.append(env(4));
+        assert!(s.get(&env(1).id).is_some(), "{:?}", s.recent(None, 10));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("messages.jsonl");
+        let mut f = FileStore::open(&path, 10);
+        f.append(env(1));
+        f.append(env(1));
+        assert_eq!(lines(&path), 1, "written once");
     }
 
     #[test]
