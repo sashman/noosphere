@@ -27,7 +27,9 @@ archives are added when their builds finish, usually minutes later, and
 `SHA256SUMS` is written again to cover them. Until then `install.sh` and
 `noosphere upgrade` on a Mac say to try again in a while. Why: macOS
 runners are sometimes scarce, and the Linux archives, the image and the
-chart need not wait for them.
+chart need not wait for them. The chart's push to ghcr is tried up to three
+times, since ghcr sometimes refuses the last step of a push it has just
+taken.
 
 Each release also publishes, for running a node in a container:
 

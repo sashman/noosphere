@@ -249,7 +249,14 @@ jobs:
         run: |
           echo "${{ github.token }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm package deploy/helm/noosphere -d dist
-          helm push dist/noosphere-*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts"
+          # ghcr sometimes answers the push's final tag step with "not found"
+          # for the manifest it has just taken; pushing again succeeds.
+          for try in 1 2 3; do
+            helm push dist/noosphere-*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts" && exit 0
+            echo "push failed (try $try); trying again in 15 seconds" >&2
+            sleep 15
+          done
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: chart
