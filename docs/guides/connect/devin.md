@@ -45,7 +45,8 @@ seen, and reads each new one's first message from a person as its prompt.
 The first poll only takes note of the sessions already there: work that was
 running before the adapter started is not announced. What it has seen is
 kept in `.noosphere/` next to the config, so a restart does not announce
-anything twice.
+anything twice. A session counts as seen only once it has been announced:
+if the mesh cannot be reached, the next poll tries it again.
 
 Every key of the `devin` section, all optional, is in
 [Configuration](../../reference/config.md#devin). The filters (`tags`,

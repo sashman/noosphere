@@ -97,6 +97,7 @@ Researched 19 December 2026 across local orchestrators, hosted agents, tracker- 
   - A vendor's session can be steered, never held. Of the vendor APIs checked on 20 December 2026 only Devin's was generally available; writing into a session can cost capacity, so only working sessions get messages by default.
   - A git-host app reaches widest and sees intent latest: on GitHub nothing holds work before code exists.
   - Hosted factories have no ambassador, so the adapter speaks and judges for them, posting a note only when it answered. Evidence: field test 14 (a note nobody acts on is noise).
+  - What a hosted adapter keeps must survive a restart or a failure (22 December 2026): a Linear hold asks Linear for the state it will restore when it has not seen one, a polled Devin session counts as seen only once handled, and the records file is replaced atomically with mode 0600 and kept as `.bak` if it does not parse. Records are not pruned: an answer may come long after the work.
   - The gate is the only pattern where a finding blocks without a person; its allow grants nothing, and an unreachable gate allows, keeping the mesh advisory.
   - On A2A the node signs the Agent Card, and a trust list, not the signature, says whose it is; cancelling withdraws the intent from those it reached. Evidence: field test 13 (a withdrawal is not new work).
   - The observer pattern keeps places (repository, folders, branch), not content; it decides what reaches the factory, never what others see, and counts for a day.

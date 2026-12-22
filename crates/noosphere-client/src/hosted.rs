@@ -32,7 +32,7 @@ use crate::Connection;
 /// The connection a hosted adapter announces work on. A second connection
 /// for the same participant, beside the one the driver collects on.
 pub struct Mesh {
-    conn: Mutex<Connection>,
+    conn: Option<Mutex<Connection>>,
     repo: Option<String>,
 }
 
@@ -40,8 +40,18 @@ impl Mesh {
     /// `repo` is the participant's repo, used when the work names none.
     pub fn new(conn: Connection, repo: Option<String>) -> Self {
         Self {
-            conn: Mutex::new(conn),
+            conn: Some(Mutex::new(conn)),
             repo,
+        }
+    }
+
+    /// A mesh that cannot be reached: every announce fails. For tests of
+    /// what an adapter does when the mesh is away.
+    #[cfg(test)]
+    pub(crate) fn unreachable() -> Self {
+        Self {
+            conn: None,
+            repo: None,
         }
     }
 
@@ -49,8 +59,11 @@ impl Mesh {
     /// handle replies to it carry.
     pub async fn announce(&self, work: &WorkEvent) -> Result<String, String> {
         let intent = intent_of(work, self.repo.as_deref());
-        let (id, _) = self
+        let conn = self
             .conn
+            .as_ref()
+            .ok_or("telling the mesh: not connected")?;
+        let (id, _) = conn
             .lock()
             .await
             .publish(Recipient::Mesh, &intent, Vec::new(), None)
@@ -81,6 +94,12 @@ pub fn intent_of(work: &WorkEvent, repo: Option<&str>) -> Intent {
 
 /// Where each announced piece of work lives in the factory, by handle, kept
 /// in `.noosphere/{system}-targets.json`.
+///
+/// The file is replaced whole on each change: written to a temporary file
+/// beside it with mode 0600 (push configs keep a peer's credentials),
+/// synced, then renamed over the old one, so a crash or a full disk leaves
+/// the old file as it was. A file that does not parse is kept as `.bak` and
+/// reported, not silently read as empty.
 pub struct Targets<T> {
     path: PathBuf,
     map: std::sync::Mutex<BTreeMap<String, T>>,
@@ -91,10 +110,30 @@ impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
         let path = dir
             .join(".noosphere")
             .join(format!("{system}-targets.json"));
-        let map = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let map = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(map) => map,
+                Err(e) => {
+                    let bak = path.with_extension("json.bak");
+                    let kept = std::fs::rename(&path, &bak)
+                        .map(|()| format!("kept as {}", bak.display()))
+                        .unwrap_or_else(|e| format!("could not keep it aside: {e}"));
+                    eprintln!(
+                        "noosphere: {} does not parse ({e}); starting with no records, the old file {kept}",
+                        path.display()
+                    );
+                    BTreeMap::new()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(e) => {
+                eprintln!(
+                    "noosphere: cannot read {}: {e}; starting with no records",
+                    path.display()
+                );
+                BTreeMap::new()
+            }
+        };
         Self {
             path,
             map: std::sync::Mutex::new(map),
@@ -126,16 +165,41 @@ impl<T: Clone + Serialize + DeserializeOwned> Targets<T> {
             .map(|(h, t)| (h.clone(), t.clone()))
     }
 
+    /// Records `target` under `handle` and writes the file. A write that
+    /// fails is logged; the record is still kept for this run.
     pub fn put(&self, handle: &str, target: T) {
         if let Ok(mut map) = self.map.lock() {
             map.insert(handle.to_owned(), target);
-            if let Some(d) = self.path.parent() {
-                let _ = std::fs::create_dir_all(d);
-            }
-            if let Ok(text) = serde_json::to_string_pretty(&*map) {
-                let _ = std::fs::write(&self.path, text);
+            if let Err(e) = self.write(&map) {
+                eprintln!("noosphere: writing {}: {e}", self.path.display());
             }
         }
+    }
+
+    fn write(&self, map: &BTreeMap<String, T>) -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let text = serde_json::to_string_pretty(map).map_err(std::io::Error::other)?;
+        let tmp = self
+            .path
+            .with_extension(format!("json.{}.tmp", std::process::id()));
+        let written = (|| {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &self.path)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
     }
 }
 
@@ -267,5 +331,60 @@ mod tests {
         let again: Targets<(String, u64)> = Targets::load(dir.path(), "fake");
         assert_eq!(again.get("h1"), Some(("o/r".into(), 7)));
         assert_eq!(again.find(|x| x.1 == 7).unwrap().0, "h1");
+    }
+
+    #[test]
+    fn the_targets_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let t: Targets<u64> = Targets::load(dir.path(), "fake");
+        t.put("h1", 1);
+        let file = dir.path().join(".noosphere/fake-targets.json");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_corrupt_targets_file_is_kept_aside_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(".noosphere");
+        std::fs::create_dir_all(&state).unwrap();
+        let file = state.join("fake-targets.json");
+        std::fs::write(&file, "{\"h1\": 1, ").unwrap();
+        let t: Targets<u64> = Targets::load(dir.path(), "fake");
+        assert_eq!(t.get("h1"), None);
+        assert_eq!(
+            std::fs::read_to_string(state.join("fake-targets.json.bak")).unwrap(),
+            "{\"h1\": 1, "
+        );
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_old_file_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let t: Targets<u64> = Targets::load(dir.path(), "fake");
+        t.put("h1", 1);
+        let state = dir.path().join(".noosphere");
+        let before = std::fs::read_to_string(state.join("fake-targets.json")).unwrap();
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // Root can write to a read-only folder; the check means nothing then.
+        let writable = std::fs::write(state.join("probe"), "").is_ok();
+        t.put("h2", 2);
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if writable {
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(state.join("fake-targets.json")).unwrap(),
+            before
+        );
+        let names: Vec<_> = std::fs::read_dir(&state)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "no partial file left: {names:?}");
+        assert_eq!(t.get("h2"), Some(2), "kept for this run");
     }
 }

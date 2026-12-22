@@ -126,12 +126,16 @@ What counts as work:
   with a thought, as Linear asks of an agent within ten seconds, and what
   comes back becomes the session's response.
 
-`teams` limits it to some teams, by key.
+`teams` limits it to some teams, by key, for agent sessions as well as
+issue changes.
 
 Holding: Linear has no block of its own. `hold-state` names a workflow state
 to park held work in (by its id), the way Symphony's factories do with a
 state such as "Needs coordination". Releasing puts the issue back in the
-state it was in. Without `hold-state`, holding is refused with a note in the
+state it was in, kept with the work's record in `.noosphere/`, so a restart
+in between does not lose it. When the adapter has not seen the issue's state
+since it started, it asks Linear for it before holding; if Linear cannot
+say, the issue is not held. Without `hold-state`, holding is refused with a note in the
 log, and the work runs.
 
 ## Judging other factories' work

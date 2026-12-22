@@ -118,11 +118,7 @@ pub fn read_event(cfg: &LinearConfig, ev: &Value) -> Seen {
         "Issue" if matches!(action, "create" | "update") => {
             let d = &p["data"];
             let changed = |k: &str| action == "create" || p["updatedFrom"].get(k).is_some();
-            if !cfg.teams.is_empty()
-                && !d["team"]["key"]
-                    .as_str()
-                    .is_some_and(|k| cfg.teams.iter().any(|t| t == k))
-            {
+            if !in_teams(cfg, d) {
                 return Seen::Nothing;
             }
             let (progress, native) = if d["delegateId"].is_string() && changed("delegateId") {
@@ -140,6 +136,9 @@ pub fn read_event(cfg: &LinearConfig, ev: &Value) -> Seen {
                 let Some(sid) = s["id"].as_str() else {
                     return Seen::Nothing;
                 };
+                if !in_teams(cfg, &s["issue"]) {
+                    return Seen::Nothing;
+                }
                 issue_work(
                     &s["issue"],
                     Progress::Planned,
@@ -155,6 +154,14 @@ pub fn read_event(cfg: &LinearConfig, ev: &Value) -> Seen {
         },
         _ => Seen::Nothing,
     }
+}
+
+/// Whether the issue is in one of the teams the adapter is limited to.
+fn in_teams(cfg: &LinearConfig, issue: &Value) -> bool {
+    cfg.teams.is_empty()
+        || issue["team"]["key"]
+            .as_str()
+            .is_some_and(|k| cfg.teams.iter().any(|t| t == k))
 }
 
 fn issue_work(d: &Value, progress: Progress, native: &str, session: Option<&str>) -> Seen {
@@ -281,6 +288,21 @@ impl LinearQueue {
             .to_owned())
     }
 
+    /// The id of the workflow state the issue is in now.
+    async fn state_of(&self, issue_id: &str) -> Result<String, String> {
+        let v = self
+            .graphql(
+                "query($id: String!) { issue(id: $id) { state { id } } }",
+                json!({ "id": issue_id }),
+            )
+            .await?;
+        v["issue"]["state"]["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "Linear did not say the issue's state".to_owned())
+    }
+
     async fn set_state(&self, issue_id: &str, state: &str) -> Result<(), String> {
         self.graphql(
             "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
@@ -353,13 +375,23 @@ impl WorkQueue for LinearQueue {
             );
         };
         let mut t = self.targets.get(handle).ok_or("no record of the work")?;
-        let from = self
+        let seen = self
             .states
             .lock()
             .ok()
             .and_then(|m| m.get(&t.issue_id).cloned());
+        // Not seen since a restart, or first seen through an agent session:
+        // ask Linear, so the hold can be undone.
+        let from = match seen {
+            Some(s) => s,
+            None => self.state_of(&t.issue_id).await.map_err(|e| {
+                format!(
+                    "not held: the issue's state is not known, so it could not be put back ({e})"
+                )
+            })?,
+        };
         self.set_state(&t.issue_id, hold).await?;
-        t.held_from = from.or_else(|| Some(String::new()));
+        t.held_from = Some(from);
         self.targets.put(handle, t);
         Ok(())
     }
@@ -503,6 +535,85 @@ mod tests {
         };
         assert_eq!(ref_of(&w, SESSION).unwrap().id, "sess-1");
         assert_eq!(w.native.as_deref(), Some("linear/agent-session.created"));
+    }
+
+    #[test]
+    fn an_agent_session_outside_the_teams_is_not_work() {
+        let e = json!({"event": "AgentSessionEvent", "payload": {
+            "type": "AgentSessionEvent", "action": "created",
+            "agentSession": {"id": "sess-1", "issue": issue(json!({}))}
+        }});
+        let mut c = cfg();
+        c.teams = vec!["OPS".into()];
+        assert_eq!(read_event(&c, &e), Seen::Nothing);
+        c.teams = vec!["ENG".into()];
+        assert!(matches!(read_event(&c, &e), Seen::Work(_)));
+    }
+
+    /// A Linear API that answers the state query and records each state
+    /// it is asked to set.
+    async fn fake_linear() -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
+        use axum::{Json, Router, routing::post};
+        let set = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let rec = set.clone();
+        let app = Router::new().route(
+            "/graphql",
+            post(move |Json(q): Json<Value>| {
+                let rec = rec.clone();
+                async move {
+                    if let Some(state) = q["variables"]["input"]["stateId"].as_str() {
+                        rec.lock().unwrap().push(state.to_owned());
+                        return Json(json!({"data": {"issueUpdate": {"success": true}}}));
+                    }
+                    if q["query"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("commentCreate")
+                    {
+                        return Json(json!({"data": {"commentCreate": {"comment": {"id": "c1"}}}}));
+                    }
+                    Json(json!({"data": {"issue": {"state": {"id": "s-todo"}}}}))
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        (format!("http://{addr}/graphql"), set)
+    }
+
+    #[tokio::test]
+    async fn a_hold_after_a_restart_is_still_put_back() {
+        let (api, set) = fake_linear().await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = cfg();
+        c.api = api;
+        // Any variable that is set: the fake takes any token.
+        c.token_env = "PATH".into();
+        c.hold_state = Some("s-held".into());
+        // Announced before the restart; this run has seen no state for it.
+        Targets::load(dir.path(), "linear").put(
+            "h1",
+            Target {
+                key: "linear:uuid-1".into(),
+                issue_id: "uuid-1".into(),
+                ..Default::default()
+            },
+        );
+        let q = LinearQueue::new(c, Mesh::unreachable(), dir.path());
+        let Seen::Work(w) = read_event(
+            &cfg(),
+            &ev(
+                "update",
+                issue(json!({"delegateId": "app-1"})),
+                json!({"delegateId": null}),
+            ),
+        ) else {
+            panic!()
+        };
+        q.hold(&w, "h1").await.unwrap();
+        q.release("h1", "done").await.unwrap();
+        assert_eq!(*set.lock().unwrap(), vec!["s-held", "s-todo"]);
     }
 
     #[test]

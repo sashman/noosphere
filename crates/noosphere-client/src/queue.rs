@@ -72,6 +72,14 @@ pub trait WorkQueue {
         Ok(Vec::new())
     }
 
+    /// Called once the driver has dealt with an event from
+    /// [`ready`](Self::ready): read it, and raised it if it was new work.
+    /// An event that failed is not passed here, so a polled queue can give
+    /// it again on its next call rather than lose it.
+    async fn handled(&self, native: &Value) {
+        let _ = native;
+    }
+
     /// Reads one of the factory's events.
     async fn read(&self, native: &Value) -> Result<Seen, String>;
 
