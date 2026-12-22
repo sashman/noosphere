@@ -250,7 +250,8 @@ installing again picks up where the node left off; delete the claim
   log, not the audit journal; read it from the volume or mount a sidecar).
 - [ ] The image is verified before it runs, if your cluster enforces it:
   `gh attestation verify oci://ghcr.io/sashman/noosphere:<version> --owner sashman`,
-  or `cosign verify` with the release workflow's identity.
+  or `cosign verify` with the release workflow's identity; the chart, the
+  same way, at `oci://ghcr.io/sashman/charts/noosphere:<version>`.
 
 Then work through the rest of the
 [Security review checklist](../../security/checklist.md).

@@ -16,6 +16,8 @@
 //! - **Versions:** a sentence that says what the current release does or is
 //!   checked against ("at version 0.4", "what Noosphere 0.4.0 does not
 //!   protect") names the crates' version, so it cannot fall behind.
+//! - **Workflows:** every `uses:` in `.github/workflows/` is pinned to a full
+//!   commit SHA, with the tag it stands for as a trailing comment.
 //! - **Changes:** code changed since the base without any of the pages
 //!   `docs/doc-map.json` names for it (a reminder, not a rule).
 //!
@@ -65,6 +67,7 @@ pub fn check(root: &Path) -> Result<Vec<Problem>> {
     out.extend(check_status_words(root)?);
     out.extend(check_overview_categories(root)?);
     out.extend(check_version_claims(root)?);
+    out.extend(check_actions_pinned(root)?);
     out.sort();
     out.dedup();
     Ok(out)
@@ -495,6 +498,58 @@ pub fn check_version_claims(root: &Path) -> Result<Vec<Problem>> {
     Ok(out)
 }
 
+/// Problems with the `uses:` lines of one workflow: each must name a full
+/// 40-character commit SHA, followed by a comment with the tag it stands
+/// for (`# v5.1.0`), which Dependabot keeps in step. A local action
+/// (`./…`) needs no pin.
+pub fn unpinned_uses(text: &str) -> Vec<String> {
+    let uses = Regex::new(r"^\s*(?:-\s+)?uses:\s*(\S+)\s*(#.*)?$").expect("pattern");
+    let pinned = Regex::new(r"^[^@\s]+@[0-9a-f]{40}$").expect("pattern");
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let Some(c) = uses.captures(line) else {
+            continue;
+        };
+        let target = c[1].trim_matches(|ch| ch == '"' || ch == '\'');
+        if target.starts_with("./") {
+            continue;
+        }
+        if !pinned.is_match(target) {
+            out.push(format!(
+                "line {}: `{target}` is not pinned to a full commit SHA",
+                n + 1
+            ));
+        } else if c
+            .get(2)
+            .is_none_or(|t| t.as_str().trim_start_matches('#').trim().is_empty())
+        {
+            out.push(format!(
+                "line {}: `{target}` has no `# tag` comment saying which release it is",
+                n + 1
+            ));
+        }
+    }
+    out
+}
+
+/// Every GitHub Actions workflow pins its actions to commits: a tag can be
+/// moved, and the release jobs can publish, push and sign.
+pub fn check_actions_pinned(root: &Path) -> Result<Vec<Problem>> {
+    let mut files = Vec::new();
+    walk(&root.join(".github/workflows"), "yml", &mut files);
+    walk(&root.join(".github/workflows"), "yaml", &mut files);
+    let mut out = Vec::new();
+    for p in files {
+        let text = fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
+        out.extend(
+            unpinned_uses(&text)
+                .into_iter()
+                .map(|m| problem(rel(root, &p), m)),
+        );
+    }
+    Ok(out)
+}
+
 pub fn check_chart(root: &Path) -> Result<Vec<Problem>> {
     let mut out = Vec::new();
     let chart_file = format!("{CHART}/Chart.yaml");
@@ -788,6 +843,23 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
+    }
+
+    #[test]
+    fn workflow_actions_must_be_pinned_to_a_commit() {
+        let text = "steps:\n\
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n\
+            - uses: actions/checkout@v7\n\
+            \x20 uses: docker/build-push-action@main\n\
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0\n\
+            - uses: ./local/action\n\
+            - uses: actions/checkout@3d3c42e # short\n";
+        let found = unpinned_uses(text);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert!(found[0].starts_with("line 3:"));
+        assert!(found[1].starts_with("line 4:"));
+        assert!(found[2].contains("no `# tag` comment"));
+        assert!(found[3].starts_with("line 7:"));
     }
 
     #[test]

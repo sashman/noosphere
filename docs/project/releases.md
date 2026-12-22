@@ -18,13 +18,15 @@ setup scripts (`integrations/`), the README and the licences. Linux builds
 are static (musl), so one archive runs on every distribution.
 
 Next to the archives are `install.sh` and `SHA256SUMS`, the SHA-256 of
-every archive and of `install.sh`. Each file also has a GitHub
-build-provenance attestation, which says which workflow run built it from
-which commit.
+every archive and of `install.sh`. Every file attached to a release (the
+archives, `install.sh`, `SHA256SUMS`, the packaged chart and the two
+manifest files below) has a GitHub build-provenance attestation, which says
+which workflow run built it from which commit; check one with
+`gh attestation verify <file> --owner sashman`.
 
 The release is published once the Linux archives are built; the macOS
 archives are added when their builds finish, usually minutes later, and
-`SHA256SUMS` is written again to cover them. Until then `install.sh` and
+`SHA256SUMS` is written again, and attested again, to cover them. Until then `install.sh` and
 `noosphere upgrade` on a Mac say to try again in a while. Why: macOS
 runners are sometimes scarce, and the Linux archives, the image and the
 chart need not wait for them. The chart's push to ghcr is tried up to three
@@ -38,7 +40,9 @@ Each release also publishes, for running a node in a container:
   arm64: the same static binaries on distroless, as a non-root user, with an
   SBOM, a build-provenance attestation and a keyless cosign signature;
 - the Helm chart `oci://ghcr.io/sashman/charts/noosphere` at the same
-  version, whose image tag defaults to it;
+  version, whose image tag defaults to it, with a build-provenance
+  attestation and a keyless cosign signature on its digest, as the image
+  has;
 - `noosphere-org-node.yaml`, the chart rendered for `kubectl apply`, the
   packaged chart, and `noosphere-compose.yaml`, the Compose file with the
   image's tag set to the release, attached to the release.
@@ -100,6 +104,9 @@ Pushing the tag starts the release workflow
 ([`release.yml`](https://github.com/sashman/noosphere/blob/main/.github/workflows/release.yml)).
 It refuses a tag that does not match the version in `Cargo.toml`, builds
 and runs `--version` on each archive its runner can run, writes `SHA256SUMS`, attests the files and
-creates the release with generated notes. Running the workflow by hand is a
+creates the release with generated notes. Every action the workflows use is pinned to a
+commit SHA, with its tag in a comment; Dependabot proposes updates, and
+`cargo test` (the docs checks) fails on a `uses:` line that is not pinned.
+Running the workflow by hand is a
 dry run: the same archives and checksums, kept as workflow artifacts, with
 no release and no attestation.

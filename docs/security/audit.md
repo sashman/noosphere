@@ -82,8 +82,13 @@ carries:
 - archives for Linux (x86_64, arm64, static musl builds) and macOS (arm64,
   x86_64), each holding `noosphere`, `noosphere-mcp` and the setup scripts;
 - `SHA256SUMS`, covering every archive and `install.sh`;
-- a GitHub build-provenance attestation for each, saying which workflow
-  run built it from which commit.
+- a GitHub build-provenance attestation for each of these files, and for
+  the packaged chart and manifests attached beside them, saying which
+  workflow run built it from which commit. The image and the Helm chart on
+  ghcr.io are attested and cosign-signed by digest.
+
+The workflows pin every action they use to a commit SHA, so a moved tag
+in someone else's action cannot run with the release's rights.
 
 `install.sh` and `noosphere upgrade` check both:
 
