@@ -137,6 +137,32 @@ project, takes it off until it joins again.
   store on disk next to its key, so a restart neither loses nor repeats
   messages. `--log-max` caps the log's size.
 
+## Upgrade
+
+```sh
+noosphere upgrade            # the latest release
+noosphere upgrade --check    # what is installed, what is latest, what the node runs
+```
+
+It downloads the release for this machine, checks it against the
+release's `SHA256SUMS` and, when `gh` is signed in, its build provenance
+(`--attestation require` insists on it). It then puts `noosphere` and
+`noosphere-mcp` next to the running program (`--bin-dir` for elsewhere), each renamed into
+place so nothing running is disturbed, and the setup scripts in
+`~/.local/share/noosphere`.
+
+Then it asks the node on this socket to restart: the node closes its links
+and starts again from the new file, with the same arguments and process
+id, and its participants, links and what it holds come back from disk.
+`--restart none` leaves it running. Other Noosphere processes still on the
+old file (a second node, a console, an adapter, an MCP server) are named
+so you can restart them; Claude Code and Codex start a new MCP server with
+each session. A node older than 0.3.1 cannot restart itself: stop it and
+start it again.
+
+Mixed versions link as long as every node runs 0.2 or newer, so an
+organisation can upgrade one machine at a time.
+
 ## Servers and clusters
 
 A node is a single process with a Unix socket and, when linked, one TCP

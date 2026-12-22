@@ -1951,6 +1951,7 @@ impl Node {
         match request {
             Request::Ping => Response::Pong {
                 version: noosphere_transport::PROTOCOL_VERSION,
+                release: Some(crate::RELEASE.into()),
             },
             Request::Participants => self.link_participants(from).await,
             Request::Relay {

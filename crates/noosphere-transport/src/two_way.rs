@@ -222,7 +222,10 @@ mod tests {
         Arc::new(move |r| {
             Box::pin(async move {
                 match r {
-                    Request::Ping => Response::Pong { version },
+                    Request::Ping => Response::Pong {
+                        version,
+                        release: None,
+                    },
                     // Slow, to show answers can overtake each other.
                     Request::Participants => {
                         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -244,11 +247,17 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(
             a.request(Request::Ping).await.unwrap(),
-            Response::Pong { version: 2 }
+            Response::Pong {
+                version: 2,
+                release: None
+            }
         );
         assert_eq!(
             b.request(Request::Ping).await.unwrap(),
-            Response::Pong { version: 1 }
+            Response::Pong {
+                version: 1,
+                release: None
+            }
         );
         assert!(!slow.is_finished(), "the quick answer came first");
         assert_eq!(slow.await.unwrap(), Response::Left);

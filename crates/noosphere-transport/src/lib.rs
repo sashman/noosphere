@@ -183,6 +183,7 @@ mod tests {
                     let reply = match conn.recv().await {
                         Ok(Some(Request::Ping)) => Response::Pong {
                             version: PROTOCOL_VERSION,
+                            release: None,
                         },
                         Ok(Some(_)) => Response::Left,
                         Ok(None) => return,
@@ -209,7 +210,8 @@ mod tests {
             assert_eq!(
                 a.request(Request::Ping).await.unwrap(),
                 Response::Pong {
-                    version: PROTOCOL_VERSION
+                    version: PROTOCOL_VERSION,
+                    release: None
                 }
             );
             assert_eq!(
@@ -292,7 +294,8 @@ mod tests {
         assert_eq!(
             client.request(Request::Ping).await.unwrap(),
             Response::Pong {
-                version: PROTOCOL_VERSION
+                version: PROTOCOL_VERSION,
+                release: None
             }
         );
     }

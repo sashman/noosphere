@@ -41,8 +41,10 @@ scripts in `~/.local/share/noosphere/integrations`. It checks the download
 against the release's `SHA256SUMS`, and, when `gh` is signed in, checks with
 `gh attestation verify` that the release workflow built it from this
 repository. `--version`, `--bin-dir`, `--share-dir` and `--attestation
-auto|require|skip` change that (`sh install.sh --help`). Run it again to
-upgrade; a running node keeps the old version until it restarts. Windows
+auto|require|skip` change that (`sh install.sh --help`). To upgrade,
+run `noosphere upgrade`: it installs the latest release the same way, with
+the same checks, then restarts the running node on it and names any other
+Noosphere process still on the old version (`--check` only looks). Windows
 works through WSL.
 
 Or build from source, with a Rust toolchain (the version is pinned in

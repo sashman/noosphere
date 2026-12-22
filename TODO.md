@@ -169,3 +169,14 @@ Links are encrypted and carry requests both ways since 0.2 (DESIGN.md,
       intent or ask sent to the mesh and draws only direct replies to it and
       receipts on those, so an ask that answers a finding, and its answer,
       appear only in `noosphere trace` and `noosphere messages` (#3).
+
+## Upgrade (`noosphere upgrade`)
+
+Installs a release with install.sh's checks and restarts the node in place.
+Left:
+
+- [ ] Name the processes still on the old version on macOS too (only Linux
+      shows a replaced program file as deleted).
+- [ ] Restart a console or an adapter the same way, not only the node.
+- [ ] Run it for real from one published release to the next, on Linux and
+      macOS.

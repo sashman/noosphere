@@ -169,6 +169,9 @@ pub struct NodeBuilder {
     journal: Journal,
 }
 
+/// This build's release, such as `0.3.0`.
+pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
+
 /// How long a node keeps what it passes on, for linked nodes that were
 /// away, unless told otherwise.
 pub const DEFAULT_HOLD: Duration = Duration::from_secs(24 * 3600);
@@ -391,6 +394,7 @@ impl NodeBuilder {
             peers: std::sync::Mutex::new(Vec::new()),
             links_stopped: std::sync::atomic::AtomicBool::new(false),
             older_seen: std::sync::Mutex::new(BTreeSet::new()),
+            restart: Notify::new(),
             org: self.org,
             registry: self.registry,
             relevance: self.relevance,
@@ -442,6 +446,8 @@ pub struct Node {
     links_stopped: std::sync::atomic::AtomicBool,
     /// Older nodes that tried to link, each warned about once.
     older_seen: std::sync::Mutex<BTreeSet<String>>,
+    /// Woken by a `restart` request.
+    restart: Notify,
     org: PartialConfig,
     registry: CategoryRegistry,
     relevance: Arc<dyn Relevance>,
@@ -536,6 +542,13 @@ impl Node {
     }
 
     /// The node's name among linked nodes.
+    /// Resolves when a client asks the node to restart. The program that
+    /// runs the node stops it and starts it again; the node itself does
+    /// nothing more.
+    pub async fn restart_requested(&self) {
+        self.restart.notified().await
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -785,7 +798,15 @@ impl Node {
         match request {
             Request::Ping => Response::Pong {
                 version: noosphere_transport::PROTOCOL_VERSION,
+                release: Some(crate::RELEASE.into()),
             },
+            Request::Restart => {
+                tracing::info!("asked to restart");
+                self.restart.notify_one();
+                Response::Restarting {
+                    release: RELEASE.into(),
+                }
+            }
             Request::Join {
                 participant,
                 presence,

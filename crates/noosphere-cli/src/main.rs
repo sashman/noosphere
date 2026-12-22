@@ -10,6 +10,7 @@ mod hosted;
 mod observe;
 mod rig;
 mod trace;
+mod upgrade;
 
 use std::path::PathBuf;
 
@@ -201,6 +202,10 @@ enum Command {
     },
     /// Checks the node is running.
     Ping,
+    /// Installs the latest release (or --version) over this program, after
+    /// checking it as install.sh does, then restarts the running node on
+    /// it and names other Noosphere processes still on the old one.
+    Upgrade(upgrade::Args),
     /// Takes this project's participant off the mesh until it joins again
     /// (any hook, tool or command in the project joins it). The node also
     /// forgets it, so a restart does not bring it back.
@@ -445,6 +450,9 @@ async fn main() -> Result<()> {
             let (file, project) = cli.project_found()?;
             return hosted::devin(file, project).await;
         }
+        Command::Upgrade(args) => {
+            return upgrade::run(args, cli.socket()).await;
+        }
         Command::Identity { links, rotate } => {
             let path = links.key_path();
             if *rotate && !path.exists() {
@@ -491,9 +499,12 @@ async fn main() -> Result<()> {
     match &cli.command {
         Command::Ping => {
             let mut c = connect_anon(cli.socket()).await?;
-            if let Response::Pong { version } = call(&mut c, Request::Ping).await? {
+            if let Response::Pong { version, release } = call(&mut c, Request::Ping).await? {
+                let release = release
+                    .map(|r| format!("noosphere {r}, "))
+                    .unwrap_or_default();
                 println!(
-                    "node is running at {} (protocol {version})",
+                    "node is running at {} ({release}protocol {version})",
                     cli.socket().display()
                 );
             }
@@ -675,6 +686,7 @@ async fn main() -> Result<()> {
         | Command::Console { .. }
         | Command::Card { .. }
         | Command::Identity { .. }
+        | Command::Upgrade(_)
         | Command::Hook { .. }
         | Command::Ambassador
         | Command::Rig
@@ -826,6 +838,9 @@ async fn run_node(
                 .unwrap_or_else(|_| "noosphere_node=info".into()),
         )
         .init();
+    // Read now: once `noosphere upgrade` replaces the file, this process's
+    // own path names the old one, which is gone.
+    let program = std::env::current_exe().context("finding this program's path")?;
     let org_layer: PartialConfig = match org {
         Some(p) => serde_json::from_str(
             &std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?,
@@ -940,12 +955,23 @@ async fn run_node(
             None => std::future::pending().await,
         }
     };
-    tokio::select! {
+    let restart = tokio::select! {
         r = serve(node.clone(), acceptor) => { r?; bail!("node stopped accepting connections") }
         r = links_served => { r?; bail!("node stopped accepting links") }
-        _ = stopped()? => {}
+        _ = stopped()? => false,
+        _ = node.restart_requested() => true,
+    };
+    // The acceptors are dropped with the select: the socket file is
+    // removed and the link port is free.
+    node.stop_links().await;
+    if restart {
+        use std::os::unix::process::CommandExt;
+        tracing::info!(program = %program.display(), "restarting");
+        let e = std::process::Command::new(&program)
+            .args(std::env::args_os().skip(1))
+            .exec();
+        bail!("could not restart from {}: {e}", program.display());
     }
-    // Returning drops the acceptor, which removes the socket file.
     tracing::info!("stopping");
     Ok(())
 }

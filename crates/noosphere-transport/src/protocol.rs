@@ -66,6 +66,10 @@ pub struct Draft {
 pub enum Request {
     /// Checks the node is there and which protocol version it speaks.
     Ping,
+    /// Asks the node to stop and start again from its program file, with
+    /// the same arguments: how `noosphere upgrade` moves a running node to
+    /// the release it installed. Only on the local socket.
+    Restart,
     /// Puts a participant on the mesh, or updates its presence and settings.
     /// `layers` holds the participant's own layers (user, instance); the
     /// node adds its organisation layer before resolving.
@@ -329,6 +333,14 @@ pub enum ErrorCode {
 pub enum Response {
     Pong {
         version: u32,
+        /// The node's release, such as `0.3.0`. Older nodes leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release: Option<String>,
+    },
+    /// Answers `restart`: the release the node runs now, before it starts
+    /// again.
+    Restarting {
+        release: String,
     },
     Joined {
         resolved: Resolved,
