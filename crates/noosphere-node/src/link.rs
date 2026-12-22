@@ -61,7 +61,7 @@ use noosphere_transport::{
 use serde::{Deserialize, Serialize};
 
 use crate::NodeKey;
-use crate::cert::{CertOutcome, NodeCert};
+use crate::cert::{CertOutcome, NodeCert, Revocation, RevocationOutcome};
 use crate::identity::{self, KeyChange, KeyChangeOutcome, NodeIdentity};
 use crate::{Node, not_joined};
 
@@ -721,14 +721,18 @@ impl Node {
         };
         // What this node took while the handshake was under way was passed
         // on before this link was up: send everything once more.
-        let certs = if peer.st().certs {
-            self.known_certificates()
-        } else {
-            Vec::new()
+        let (certs, revoked) = match (&self.trust, peer.st().certs) {
+            (Some(trust), true) => (self.known_certificates(), trust.revocations()),
+            _ => (Vec::new(), Vec::new()),
         };
         let changes = self.known_key_changes();
         let first = conn.clone();
         tokio::spawn(async move {
+            // Revocations first, so the other node never takes a
+            // certificate this node knows is void.
+            if !revoked.is_empty() {
+                let _ = first.request(Request::Revocations { revoked }).await;
+            }
             if !certs.is_empty() {
                 let _ = first.request(Request::Certificates { certs }).await;
             }
@@ -825,8 +829,58 @@ impl Node {
             }
         }
         tracing::info!(trust = %trust.describe(), "trust list changed");
+        // Revocations an admin added here go out to the organisation.
+        let revoked = trust.revocations();
+        if !revoked.is_empty() {
+            self.send_to_cert_peers(None, Request::Revocations { revoked });
+        }
         self.trust_changed().await;
         true
+    }
+
+    /// Sends `request` to every linked node that takes certificates, but
+    /// `except`.
+    fn send_to_cert_peers(&self, except: Option<&str>, request: Request) {
+        for p in self.linked_peers() {
+            if except.is_some() && p.name().as_deref() == except {
+                continue;
+            }
+            if !p.st().certs {
+                continue;
+            }
+            if let Some(conn) = p.conn() {
+                let request = request.clone();
+                tokio::spawn(async move {
+                    let _ = conn.request(request).await;
+                });
+            }
+        }
+    }
+
+    /// Takes the revocations `from` sent (or this node made: an org node
+    /// revoking for its enroller) that the organisation signed, and passes
+    /// the new ones on.
+    pub async fn take_revocations(&self, mut revoked: Vec<Revocation>, from: &str) {
+        let Some(trust) = &self.trust else {
+            return;
+        };
+        revoked.truncate(MAX_CERTS);
+        let mut taken = Vec::new();
+        for r in revoked {
+            if trust.take_revocation(&r) == RevocationOutcome::Taken {
+                tracing::warn!(subject = ?r.subject, node = ?r.node, key = ?r.key, reason = %r.reason, %from, "took a revocation");
+                self.note_node(
+                    "trust",
+                    serde_json::json!({"revoked": {"subject": r.subject, "node": r.node, "key": r.key, "before": r.before}, "reason": r.reason, "from": from}),
+                );
+                taken.push(r);
+            }
+        }
+        if taken.is_empty() {
+            return;
+        }
+        self.send_to_cert_peers(Some(from), Request::Revocations { revoked: taken });
+        self.trust_changed().await;
     }
 
     /// Closes every link whose key is no longer trusted for its node, has
@@ -940,16 +994,46 @@ impl Node {
         self.trust_changed().await;
     }
 
+    /// Where this node's trust comes from, if it links.
+    pub fn identity_source(&self) -> Option<&Arc<dyn crate::IdentitySource>> {
+        self.trust.as_ref()
+    }
+
+    /// This node's certificate from its organisation, if it has one.
+    pub fn own_cert(&self) -> Option<NodeCert> {
+        self.own_cert
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Puts a renewed certificate in place of this node's own, and passes
+    /// it on, so linked nodes and those they link to take it before the
+    /// old one expires.
+    pub async fn set_own_cert(&self, cert: NodeCert) {
+        *self.own_cert.write().unwrap_or_else(|e| e.into_inner()) = Some(cert.clone());
+        if let Some(trust) = &self.trust {
+            let _ = trust.take_certificate(&cert);
+        }
+        tracing::info!(until = cert.not_after, "certificate renewed");
+        self.note_node(
+            "trust",
+            serde_json::json!({"renewed": cert.node, "until": cert.not_after}),
+        );
+        self.send_to_cert_peers(None, Request::Certificates { certs: vec![cert] });
+    }
+
     /// The node certificates this node knows of: its own first, then those
     /// it took.
     pub(crate) fn known_certificates(&self) -> Vec<NodeCert> {
-        let mut all: Vec<NodeCert> = self.own_cert.iter().cloned().collect();
+        let own = self.own_cert();
+        let mut all: Vec<NodeCert> = own.iter().cloned().collect();
         if let Some(trust) = &self.trust {
             all.extend(
                 trust
                     .certificates()
                     .into_iter()
-                    .filter(|c| Some(c) != self.own_cert.as_ref()),
+                    .filter(|c| Some(c) != own.as_ref()),
             );
         }
         all
@@ -983,20 +1067,7 @@ impl Node {
         if taken.is_empty() {
             return;
         }
-        for p in self.linked_peers() {
-            if p.name().as_deref() == Some(from) {
-                continue;
-            }
-            if !p.st().certs {
-                continue;
-            }
-            if let Some(conn) = p.conn() {
-                let certs = taken.clone();
-                tokio::spawn(async move {
-                    let _ = conn.request(Request::Certificates { certs }).await;
-                });
-            }
-        }
+        self.send_to_cert_peers(Some(from), Request::Certificates { certs: taken });
         self.trust_changed().await;
     }
 
@@ -1933,7 +2004,7 @@ impl Node {
             (Request::EnrollInfo, LinkState::New { .. }) => match &self.enroller {
                 Some(e) => {
                     let mut info = e.info();
-                    info.cert = self.own_cert.clone();
+                    info.cert = self.own_cert();
                     Response::EnrollInfo {
                         info: Box::new(info),
                     }
@@ -2100,6 +2171,14 @@ impl Node {
             serde_json::json!({"node": node, "person": who.person, "kind": cert.kind, "state": "enrolled", "until": cert.not_after}),
         );
         self.take_certificates(vec![cert.clone()], node).await;
+        if self
+            .trust
+            .as_ref()
+            .and_then(|t| t.by_key(key))
+            .is_none_or(|id| id.node != node)
+        {
+            return refuse(format!("{node} or its key is revoked"));
+        }
         Response::Enrolled {
             cert: Box::new(cert),
         }
@@ -2129,6 +2208,10 @@ impl Node {
             }
             Request::Certificates { certs } => {
                 self.take_certificates(certs, from).await;
+                Response::Noted { seq: 0 }
+            }
+            Request::Revocations { revoked } => {
+                self.take_revocations(revoked, from).await;
                 Response::Noted { seq: 0 }
             }
             _ => Response::error(

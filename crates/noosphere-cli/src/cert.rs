@@ -21,9 +21,8 @@ pub enum Command {
     /// where the node's --cert points (by default next to its key, as
     /// node-key.cert).
     Issue {
-        /// The organisation's signing key.
-        #[arg(long)]
-        signing_key: PathBuf,
+        #[command(flatten)]
+        signer: SignerArgs,
         /// The node's name.
         #[arg(long)]
         node: String,
@@ -49,6 +48,35 @@ pub enum Command {
         #[arg(long)]
         hours: Option<u64>,
     },
+    /// Revokes certificates: every one issued until now for the person or
+    /// team, node or key named (all that are given must match). Appends the
+    /// signed revocation to --to; an org node run with `--revocations` on
+    /// that file passes it on, and links on what it covers close
+    /// everywhere. Enrolling again afterwards gets a new certificate.
+    Revoke {
+        #[command(flatten)]
+        signer: SignerArgs,
+        /// A person (`ann`) or, for service nodes, `team:<team>`.
+        #[arg(long)]
+        subject: Option<String>,
+        #[arg(long)]
+        node: Option<String>,
+        /// A node's public key, as for a stolen key.
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// The revocations file the org node reads.
+        #[arg(long)]
+        to: PathBuf,
+    },
+    /// Signs stdin with the key file and prints the signature in base64: a
+    /// signer command for another machine that holds the key, as
+    /// `["ssh","admin-box","noosphere","cert","sign","--signing-key",…]`.
+    Sign {
+        #[arg(long)]
+        signing_key: PathBuf,
+    },
     /// Says what a certificate is for, until when, and whether the
     /// organisation keys in --org-ca signed it.
     Show {
@@ -56,6 +84,51 @@ pub enum Command {
         #[arg(long)]
         org_ca: Option<PathBuf>,
     },
+}
+
+/// The organisation's signing key: a file, or a command that signs with a
+/// key kept in a KMS or on a hardware key.
+#[derive(clap::Args, Debug)]
+pub struct SignerArgs {
+    /// The signing key file (`noosphere cert init`).
+    #[arg(long, conflicts_with = "signer_command")]
+    signing_key: Option<PathBuf>,
+    /// A command that reads the bytes to sign on stdin and prints the
+    /// Ed25519 signature, as a JSON array: `["aws","kms","sign",…]`.
+    #[arg(long, requires = "public_key")]
+    signer_command: Option<String>,
+    /// The signer's public key, as in org-ca or PEM; a file or the key.
+    #[arg(long)]
+    public_key: Option<String>,
+}
+
+impl SignerArgs {
+    pub fn open(&self) -> Result<Box<dyn cert::Signer>> {
+        match (&self.signing_key, &self.signer_command) {
+            (Some(path), _) => Ok(Box::new(read_signing_key(path)?)),
+            (None, Some(command)) => {
+                let command: Vec<String> = serde_json::from_str(command)
+                    .context("--signer-command is a JSON array of strings")?;
+                let public = self.public_key.as_deref().unwrap_or_default();
+                let public = std::fs::read_to_string(public).unwrap_or_else(|_| public.to_owned());
+                Ok(Box::new(
+                    cert::CommandSigner::new(command, &public).map_err(anyhow::Error::msg)?,
+                ))
+            }
+            (None, None) => bail!("give --signing-key or --signer-command"),
+        }
+    }
+}
+
+/// The signing key in `path`, which must exist.
+pub fn read_signing_key(path: &std::path::Path) -> Result<NodeKey> {
+    if !path.exists() {
+        bail!(
+            "{} holds no signing key; `noosphere cert init --signing-key {0}` makes one",
+            path.display()
+        );
+    }
+    NodeKey::load_or_create(path).with_context(|| format!("reading {}", path.display()))
 }
 
 /// Default life of a person's node certificate.
@@ -79,7 +152,7 @@ pub fn run(command: &Command, default_org_ca: PathBuf) -> Result<()> {
             println!("{} organisation", key.public());
         }
         Command::Issue {
-            signing_key,
+            signer,
             node,
             key,
             subject,
@@ -88,14 +161,7 @@ pub fn run(command: &Command, default_org_ca: PathBuf) -> Result<()> {
             groups,
             hours,
         } => {
-            if !signing_key.exists() {
-                bail!(
-                    "{} holds no signing key; `noosphere cert init` makes one",
-                    signing_key.display()
-                );
-            }
-            let signer = NodeKey::load_or_create(signing_key)
-                .with_context(|| format!("reading {}", signing_key.display()))?;
+            let signer = signer.open()?;
             let hours = hours.unwrap_or(if *service {
                 SERVICE_HOURS
             } else {
@@ -103,7 +169,7 @@ pub fn run(command: &Command, default_org_ca: PathBuf) -> Result<()> {
             });
             let now = cert::now_secs();
             let cert = cert::issue(
-                &signer,
+                signer.as_ref(),
                 CertRequest {
                     node: node.clone(),
                     key: key.clone(),
@@ -121,6 +187,47 @@ pub fn run(command: &Command, default_org_ca: PathBuf) -> Result<()> {
             )
             .map_err(anyhow::Error::msg)?;
             println!("{}", serde_json::to_string_pretty(&cert)?);
+        }
+        Command::Revoke {
+            signer,
+            subject,
+            node,
+            key,
+            reason,
+            to,
+        } => {
+            let signer = signer.open()?;
+            // A second later than now, so a certificate issued this second
+            // is covered too.
+            let r = cert::revoke(
+                signer.as_ref(),
+                subject.clone(),
+                node.clone(),
+                key.clone(),
+                cert::now_secs() + 1,
+                reason,
+            )
+            .map_err(anyhow::Error::msg)?;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(to)
+                .with_context(|| format!("opening {}", to.display()))?;
+            std::io::Write::write_all(&mut file, (serde_json::to_string(&r)? + "\n").as_bytes())?;
+            eprintln!(
+                "Revoked; appended to {}. The org node passes it on at its next trust reload.",
+                to.display()
+            );
+        }
+        Command::Sign { signing_key } => {
+            use base64::Engine;
+            let key = read_signing_key(signing_key)?;
+            let mut message = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut message)?;
+            let sig = cert::Signer::sign(&key, &message).map_err(anyhow::Error::msg)?;
+            // Padded, as KMS tools print it.
+            let raw = base64::engine::general_purpose::STANDARD_NO_PAD.decode(sig)?;
+            println!("{}", base64::engine::general_purpose::STANDARD.encode(raw));
         }
         Command::Show { file, org_ca } => {
             let cert = cert::read_cert(file).map_err(anyhow::Error::msg)?;

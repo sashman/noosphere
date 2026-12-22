@@ -118,16 +118,19 @@ Built: certificates, `--trust-source idp`, `noosphere cert`, `noosphere
 enroll` (people by the device flow, service nodes by workload token). Left,
 in order:
 
-- [ ] Renewal: the node renews with its refresh token (people) or a fresh
-      workload token (services) before its certificate expires, and says
-      "sign in again" in sessions and on the console when it cannot.
-- [ ] Revocation: a signed, numbered revocation list the org node passes on;
-      links close within seconds. Revoke when the provider removes a person
-      or a team's group is emptied: a group poll (default every 5 min), then
-      SCIM where offered.
-- [ ] The signing key off the org node: a `Signer` in a cloud KMS, and one
-      over PKCS#11 for a hardware key; `enroll-approval: manual` for an
-      organisation with neither.
+- [x] Renewal with the refresh token, a token file, or a GitHub Actions
+      token, two thirds of the way through a certificate's life.
+- [x] Revocations: signed records spread like certificates; `noosphere cert
+      revoke`, `--revocations`, and SCIM 2.0 pushes from the provider.
+- [x] The signing key off the org node: a signer command (KMS tools,
+      `pkcs11-tool`, `ssh … noosphere cert sign`).
+- [ ] Say "sign in again" in sessions and on the console when renewal fails.
+- [ ] A group poll for providers that cannot push SCIM (Google Workspace's
+      Directory API, Keycloak's admin API), default every 5 minutes.
+- [ ] SCIM against a real Okta and Entra ID tenant: their PATCH shapes are
+      tested from their documentation only.
+- [ ] `enroll-approval: manual`, for an organisation whose signing key is on
+      one admin's hardware key: enrollment waits for that admin.
 - [ ] Roles from groups (member, observer, admin), with group names in the
       enrollment settings. A service node can never be an admin.
 - [ ] Service nodes: approvals (the send dialog, findings) go to the owning

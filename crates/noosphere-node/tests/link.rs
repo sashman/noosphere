@@ -2319,14 +2319,18 @@ async fn start_certified(
     listen: bool,
     hub: bool,
 ) -> Started {
-    let source = Arc::new(
-        noosphere_node::cert::CertTrust::open(
-            issuers,
-            Some(dir.join(format!("{name}-certs.jsonl"))),
-            None,
-        )
-        .unwrap(),
-    );
+    let mut source = noosphere_node::cert::CertTrust::open(
+        issuers,
+        Some(dir.join(format!("{name}-certs.jsonl"))),
+        None,
+    )
+    .unwrap();
+    // An admin's revocations for this node to pass on, if there is a file.
+    let revocations = dir.join(format!("{name}-revocations.jsonl"));
+    if revocations.exists() {
+        source = source.with_revocations_file(revocations);
+    }
+    let source = Arc::new(source);
     let links = if listen {
         Some(TcpAcceptor::bind("127.0.0.1:0").await.unwrap())
     } else {
@@ -2486,6 +2490,80 @@ async fn nodes_with_the_organisations_certificates_link_without_a_trust_list() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(ben.node.links().is_empty());
+    assert_eq!(ann.node.links().len(), 1);
+}
+
+#[tokio::test]
+async fn a_revocation_on_the_org_node_closes_a_node_out_everywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let signing = NodeKey::generate();
+    let issuers = d.join("org-ca");
+    std::fs::write(&issuers, format!("{} acme\n", signing.public())).unwrap();
+    let (hub_key, ann_key, ben_key) = (
+        NodeKey::generate(),
+        NodeKey::generate(),
+        NodeKey::generate(),
+    );
+    let hub_cert = certify(&signing, "org", &hub_key, "platform", 3600, true);
+    let ann_cert = certify(&signing, "ann", &ann_key, "ann", 3600, false);
+    let ben_cert = certify(&signing, "ben", &ben_key, "ben", 3600, false);
+    let admin_file = d.join("org-revocations.jsonl");
+    std::fs::write(&admin_file, "").unwrap();
+
+    let hub = start_certified("org", hub_key, hub_cert, &issuers, d, &[], true, true).await;
+    let ann = start_certified(
+        "ann",
+        ann_key,
+        ann_cert,
+        &issuers,
+        d,
+        &[&hub.link_addr],
+        false,
+        false,
+    )
+    .await;
+    let ben = start_certified(
+        "ben",
+        ben_key,
+        ben_cert,
+        &issuers,
+        d,
+        &[&hub.link_addr],
+        false,
+        false,
+    )
+    .await;
+    until_links(&hub.node, 2).await;
+    until_links(&ann.node, 1).await;
+
+    // Ben leaves the company: an admin revokes him on the org node.
+    let r = noosphere_node::cert::revoke(
+        &signing,
+        Some("ben".into()),
+        None,
+        None,
+        noosphere_node::cert::now_secs() + 1,
+        "left",
+    )
+    .unwrap();
+    std::fs::write(&admin_file, serde_json::to_string(&r).unwrap() + "\n").unwrap();
+    until_links(&hub.node, 1).await;
+    until_links(&ben.node, 0).await;
+
+    // Ann's node took the revocation from the org node and keeps it.
+    let ann_revoked = d.join("ann-certs.revoked.jsonl");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while noosphere_node::cert::read_revocations(&ann_revoked) != vec![r.clone()] {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "ann never took the revocation"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Ben stays out.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(ben.node.links().is_empty());
     assert_eq!(ann.node.links().len(), 1);

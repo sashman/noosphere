@@ -11,6 +11,7 @@ mod hook;
 mod hosted;
 mod observe;
 mod rig;
+mod scim;
 mod trace;
 mod upgrade;
 
@@ -103,6 +104,10 @@ struct LinkArgs {
     /// to the key, as node-key.cert.
     #[arg(long)]
     cert: Option<PathBuf>,
+    /// Revocations to take and pass on, as `noosphere cert revoke` writes
+    /// them, read again at each trust reload. For the org node.
+    #[arg(long)]
+    revocations: Option<PathBuf>,
     /// Enroll nodes whose person signs in with the organisation's identity
     /// provider: a JSON file naming the provider, the client, the group
     /// that may enroll and the signing key (docs/sign-in.md). Org nodes
@@ -487,6 +492,7 @@ async fn main() -> Result<()> {
                     org_ca: links.org_ca_path(),
                     cert_path: cert_path.clone(),
                     refresh_path: key_path.with_extension("refresh-token"),
+                    record_path: key_path.with_extension("enroll.json"),
                 },
             )
             .await?;
@@ -977,6 +983,7 @@ async fn run_node(
         None => PartialConfig::default(),
     };
     let linking = links.listen.is_some() || !links.peers.is_empty();
+    let mut enroller_here: Option<(std::sync::Arc<enroll::OidcEnroller>, PathBuf)> = None;
     let mut builder = Node::builder()
         .org_layer(org_layer)
         .name(links.node_name())
@@ -1004,12 +1011,15 @@ async fn run_node(
                 } else {
                     None
                 };
-                let source = noosphere_node::cert::CertTrust::open(
+                let mut source = noosphere_node::cert::CertTrust::open(
                     &links.org_ca_path(),
                     Some(key_path.with_extension("certs.jsonl")),
                     overrides,
                 )
                 .map_err(anyhow::Error::msg)?;
+                if let Some(path) = &links.revocations {
+                    source = source.with_revocations_file(path.clone());
+                }
                 own_cert = own_certificate(&links, &key, &source)?;
                 std::sync::Arc::new(source)
             }
@@ -1036,11 +1046,12 @@ async fn run_node(
         // Next to the key: how far this node got in each linked node's log.
         let cursors = key_path.with_extension("cursors.json");
         if let Some(path) = &links.enroll {
-            let enroller = enroll::OidcEnroller::from_file(path)?;
+            let enroller = std::sync::Arc::new(enroll::OidcEnroller::from_file(path)?);
             if !links.hub {
                 tracing::warn!("--enroll without --hub: people usually enroll with their org node");
             }
-            builder = builder.enroller(std::sync::Arc::new(enroller));
+            builder = builder.enroller(enroller.clone());
+            enroller_here = Some((enroller, path.clone()));
         }
         builder = builder
             .key(key)
@@ -1082,6 +1093,39 @@ async fn run_node(
     }
     let node = builder.build();
     node.rejoin_saved().await;
+    // The provider tells the org node who left, if it is set up to.
+    if let Some((enroller, path)) = &enroller_here {
+        let dir = path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        scim::serve(node.clone(), enroller.signer(), enroller.config(), &dir).await?;
+    }
+    // A node that enrolled renews its certificate before it runs out.
+    if linking && links.trust_source == TrustSource::Idp && node.own_cert().is_some() {
+        let key_path = links.key_path();
+        let record_path = key_path.with_extension("enroll.json");
+        match std::fs::read_to_string(&record_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<enroll::Record>(&t).ok())
+        {
+            Some(record) => enroll::keep_renewed(
+                node.clone(),
+                record,
+                enroll::Paths {
+                    node: links.node_name(),
+                    org_ca: links.org_ca_path(),
+                    cert_path: links.cert_path(),
+                    refresh_path: key_path.with_extension("refresh-token"),
+                    record_path,
+                    key_path,
+                },
+            ),
+            None => tracing::info!(
+                "this node's certificate was not issued by `noosphere enroll`, so it is not renewed"
+            ),
+        }
+    }
     if linking && links.reload_trust_every > 0 {
         node.watch_trust(std::time::Duration::from_secs(links.reload_trust_every));
     }

@@ -12,8 +12,11 @@ be trusted because of who signed in:
   "node `laptop` is Ann's, until next week".
 - Nodes run with `--trust-source idp`. They trust any node holding a valid
   certificate and pass certificates on to each other, so nobody edits a list.
-- A certificate expires (7 days by default). When it does, that node's links
-  close everywhere within seconds, and it must enroll again.
+- A running node renews its certificate (7 days by default) two thirds of the
+  way through its life. If it cannot renew, the certificate expires: that
+  node's links close everywhere within seconds, and it must enroll again.
+- When someone leaves, the provider tells the org node over SCIM, or an admin
+  runs `noosphere cert revoke`. Their nodes are cut off everywhere in seconds.
 
 Service nodes, such as a CI runner or a cloud agent, enroll with their
 platform's own token instead of a person's sign-in. A team owns each one.
@@ -21,9 +24,8 @@ platform's own token instead of a person's sign-in. A team owns each one.
 Noosphere keeps no accounts. The provider says who someone is, and the
 certificate ties that person to a key.
 
-Not built yet: renewing without signing in again, revoking before expiry,
-keeping the signing key in a KMS or hardware key, and sign-in for the console.
-See TODO.md.
+Not built yet: polling a provider that cannot push SCIM, roles from groups,
+and sign-in for the console. See TODO.md.
 
 ## 1. Make the organisation's signing key
 
@@ -106,7 +108,9 @@ encrypted to. So a sign-in token never goes to an impostor. The token travels
 over that encrypted connection, which is also encrypted to this node's key, so
 it can only enroll the key that sent it.
 
-The certificate is saved next to the node key. With `--trust-source idp` the
+The certificate is saved next to the node key, with how the node enrolled
+(`node-key.enroll.json`) and the provider's refresh token
+(`node-key.refresh-token`, readable only by its owner). With `--trust-source idp` the
 node names its participants after the certificate (`ann.lee/laptop/alice`),
 whatever `--person` says. A provider that wants a client secret even for the
 device flow gets it from `$NOOSPHERE_OIDC_CLIENT_SECRET`.
@@ -152,6 +156,85 @@ On Kubernetes, project a service account token with audience `noosphere` and
 pass it with `--token-file`. If the cluster's discovery document cannot be read
 anonymously, give the rule a `jwks-uri`.
 
+## Renewal
+
+A running node with `--trust-source idp` renews its certificate two thirds of
+the way through its life, the way it enrolled:
+
+- a person's node uses its refresh token, so nobody signs in again;
+- a node enrolled with `--token-file` reads the file again (a projected
+  Kubernetes token is kept fresh by the cluster);
+- a GitHub Actions node asks the job for a new token.
+
+The new certificate replaces the old one on every node before the old one
+runs out, and links stay up. If renewing fails (the refresh token was revoked,
+or the person left), the node logs why and tries again. When the certificate
+runs out, the node is refused until someone runs `noosphere enroll` again.
+
+## When someone leaves
+
+A certificate stops counting before it expires once the organisation revokes
+it. A revocation names a person or team (`ann`, `team:payments`), a node, or a
+key, and covers every certificate issued for it until then. It is signed with
+the organisation's key, and every node takes it and closes the links it covers
+within seconds. Enrolling again later gets a new certificate, which is not
+covered.
+
+**From the provider, over SCIM.** Okta, Entra ID and others push users and
+groups to apps over SCIM 2.0. Add an endpoint to the enrollment settings:
+
+```json
+"scim": { "listen": "127.0.0.1:7718", "token-file": "scim-token" }
+```
+
+Put it behind your TLS proxy (the provider needs HTTPS) at
+`https://noosphere.example.com/scim/v2`. Give the provider the token from
+`scim-token` (at least 32 characters). The org node then revokes:
+
+- every node of a person deactivated or deleted at the provider;
+- every node of a person removed from `required-group`;
+- every service node of a team whose group is emptied or deleted.
+
+It keeps only what it needs to notice those changes, in `scim-state.json`:
+each user's id, name and whether they are active, and each group's members.
+Names are matched as enrollment names them: `ann@acme.example` is `ann`.
+
+**By hand, for a stolen key or a provider without SCIM.**
+
+```sh
+noosphere cert revoke --signing-key ~/noosphere-admin/signing-key \
+  --subject ann --reason "left" --to /etc/noosphere/revocations.jsonl
+# or --node laptop, or --key <stolen key>
+```
+
+Run the org node with `--revocations /etc/noosphere/revocations.jsonl`. It
+reads the file again at each trust reload and passes new revocations on.
+
+## Keeping the signing key off the org node
+
+Anyone holding the signing key can make any node trusted, so keep it in a KMS
+or on a hardware key where you can. In the enrollment settings, put `signer`
+in place of `signing-key`: a command that reads the bytes to sign on stdin and
+prints an Ed25519 signature (raw, or in base64), and the key's public half
+(as in `org-ca`, or PEM, or a file holding either):
+
+```json
+"signer": {
+  "command": ["aws", "kms", "sign", "--key-id", "alias/noosphere",
+              "--message", "fileb:///dev/stdin", "--message-type", "RAW",
+              "--signing-algorithm", "ED25519_SHA_512",
+              "--output", "text", "--query", "Signature"],
+  "public-key": "signer.pem"
+}
+```
+
+Any tool that signs with Ed25519 fits, such as `gcloud kms asymmetric-sign`,
+`pkcs11-tool` for a hardware key, or `ssh admin-box noosphere cert sign
+--signing-key …` for a key kept on one admin's machine. The org node checks
+each signature against the public key before using it, so a tool signing with
+the wrong key is caught at once. `noosphere cert issue` and `revoke` take the
+same choice: `--signer-command '["…"]' --public-key …`.
+
 ## Mixing in a trust list
 
 With `--trust-source idp`, a trust list at `--trust` still counts and comes
@@ -165,5 +248,7 @@ node with a certificate gets a new key by enrolling again.
   is valid and signed by a key in `org-ca`.
 - The org node logs `enrolled` with the person, and every node logs
   `took a node certificate` for each new node.
-- A node whose certificate expired is refused with "untrusted key" until it
-  enrolls again.
+- A node whose certificate expired or was revoked is refused with "untrusted
+  key" until it enrolls again; every node logs `took a revocation`.
+- After two thirds of a certificate's life, the node logs `certificate
+  renewed`.

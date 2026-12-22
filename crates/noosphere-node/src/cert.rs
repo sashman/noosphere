@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-pub use noosphere_transport::protocol::{CertKind, EnrollInfo, NodeCert};
+pub use noosphere_transport::protocol::{CertKind, EnrollInfo, NodeCert, Revocation};
 
 use crate::NodeKey;
 use crate::identity::{self, IdentitySource, KeyChange, KeyChangeOutcome, NodeIdentity, TrustFile};
@@ -23,6 +23,10 @@ use crate::identity::{self, IdentitySource, KeyChange, KeyChangeOutcome, NodeIde
 /// How far ahead of this machine's clock a certificate may say it was
 /// issued, for machines whose clocks disagree a little.
 pub const CLOCK_SKEW_SECS: u64 = 300;
+
+/// The longest a certificate may last: 90 days. Revocations older than
+/// that can be let go, since every certificate they could cover expired.
+pub const MAX_CERT_SECS: u64 = 90 * 24 * 3600;
 
 /// The prefix that marks a service node's owner where a person's name
 /// would go: `team:payments/ci/agent`. No person's name has a colon.
@@ -58,6 +62,111 @@ impl Signer for NodeKey {
     }
     fn sign(&self, message: &[u8]) -> Result<String, String> {
         Ok(NodeKey::sign(self, message))
+    }
+}
+
+/// A signer outside this process: a command that reads the bytes to sign on
+/// stdin and writes the Ed25519 signature on stdout, raw (64 bytes) or in
+/// base64. A KMS's or a hardware key's own tool fits (`aws kms sign`,
+/// `gcloud kms asymmetric-sign`, `pkcs11-tool`), so the private key never
+/// sits on this machine. Each signature is checked against `public` before
+/// it is used.
+#[derive(Debug, Clone)]
+pub struct CommandSigner {
+    pub command: Vec<String>,
+    public: String,
+}
+
+impl CommandSigner {
+    /// `public` is the key as in `org-ca`, or a PEM public key.
+    pub fn new(command: Vec<String>, public: &str) -> Result<Self, String> {
+        if command.is_empty() {
+            return Err("the signer command is empty".into());
+        }
+        let public = parse_public_key(public)?;
+        Ok(Self { command, public })
+    }
+}
+
+/// An Ed25519 public key as `org-ca` has it, from that form or from PEM
+/// (`-----BEGIN PUBLIC KEY-----`, as KMS tools export it).
+pub fn parse_public_key(text: &str) -> Result<String, String> {
+    use base64::Engine;
+    let text = text.trim();
+    if identity::link_public(text).is_some() {
+        return Ok(text.to_owned());
+    }
+    let body: String = text
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .collect::<Vec<_>>()
+        .concat();
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(body.trim())
+        .map_err(|_| "not an Ed25519 public key")?;
+    // SubjectPublicKeyInfo for Ed25519: a fixed 12-byte prefix, then the key.
+    const PREFIX: [u8; 12] = [
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+    ];
+    match der.strip_prefix(&PREFIX[..]) {
+        Some(key) if key.len() == 32 => {
+            Ok(base64::engine::general_purpose::STANDARD_NO_PAD.encode(key))
+        }
+        _ => Err("not an Ed25519 public key (only Ed25519 keys sign certificates)".into()),
+    }
+}
+
+impl Signer for CommandSigner {
+    fn public(&self) -> String {
+        self.public.clone()
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<String, String> {
+        use base64::Engine;
+        use std::io::Write;
+        let mut child = std::process::Command::new(&self.command[0])
+            .args(&self.command[1..])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("running the signer {}: {e}", self.command[0]))?;
+        child
+            .stdin
+            .take()
+            .expect("piped")
+            .write_all(message)
+            .map_err(|e| format!("writing to the signer: {e}"))?;
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("waiting for the signer: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "the signer failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let raw = if out.stdout.len() == 64 {
+            out.stdout
+        } else {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let text = text.trim().trim_end_matches('=');
+            base64::engine::general_purpose::STANDARD_NO_PAD
+                .decode(text)
+                .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text))
+                .map_err(|_| "the signer's output is not a signature".to_string())?
+        };
+        if raw.len() != 64 {
+            return Err("the signer's output is not an Ed25519 signature".into());
+        }
+        let sig = base64::engine::general_purpose::STANDARD_NO_PAD.encode(&raw);
+        if !identity::verify(&self.public, message, &sig) {
+            return Err(
+                "the signer's signature does not match its public key: check the key it uses"
+                    .into(),
+            );
+        }
+        Ok(sig)
     }
 }
 
@@ -121,6 +230,9 @@ fn check_shape(cert: &NodeCert) -> Result<(), String> {
     if cert.not_after <= cert.issued {
         return Err("the certificate ends before it starts".into());
     }
+    if cert.not_after - cert.issued > MAX_CERT_SECS {
+        return Err("a certificate lasts at most 90 days".into());
+    }
     if cert.groups.len() > 64 || cert.groups.iter().any(|g| g.len() > 128) {
         return Err("too many groups, or a group name too long".into());
     }
@@ -137,6 +249,8 @@ pub enum CertError {
     Expired,
     /// Issued later than this machine's clock allows.
     NotYetValid,
+    /// The organisation revoked it.
+    Revoked,
 }
 
 impl std::fmt::Display for CertError {
@@ -147,6 +261,7 @@ impl std::fmt::Display for CertError {
             Self::BadShape(e) => f.write_str(e),
             Self::Expired => f.write_str("expired"),
             Self::NotYetValid => f.write_str("issued in the future"),
+            Self::Revoked => f.write_str("revoked by the organisation"),
         }
     }
 }
@@ -180,6 +295,72 @@ pub fn identity_of(cert: &NodeCert) -> NodeIdentity {
         node: cert.node.clone(),
         org: cert.org,
     }
+}
+
+/// What a revocation's signature covers: everything but the signature.
+pub fn revocation_message(r: &Revocation) -> Vec<u8> {
+    let mut value = serde_json::to_value(r).expect("revocations serialise");
+    if let Some(map) = value.as_object_mut() {
+        map.remove("sig");
+    }
+    let mut out = String::from("noosphere-revocation-v1\n");
+    identity::canonical(&value, &mut out);
+    out.into_bytes()
+}
+
+/// Signs a revocation of the certificates matching `subject`, `node` and
+/// `key` (at least one) issued before `before`.
+pub fn revoke(
+    signer: &dyn Signer,
+    subject: Option<String>,
+    node: Option<String>,
+    key: Option<String>,
+    before: u64,
+    reason: &str,
+) -> Result<Revocation, String> {
+    if subject.is_none() && node.is_none() && key.is_none() {
+        return Err("name a person or team, a node, or a key to revoke".into());
+    }
+    let mut r = Revocation {
+        subject,
+        node,
+        key,
+        before,
+        reason: reason.to_owned(),
+        issuer: signer.public(),
+        sig: String::new(),
+    };
+    r.sig = signer.sign(&revocation_message(&r))?;
+    Ok(r)
+}
+
+/// Whether `r` is the organisation's: signed by one of `issuers`, and
+/// naming something.
+pub fn verify_revocation(r: &Revocation, issuers: &[String]) -> bool {
+    (r.subject.is_some() || r.node.is_some() || r.key.is_some())
+        && issuers.contains(&r.issuer)
+        && identity::verify(&r.issuer, &revocation_message(r), &r.sig)
+}
+
+/// Whether `r` voids `cert`.
+pub fn revokes(r: &Revocation, cert: &NodeCert) -> bool {
+    cert.issued < r.before
+        && r.subject
+            .as_ref()
+            .is_none_or(|s| *s == identity_of(cert).person)
+        && r.node.as_ref().is_none_or(|n| *n == cert.node)
+        && r.key.as_ref().is_none_or(|k| *k == cert.key)
+}
+
+/// What an identity source did with revocations it was shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevocationOutcome {
+    /// New to it: taken, and certificates they match no longer count.
+    Taken,
+    Known,
+    /// Not signed by the organisation's key.
+    Refused,
+    Unsupported,
 }
 
 /// What an identity source did with a certificate it was shown.
@@ -240,6 +421,9 @@ pub struct CertTrust {
     issuers_path: PathBuf,
     store_path: Option<PathBuf>,
     overrides: Option<TrustFile>,
+    /// Revocations an admin writes (`noosphere cert revoke`), read at each
+    /// reload: on an org node, how they reach the organisation.
+    revocations_file: Option<PathBuf>,
     clock: Clock,
     state: RwLock<CertState>,
 }
@@ -250,14 +434,22 @@ struct CertState {
     issuers: Vec<String>,
     /// The newest certificate taken for each node.
     certs: BTreeMap<String, NodeCert>,
+    revoked: std::collections::BTreeSet<Revocation>,
 }
 
 impl CertState {
+    fn check(&self, cert: &NodeCert, now: u64) -> Result<(), CertError> {
+        verify_cert(cert, &self.issuers, now)?;
+        if self.revoked.iter().any(|r| revokes(r, cert)) {
+            return Err(CertError::Revoked);
+        }
+        Ok(())
+    }
+
     fn valid(&self, now: u64) -> impl Iterator<Item = &NodeCert> {
-        let issuers = &self.issuers;
         self.certs
             .values()
-            .filter(move |c| verify_cert(c, issuers, now).is_ok())
+            .filter(move |c| self.check(c, now).is_ok())
     }
 }
 
@@ -284,11 +476,13 @@ impl CertTrust {
             issuers_path: issuers_path.to_owned(),
             store_path,
             overrides,
+            revocations_file: None,
             clock: Arc::new(now_secs),
             state: RwLock::new(CertState {
                 issuers_text: text,
                 issuers,
                 certs: BTreeMap::new(),
+                revoked: Default::default(),
             }),
         };
         // What was saved is checked each time it is used, so it is read
@@ -305,8 +499,64 @@ impl CertTrust {
                     state.certs.insert(cert.node.clone(), cert);
                 }
             }
+            for r in read_revocations(&trust.revoked_path().expect("with a store")) {
+                if verify_revocation(&r, &state.issuers) {
+                    state.revoked.insert(r);
+                }
+            }
         }
         Ok(trust)
+    }
+
+    /// Also takes the revocations in `path` (JSON lines, as `noosphere
+    /// cert revoke` appends them), now and at each reload.
+    pub fn with_revocations_file(mut self, path: PathBuf) -> Self {
+        self.revocations_file = Some(path);
+        let _ = self.take_revocations_file();
+        self
+    }
+
+    /// Takes what the revocations file holds. True if any was new.
+    fn take_revocations_file(&self) -> bool {
+        let Some(path) = &self.revocations_file else {
+            return false;
+        };
+        let fresh = read_revocations(path);
+        let mut taken = false;
+        for r in &fresh {
+            taken |= self.take_revocation(r) == RevocationOutcome::Taken;
+        }
+        taken
+    }
+
+    fn revoked_path(&self) -> Option<PathBuf> {
+        self.store_path
+            .as_ref()
+            .map(|p| p.with_extension("revoked.jsonl"))
+    }
+
+    fn take_revocation(&self, r: &Revocation) -> RevocationOutcome {
+        let now = self.now();
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        if !verify_revocation(r, &state.issuers) {
+            return RevocationOutcome::Refused;
+        }
+        if r.before + MAX_CERT_SECS + CLOCK_SKEW_SECS < now || state.revoked.contains(r) {
+            return RevocationOutcome::Known;
+        }
+        state.revoked.insert(r.clone());
+        if let Some(path) = self.revoked_path() {
+            let mut text = String::new();
+            for r in &state.revoked {
+                text.push_str(&serde_json::to_string(r).expect("revocations serialise"));
+                text.push('\n');
+            }
+            let tmp = path.with_extension("tmp");
+            if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
+                tracing::warn!(error = %e, path = %path.display(), "revocations not saved");
+            }
+        }
+        RevocationOutcome::Taken
     }
 
     /// Uses `clock` for the time instead of the system's, for tests.
@@ -336,7 +586,7 @@ impl CertTrust {
     fn take(&self, cert: &NodeCert) -> CertOutcome {
         let now = self.now();
         let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
-        if let Err(e) = verify_cert(cert, &state.issuers, now) {
+        if let Err(e) = state.check(cert, now) {
             return CertOutcome::Refused(e);
         }
         if let Some(have) = state.certs.get(&cert.node)
@@ -411,6 +661,7 @@ impl IdentitySource for CertTrust {
             Some(o) => o.reload()?,
             None => false,
         };
+        changed |= self.take_revocations_file();
         let text = std::fs::read_to_string(&self.issuers_path)
             .map_err(|e| format!("cannot read {}: {e}", self.issuers_path.display()))?;
         let now = self.now();
@@ -428,11 +679,12 @@ impl IdentitySource for CertTrust {
                 changed = true;
             }
         }
-        let issuers = state.issuers.clone();
         let before = state.certs.len();
+        let keep: Vec<String> = state.valid(now).map(|c| c.node.clone()).collect();
+        state.certs.retain(|n, _| keep.contains(n));
         state
-            .certs
-            .retain(|_, c| verify_cert(c, &issuers, now).is_ok());
+            .revoked
+            .retain(|r| r.before + MAX_CERT_SECS + CLOCK_SKEW_SECS >= now);
         if state.certs.len() != before {
             changed = true;
             self.save(&state);
@@ -464,6 +716,24 @@ impl IdentitySource for CertTrust {
     fn take_certificate(&self, cert: &NodeCert) -> CertOutcome {
         self.take(cert)
     }
+
+    fn revocations(&self) -> Vec<Revocation> {
+        self.read().revoked.iter().cloned().collect()
+    }
+
+    fn take_revocation(&self, r: &Revocation) -> RevocationOutcome {
+        CertTrust::take_revocation(self, r)
+    }
+}
+
+/// Reads revocations kept as JSON lines; lines that do not parse are
+/// skipped.
+pub fn read_revocations(path: &Path) -> Vec<Revocation> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -481,6 +751,72 @@ mod tests {
             issued: at,
             not_after: at + 3600,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signing_command_signs_and_a_wrong_key_is_caught() {
+        use base64::Engine;
+        let dir = tempfile::tempdir().unwrap();
+        // A stand-in for a KMS tool. It prints, in base64, the signature
+        // the organisation's key makes over this certificate, as
+        // `aws kms sign --output text` would.
+        let org = NodeKey::generate();
+        let key = NodeKey::generate();
+        let c = request("laptop", &key, 1_000);
+        let mut unsigned = issue(&org, c.clone()).unwrap();
+        unsigned.sig = String::new();
+        let message = cert_message(&unsigned);
+        let sig = base64::engine::general_purpose::STANDARD.encode(
+            base64::engine::general_purpose::STANDARD_NO_PAD
+                .decode(org.sign(&message))
+                .unwrap(),
+        );
+        let tool = dir.path().join("kms");
+        std::fs::write(&tool, format!("#!/bin/sh\ncat >/dev/null\necho {sig}\n")).unwrap();
+        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+
+        let signer = CommandSigner::new(vec![tool.display().to_string()], &org.public()).unwrap();
+        let cert = issue(&signer, c.clone()).unwrap();
+        assert_eq!(verify_cert(&cert, &[org.public()], 1_000), Ok(()));
+
+        // Configured with another public key: caught before use.
+        let wrong = CommandSigner::new(
+            vec![tool.display().to_string()],
+            &NodeKey::generate().public(),
+        )
+        .unwrap();
+        assert!(issue(&wrong, c).unwrap_err().contains("does not match"));
+    }
+
+    #[test]
+    fn a_pem_public_key_reads_as_the_org_ca_form() {
+        use base64::Engine;
+        let org = NodeKey::generate();
+        let raw = base64::engine::general_purpose::STANDARD_NO_PAD
+            .decode(org.public())
+            .unwrap();
+        let mut der = vec![
+            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+        ];
+        der.extend_from_slice(&raw);
+        let pem = format!(
+            "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(&der)
+        );
+        assert_eq!(parse_public_key(&pem).unwrap(), org.public());
+        assert!(
+            parse_public_key("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----").is_err()
+        );
+    }
+
+    #[test]
+    fn a_certificate_lasts_at_most_ninety_days() {
+        let (org, key) = (NodeKey::generate(), NodeKey::generate());
+        let mut r = request("laptop", &key, 1_000);
+        r.not_after = 1_000 + MAX_CERT_SECS + 1;
+        assert!(issue(&org, r).is_err());
     }
 
     fn source(dir: &Path, org: &NodeKey, clock: Arc<std::sync::atomic::AtomicU64>) -> CertTrust {
@@ -548,6 +884,67 @@ mod tests {
             CertOutcome::Refused(CertError::NotYetValid)
         );
         assert!(trust.by_key(&laptop.public()).is_none());
+    }
+
+    #[test]
+    fn a_revocation_voids_what_it_names_until_a_newer_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let (org, laptop, desk) = (
+            NodeKey::generate(),
+            NodeKey::generate(),
+            NodeKey::generate(),
+        );
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(2_000));
+        let trust = source(dir.path(), &org, clock.clone());
+        let lap = issue(&org, request("laptop", &laptop, 1_000)).unwrap();
+        let mut d = request("desk", &desk, 1_000);
+        d.subject = "ben".into();
+        let d = issue(&org, d).unwrap();
+        assert_eq!(trust.take_certificate(&lap), CertOutcome::Taken);
+        assert_eq!(trust.take_certificate(&d), CertOutcome::Taken);
+
+        // Someone else's key cannot revoke; the organisation's can.
+        let forged = revoke(
+            &NodeKey::generate(),
+            Some("ann".into()),
+            None,
+            None,
+            2_000,
+            "",
+        )
+        .unwrap();
+        assert_eq!(trust.take_revocation(&forged), RevocationOutcome::Refused);
+        let r = revoke(&org, Some("ann".into()), None, None, 2_000, "left").unwrap();
+        assert_eq!(trust.take_revocation(&r), RevocationOutcome::Taken);
+        assert_eq!(trust.take_revocation(&r), RevocationOutcome::Known);
+        assert!(
+            trust.by_key(&laptop.public()).is_none(),
+            "ann's node is out"
+        );
+        assert!(trust.by_key(&desk.public()).is_some(), "ben's is not");
+        assert_eq!(
+            trust.take_certificate(&lap),
+            CertOutcome::Refused(CertError::Revoked)
+        );
+        assert!(trust.reload().unwrap());
+        assert_eq!(trust.certificates().len(), 1);
+
+        // Kept on disk.
+        let again = source(dir.path(), &org, clock.clone());
+        assert_eq!(again.revocations(), vec![r.clone()]);
+
+        // Enrolling again afterwards is a newer certificate, which counts.
+        let back = issue(&org, request("laptop", &laptop, 2_100)).unwrap();
+        assert_eq!(trust.take_certificate(&back), CertOutcome::Taken);
+        assert!(trust.by_key(&laptop.public()).is_some());
+
+        // Once every certificate it could cover has expired, it is let go.
+        clock.store(
+            2_000 + MAX_CERT_SECS + CLOCK_SKEW_SECS + 1,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        trust.reload().unwrap();
+        assert!(trust.revocations().is_empty());
     }
 
     #[test]

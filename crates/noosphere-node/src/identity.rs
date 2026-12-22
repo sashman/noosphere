@@ -408,6 +408,15 @@ pub trait IdentitySource: Send + Sync {
     fn take_certificate(&self, _cert: &crate::cert::NodeCert) -> crate::cert::CertOutcome {
         crate::cert::CertOutcome::Unsupported
     }
+    /// The revocations this source has taken, to pass on.
+    fn revocations(&self) -> Vec<crate::cert::Revocation> {
+        Vec::new()
+    }
+    /// Shown a revocation: takes it if the organisation's key signed it,
+    /// and certificates it matches no longer count.
+    fn take_revocation(&self, _r: &crate::cert::Revocation) -> crate::cert::RevocationOutcome {
+        crate::cert::RevocationOutcome::Unsupported
+    }
 }
 
 /// The default identity source: a list of trusted node keys.

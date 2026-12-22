@@ -80,6 +80,27 @@ pub struct NodeCert {
     pub sig: String,
 }
 
+/// The organisation's word that certificates issued before `before` (in
+/// seconds since 1970) no longer count, for every certificate that matches
+/// all of `subject` (as a node's owner reads: `ann`, `team:payments`),
+/// `node` and `key` it names. A newer certificate is not affected, so
+/// enrolling again undoes it. Signed by the organisation's key like a
+/// certificate (`noosphere-revocation-v1`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Revocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub before: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    pub issuer: String,
+    pub sig: String,
+}
+
 fn no_certs(certs: &[NodeCert]) -> bool {
     certs.is_empty()
 }
@@ -174,6 +195,9 @@ pub enum Request {
         key: String,
         token: String,
     },
+    /// Passes on revocations over a link, as soon as a node takes them.
+    /// Answered with [`Response::Noted`].
+    Revocations { revoked: Vec<Revocation> },
     /// Passes on node certificates over a link, as soon as a node takes
     /// them. Answered with [`Response::Noted`].
     Certificates { certs: Vec<NodeCert> },

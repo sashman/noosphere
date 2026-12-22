@@ -384,7 +384,7 @@ impl NodeBuilder {
             trust: self.trust,
             own_changes: self.own_changes,
             take_key_changes: self.take_key_changes,
-            own_cert: self.own_cert,
+            own_cert: std::sync::RwLock::new(self.own_cert),
             enroller: self.enroller,
             trust_epoch: tokio::sync::watch::Sender::new(0),
             parked: std::sync::atomic::AtomicUsize::new(0),
@@ -441,7 +441,7 @@ pub struct Node {
     trust: Option<Arc<dyn IdentitySource>>,
     own_changes: Vec<identity::KeyChange>,
     take_key_changes: bool,
-    own_cert: Option<cert::NodeCert>,
+    own_cert: std::sync::RwLock<Option<cert::NodeCert>>,
     enroller: Option<Arc<dyn cert::Enroller>>,
     /// Counts changes to who is trusted, so refused links waiting on it
     /// can be told.
@@ -876,6 +876,7 @@ impl Node {
             Request::Hello { .. }
             | Request::KeyChanges { .. }
             | Request::Certificates { .. }
+            | Request::Revocations { .. }
             | Request::EnrollInfo
             | Request::Enroll { .. }
             | Request::Link { .. }
