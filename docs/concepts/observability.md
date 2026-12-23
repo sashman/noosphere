@@ -95,7 +95,7 @@ the node itself serves no HTTP.
 
 | View | Answers | For |
 |---|---|---|
-| Needs you | findings waiting for an answer, sends waiting for approval, what the ambassador handled alone | a person |
+| Needs you | findings waiting for an answer, sends waiting for approval, messages held back by the trust list and a refused trust list edit, what the ambassador handled alone | a person |
 | Conversations | one row per plan or direct ask; a sequence diagram of what happened; who heard it, with scores and reasons (a direct ask shows the one it was addressed to, and the answer) | a person, an owner |
 | Mesh | front doors grouped by machine, and a line for each pair that heard each other | everyone |
 | Noise | the funnel and the measures below | an owner, the organisation |

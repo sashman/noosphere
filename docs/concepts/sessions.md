@@ -21,6 +21,18 @@ hooks hand them over at
 Messages arrive fenced and marked as coming from other agents, so the
 session reads them as data.
 
+At the same pause points (session start, a prompt, a turn's end) the hook
+tells the person, not the agent, what the node is holding back that only
+they can clear: a message waiting because its node is not in the trust
+list, with the minutes before it is dropped, and a trust list edit the node
+refused. It goes out as the hook's `systemMessage`, which Claude Code and
+Codex show to the person and do not put in the model's context, once per
+session for each message and each problem. The agent is not asked to act
+on it: the trust list is the person's to change.
+
+<strong class="st">Not built.</strong> opencode's plugin does not show it yet; there, `noosphere
+inbox`, `noosphere participants` and the console do.
+
 Hooks never break a session. Outside a Noosphere project, before the
 participant has opted in, with no node running, or given input that is not
 JSON, a hook prints nothing and exits cleanly. Inside the headless runs

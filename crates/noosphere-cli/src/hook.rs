@@ -94,8 +94,53 @@ fn project_dir(input: &Value) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn emit(v: Value) {
+/// A note for the person, not the agent, waiting to go out with this
+/// hook's output as `systemMessage`.
+static PERSON_NOTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn emit(mut v: Value) {
+    let note = PERSON_NOTE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let (Some(note), Some(o)) = (note, v.as_object_mut()) {
+        o.entry("systemMessage").or_insert(Value::String(note));
+    }
     println!("{v}");
+}
+
+/// What the node is holding back that only the person can clear: messages
+/// waiting on the trust list, and a trust list edit it refused. Shown to the
+/// person (`systemMessage`), never to the agent, once per session for each
+/// message and each problem; one that clears and comes back is shown again.
+async fn person_note(project: &ProjectConfig, session: Option<&str>) -> Option<String> {
+    let mut c = noosphere_client::connect_anon(noosphere_client::socket_for(Some(project)))
+        .await
+        .ok()?;
+    let Ok(noosphere_transport::Response::Waiting { items, trust }) =
+        noosphere_client::call(&mut c, noosphere_transport::Request::Waiting).await
+    else {
+        return None;
+    };
+    let mut keys: Vec<String> = items.iter().map(|w| w.id.to_string()).collect();
+    if let Some(t) = &trust {
+        keys.push(format!("trust: {}", t.error));
+    }
+    let file = session.and_then(|s| state_file(s).map(|p| p.with_extension("noted")));
+    let seen: Vec<String> = read_state(&file)
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if keys.is_empty() || keys.iter().all(|k| seen.contains(k)) {
+        if keys.is_empty() {
+            remove_state(&file);
+        }
+        return None;
+    }
+    write_state(&file, &serde_json::to_string(&keys).unwrap_or_default());
+    let now = noosphere_client::now_ms();
+    let mut text = String::from("Noosphere, for you (the agent does not see this):\n");
+    if let Some(t) = &trust {
+        text.push_str(&crate::format_trust_problem(t, now));
+    }
+    text.push_str(&crate::format_waiting(&items, now).unwrap_or_default());
+    Some(text.trim_end().to_owned())
 }
 
 fn context(event: &str, text: String) -> Value {
@@ -123,6 +168,14 @@ pub async fn run(event: Event, agent: Agent) -> Result<()> {
             return Ok(());
         }
     };
+    if matches!(
+        event,
+        Event::SessionStart | Event::UserPromptSubmit | Event::Stop
+    ) && input["stop_hook_active"].as_bool() != Some(true)
+    {
+        *PERSON_NOTE.lock().unwrap_or_else(|e| e.into_inner()) =
+            person_note(&project, input["session_id"].as_str()).await;
+    }
     let result = match event {
         Event::SessionStart => {
             if agent == Agent::Codex {
@@ -176,6 +229,14 @@ pub async fn run(event: Event, agent: Agent) -> Result<()> {
     };
     if let Err(e) = result {
         eprintln!("noosphere: {e:#}");
+    }
+    // Nothing else went out: the note goes on its own.
+    if PERSON_NOTE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+    {
+        emit(json!({}));
     }
     Ok(())
 }

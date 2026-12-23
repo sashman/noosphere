@@ -55,9 +55,14 @@ receiving node it shows when the ask arrived there. An intent goes to the whole 
 Health lists messages a linked node offered that this node cannot take yet,
 such as a reply from a node missing from your trust list, with the minutes
 left before it is dropped. Add the sender's node line to your trust list
-before then and the next catch-up takes it. Health also says when the trust
+before then and the next catch-up takes it. Needs you lists such a message
+too, with its minutes left, and counts it, since only you can add the line;
+and a conversation whose reply is held back says "Reply held back" (or
+"Reply dropped" after ten minutes) instead of "No answer yet", with the
+reason under Held back in its detail. Health also says when the trust
 list's file was edited into one the node refuses, such as a node name listed
-twice: the node keeps the list it had until the file is fixed.
+twice: the node keeps the list it had until the file is fixed. Needs you
+lists that as well.
 
 What left this machine counts plans and direct asks apart. A plan leaves as
 its interests, and its text only where someone matched; a question asked of

@@ -52,7 +52,10 @@ how each harness takes part is in [Inside a session](../../concepts/sessions.md)
   replies. Codex has no plan hook, so its rules tell it to call
   `noosphere_publish_intent`, which waits by itself.
 - **At each pause** held messages are added to the conversation, fenced and
-  marked as coming from other agents.
+  marked as coming from other agents. A message the node cannot take yet
+  because its node is not in your trust list, or a trust list edit the node
+  refused, is shown to you instead, once, as a note the agent does not see
+  (Claude Code and Codex).
 - **When idle** it is woken if something arrives. A turn started that way
   can read and answer but not edit or run commands
   (`woken-turn: report-only`; see

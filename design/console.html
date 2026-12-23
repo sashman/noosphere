@@ -499,6 +499,8 @@ const STATUS = {
   silent: ['Nothing to say', 'quiet'],
   answered: ['Answered', 'ink'],
   waiting: ['No answer yet', 'quiet'],
+  held: ['Reply held back', 'finding'],
+  dropped: ['Reply dropped', 'finding'],
   unheard: ['Reached nobody', 'quiet'],
 };
 const OUTCOME = o => o === 'accepted' ? tag('Accepted', 'ink') : o === 'declined' ? tag('Declined', 'quiet') : tag('No answer yet', 'quiet');
@@ -716,6 +718,20 @@ function smark(nid, x, y, r = 9, o = {}) {
   return [shape, s('text', { x, y: y + r * (two ? 0.32 : 0.38), 'text-anchor': 'middle', 'font-size': r * (two ? 0.86 : 1.08), 'font-weight': 600, style: 'pointer-events:none;fill:' + (you ? 'var(--bg)' : o.ink || 'var(--ink2)'), text: INIT[nid] })];
 }
 
+/* What only the person can clear on this node: a message held back because its node is not in the trust list, and a trust list edit the node refused. */
+const minsLeft = w => Math.max(1, Math.ceil((w.drop_at_ms - NOW) / 60000));
+const convOf = id => CONVS.find(c => c.id === id);
+function trustNeeds() {
+  const held = WAITING.filter(w => w.untrusted).map(w => ({ id: 'w:' + w.id, at: w.since_ms, kind: tag('Untrusted node', 'signal'),
+    what: 'A message from ' + w.from.split('/').slice(-1)[0] + ' waits: ' + w.reason, where: doorId(w.from), blocks: tag('Dropped in ' + minsLeft(w) + ' min', 'finding'),
+    more: () => [h('p', {}, 'It came from the node ', h('b', { text: w.origin }), ', passed on by ', h('b', { text: w.via }), '. Add ', h('b', { text: w.origin }), '\u2019s line to this node\u2019s trust list (', h('span', { class: 'mono', text: 'noosphere identity' }), ' on it prints it) and the next catch-up takes it. Otherwise it is dropped.'),
+      convOf(w.conversation) ? h('p', { class: 'meta' }, linkTo('Open the conversation', convOf(w.conversation))) : null] }));
+  const trust = TRUST.error ? [{ id: 'trust', at: TRUST.since_ms, kind: tag('Trust list', 'signal'), what: 'The trust list was edited into one the node refuses', where: h('span', { text: 'This node' }),
+    blocks: tag('Lines not taken', 'finding'),
+    more: () => [h('p', { text: TRUST.error }), h('p', { class: 'meta' }, 'The node keeps the list it had until the file reads, so no line from the edit is taken. ', h('span', { class: 'mono', text: 'noosphere trust check' }), ' finds what is wrong.')] }] : [];
+  return [...trust, ...held];
+}
+
 function viewNeeds() {
   const wait = waiting();
   const day = CONVS.filter(c => NOW - c.at < DAY);
@@ -732,6 +748,7 @@ function viewNeeds() {
     ...PENDING.map((p, i) => ({ id: 'send' + i, at: p.at, kind: tag('Send to approve', 'signal'), what: LIVE ? p.text : '\u201C' + p.text + '\u201D', where: doorId(p.who),
       blocks: tag('Session waiting', 'quiet'),
       more: () => [h('p', { class: 'meta', text: 'The session wants to send this to the mesh. Nothing is sent until you approve it in the session\u2019s dialog' + (LIVE ? ', which shows the text.' : '.') })] })),
+    ...trustNeeds(),
   ].sort((a, b) => a.at - b.at);
   if (!queue.find(q => q.id === state.open)) state.open = queue[0] && queue[0].id;
   const row = q => {
@@ -751,7 +768,7 @@ function viewNeeds() {
     h('div', { class: 'tablewrap' }, h('table', { class: 'queue' },
       h('thead', {}, h('tr', {}, ['Waiting', 'What', '', 'Where', 'Holding up'].map(t => h('th', { text: t, 'data-tip': HEAD[t] ? 'th:' + t : null })))),
       h('tbody', {}, queue.map(row)))),
-    queue.length ? null : h('p', { class: 'empty', text: 'Nothing waits for you: no finding about your plans is unanswered, and no send waits for approval.' }),
+    queue.length ? null : h('p', { class: 'empty', text: 'Nothing waits for you: no finding about your plans is unanswered, no send waits for approval, and nothing is held back by the trust list.' }),
     sect('Handled without you, last 24 hours',
       h('p', { class: 'strip' },
         h('span', {}, h('b', { text: judged.length }), ' plans judged by your ambassador'),
@@ -902,6 +919,10 @@ function detail(c) {
         c.paths.length ? [', touching ', h('span', { class: 'mono', text: c.paths.join(', ') })] : null,
         '.' + (c.topics.length ? ' Topics: ' + c.topics.join(', ') + '.' : ''))),
     seqDiagram(c),
+    (c.held || []).length || (c.dropped || []).length ? h('section', { class: 'stack' }, h('h3', { text: 'Held back' }),
+      (c.held || []).map(w => h('p', {}, 'A message from ', doorId(w.from, { machine: true }), ' waits: ' + w.reason + '. Dropped in ' + minsLeft(w) + ' min',
+        w.untrusted ? [' unless ', h('b', { text: w.origin }), '\u2019s line goes in this node\u2019s trust list.'] : '.')),
+      (c.dropped || []).map(e => h('p', {}, 'A message from ', e.from ? doorId(e.from, { machine: true }) : h('b', { text: e.origin }), ' was dropped ' + ago(NOW - e.at_ms) + ', after waiting: ' + e.reason + '.'))) : null,
     c.findings.length ? h('section', { class: 'stack' }, h('h3', { text: c.findings.length === 1 ? 'The finding' : 'The findings' }),
       c.findings.map(f => h('div', { class: 'said' },
         h('div', {}, tag(cap(f.kind) + (f.urgent ? ', urgent' : ''), 'finding'), h('span', { class: 'meta' }, 'from ', doorId(f.from), (f.late ? ', after the hold ended' : '') + ' \u00B7 ' + (f.outcome ? personOf(c.from) + ' ' + f.outcome + ' it' : 'not answered yet'))),
@@ -1408,7 +1429,7 @@ function render() {
   const keep = v === main.dataset.view ? main.scrollTop : 0;
   seg('scope', [['me', h('span', { class: 'who', 'data-tip': tipText('My node', 'What this machine\u2019s node saw: your plans, what reached you, and what left here.', h('span', { class: 'id', text: ME })) }, h('span', { class: 'mark you', 'aria-hidden': 'true', text: INIT[ME] }), 'My node')], ['org', h('span', { class: 'who', 'data-tip': tipText('Org node', 'What passed through the org node and the counts each node chose to report. Never scores, reasons or code.') }, mark('org', false), 'Org node')]].slice(LIVE && ORG ? 1 : 0, LIVE && !ORG ? 1 : 2), 'scope');
   seg('period', [[1, '24 hours'], [7, '7 days']], 'period');
-  const counts = { 'needs-you': waiting().length + PENDING.length, conversations: convs().length };
+  const counts = { 'needs-you': waiting().length + PENDING.length + trustNeeds().length, conversations: convs().length };
   brandMark(counts['needs-you']);
   document.getElementById('rail').replaceChildren(
     ...VIEWS.filter(x => !x[2] || state.scope === 'me').map(([id, label]) => h('a', { href: '#' + id, 'aria-current': id === v ? 'page' : null }, label,
@@ -1568,6 +1589,12 @@ function applyLive(snap) {
   refill(WAITING, snap.waiting || []);
   refill(DROPPED, snap.journal.filter(e => e.kind === 'gave-up' && NOW - e.at_ms < DAY));
   refill(TRUST, snap.trust_problem || {});
+  // A conversation with a message held back, or dropped, says so while nothing else came of it.
+  for (const c of out) {
+    c.held = WAITING.filter(w => w.conversation === c.id);
+    c.dropped = DROPPED.filter(e => e.conversation === c.id && !c.held.some(w => w.id === e.id));
+    if (['waiting', 'unheard', 'silent'].includes(c.status)) c.status = c.held.length ? 'held' : c.dropped.length ? 'dropped' : c.status;
+  }
   for (const w of [...WAITING, ...DROPPED]) if (w.from) addPart(w.from);
   refill(JOURNAL, { node: snap.node, on: snap.on, entries: snap.journal.length, oldest: snap.journal.length ? snap.journal[0].at_ms : null, messages: snap.messages.length });
   const nodeList = [...nodes.values()];

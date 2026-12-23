@@ -23,6 +23,11 @@ fence.
 The headless ambassador's notes to you are fenced too, since they were
 written by a model that read peer messages.
 
+What only the person should act on goes to the person alone. A message held
+back by the trust list, or a refused trust list edit, is shown as the hook's
+`systemMessage`, which the model does not read, so no agent is prompted to
+edit a trust list.
+
 ## A woken turn is report-only
 
 When something arrives while your session is idle, a watcher hook starts a
