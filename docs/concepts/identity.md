@@ -20,7 +20,13 @@ less any other character: `ann.lee@acme.io` gives `ann.lee`, and the
 command says when it had to change `$USER`. The
 <dfn title="The file naming every trusted node's key, person and name">trust list</dfn>
 holds one such line for every node this node trusts, and a node refuses a
-link from any key that is not on its list under the name it claims. Even a
+link from any key that is not on its list under the name it claims. A node
+is found by its name alone, so a node name is unique across the whole list,
+whoever's node it is: a list with `alice laptop` and `bob laptop` is refused
+(`node name laptop is listed twice`), and `noosphere trust check` says so
+before the list is deployed. A running node whose list is edited into one
+it refuses keeps the list it had, and reports why in `participants`,
+`inbox` and the console until the file reads again. Even a
 trusted link may only list participants, relay messages, fetch plans and
 catch up.
 

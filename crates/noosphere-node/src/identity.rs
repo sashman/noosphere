@@ -439,6 +439,10 @@ pub(crate) fn valid_name(s: &str) -> bool {
 impl TrustList {
     pub fn parse(text: &str, from: impl Into<String>) -> Result<Self, String> {
         let mut entries: Vec<(String, NodeIdentity)> = Vec::new();
+        // Nodes are found by name alone, so a name is one node's across the
+        // whole list, whoever's it is.
+        let mut first_on: std::collections::BTreeMap<&str, usize> =
+            std::collections::BTreeMap::new();
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -461,9 +465,14 @@ impl TrustList {
             if !valid_name(person) || !valid_name(node) {
                 return Err(format!("line {}: {}", n + 1, crate::NAME_RULE));
             }
-            if entries.iter().any(|(_, id)| id.node == node) {
-                return Err(format!("line {}: node name {node} is listed twice", n + 1));
+            if let Some(first) = first_on.get(node) {
+                return Err(format!(
+                    "line {}: node name {node} is listed twice (first on line {first}); \
+                     node names must be unique across the whole list, even for different people",
+                    n + 1
+                ));
             }
+            first_on.insert(node, n + 1);
             entries.push((
                 key.to_owned(),
                 NodeIdentity {

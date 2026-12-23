@@ -29,6 +29,7 @@ Commands:
 - [`identity`](#noosphere-identity): Prints this node's line for other nodes' trust lists, making its key pair if it has none yet
 - [`enroll`](#noosphere-enroll): Gets this node a certificate from its org node, by its person signing in with the organisation's identity provider. Saved where --cert points; restart the node afterwards
 - [`cert`](#noosphere-cert): Node certificates: the organisation's word that a key is a node of one of its people or teams (`--trust-source idp`)
+- [`trust`](#noosphere-trust): Trust lists. `check` reads one as a node would, so a list can be checked before it is deployed
 - [`card`](#noosphere-card): Checks an A2A Agent Card: whether it is signed, by which node, and whether that node is in the trust list. Takes the card's URL, a site (its /.well-known/agent-card.json is read), or a file
 - [`ping`](#noosphere-ping): Checks the node is running
 - [`upgrade`](#noosphere-upgrade): Installs the latest release (or --version) over this program, after checking it as install.sh does, then restarts the running node on it and names other Noosphere processes still on the old one
@@ -225,6 +226,24 @@ noosphere cert show [OPTIONS] <FILE>
 
 - `<FILE>`: Required.
 - `--org-ca <ORG_CA>`
+
+## `noosphere trust`
+
+Trust lists. `check` reads one as a node would, so a list can be checked before it is deployed.
+
+```text
+noosphere trust [OPTIONS] <COMMAND>
+```
+
+## `noosphere trust check`
+
+Reads a trust list as a node does, and exits non-zero if a node would refuse it: a line that is not `<public key> <person> <node name> [org]`, a name the rules refuse, or a node name listed twice. Node names must be unique across the whole list, even for different people. A running node keeps its old list while the file is refused.
+
+```text
+noosphere trust check [OPTIONS] [FILE]
+```
+
+- `<FILE>`: The list. Defaults to ~/.config/noosphere/trusted-nodes.
 
 ## `noosphere card`
 

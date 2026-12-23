@@ -177,7 +177,8 @@ pub enum Request {
     Participants,
     /// Lists what linked nodes offered this node that it has not taken
     /// yet, such as messages from a node its trust list does not name, and
-    /// when each will be dropped.
+    /// when each will be dropped; and a trust list file that no longer
+    /// reads.
     Waiting,
     /// Starts a link from another node: the first request on a link
     /// connection. The answer is a [`Response::Challenge`], which proves who
@@ -387,6 +388,15 @@ pub struct WaitingItem {
     pub drop_at_ms: u64,
 }
 
+/// A trust list file the node could not read again: why, and since when.
+/// The node goes on with the list it had, so lines added since are not
+/// taken until the file reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrustProblem {
+    pub error: String,
+    pub since_ms: u64,
+}
+
 /// What the node knows about one participant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParticipantInfo {
@@ -500,6 +510,10 @@ pub enum Response {
     /// Answers `waiting`.
     Waiting {
         items: Vec<WaitingItem>,
+        /// The trust list's file was changed so that it no longer reads;
+        /// the node keeps the list it had until it is fixed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trust: Option<TrustProblem>,
     },
     Messages {
         items: Vec<Logged>,

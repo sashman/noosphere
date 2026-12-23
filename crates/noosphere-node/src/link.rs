@@ -860,13 +860,12 @@ impl Node {
         };
         let known: std::collections::HashSet<String> =
             trust.revocations().into_iter().map(|r| r.sig).collect();
-        match trust.reload() {
+        let reloaded = trust.reload();
+        self.note_trust_problem(reloaded.as_ref().err());
+        match reloaded {
             Ok(false) => return false,
             Ok(true) => {}
-            Err(e) => {
-                tracing::warn!(error = %e, "trust list not reloaded");
-                return false;
-            }
+            Err(_) => return false,
         }
         tracing::info!(trust = %trust.describe(), "trust list changed");
         // Revocations an admin added here go out to the organisation.
@@ -966,6 +965,30 @@ impl Node {
             serde_json::json!({"trust": trust.describe(), "closed": closed}),
         );
         self.trust_epoch.send_modify(|e| *e += 1);
+    }
+
+    /// Keeps why the trust list's file does not read, for `waiting` to
+    /// report, and journals and logs it once per different reason. Clears it
+    /// when the file reads again.
+    fn note_trust_problem(&self, error: Option<&String>) {
+        let mut problem = self.trust_problem.lock().unwrap_or_else(|e| e.into_inner());
+        match error {
+            None => {
+                if problem.take().is_some() {
+                    tracing::info!("trust list reads again");
+                }
+            }
+            Some(e) if problem.as_ref().is_some_and(|p| &p.error == e) => {}
+            Some(e) => {
+                tracing::warn!(error = %e, "trust list not reloaded");
+                *problem = Some(noosphere_transport::protocol::TrustProblem {
+                    error: e.clone(),
+                    since_ms: self.clock.now_ms(),
+                });
+                drop(problem);
+                self.note_node("trust", serde_json::json!({ "not-reloaded": e }));
+            }
+        }
     }
 
     /// The key changes this node knows of: its own, and those it took.

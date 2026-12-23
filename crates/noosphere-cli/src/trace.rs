@@ -255,19 +255,16 @@ fn describe(e: &JournalEntry) -> String {
             }
         ),
         "waiting" => format!(
-            "{} from {}, offered by {}, waits: {}; dropped {} unless {}",
+            "{} from {}, offered by {}, waits: {}; dropped {} later unless {}",
             s(&d["id"]),
             s(&d["from"]),
             s(&d["via"]),
             s(&d["reason"]),
+            // From when it was written, so an old entry reads the same.
             d["drop_at_ms"]
                 .as_u64()
-                .map(|at| format!(
-                    "in {} min",
-                    at.saturating_sub(noosphere_client::now_ms())
-                        .div_ceil(60_000)
-                ))
-                .unwrap_or_else(|| "later".into()),
+                .map(|at| format!("{} min", at.saturating_sub(e.at_ms).div_ceil(60_000)))
+                .unwrap_or_else(|| "some minutes".into()),
             if d["untrusted"] == true {
                 format!("{}'s line goes in this node's trust list", s(&d["origin"]))
             } else {

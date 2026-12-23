@@ -20,7 +20,9 @@ holds its key; this page is about which keys are trusted.
 
 The trust list is `~/.config/noosphere/trusted-nodes` by default
 (`--trust`), one `<public key> <person> <node name>` line per node, as
-`noosphere identity` prints them. With `--trust-source idp`, a trust list,
+`noosphere identity` prints them. A node name appears on one line only,
+even for different people, as with certificates (rule 7 below); `noosphere
+trust check <file>` refuses a list a node would refuse. With `--trust-source idp`, a trust list,
 if present, still counts and comes first, which is how you mix in a node
 the provider does not know.
 

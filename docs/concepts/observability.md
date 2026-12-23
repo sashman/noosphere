@@ -99,8 +99,8 @@ the node itself serves no HTTP.
 | Conversations | one row per plan or direct ask; a sequence diagram of what happened; who heard it, with scores and reasons (a direct ask shows the one it was addressed to, and the answer) | a person, an owner |
 | Mesh | front doors grouped by machine, and a line for each pair that heard each other | everyone |
 | Noise | the funnel and the measures below | an owner, the organisation |
-| What left this machine | which plan texts were read on which machines and why; what was said on your behalf | an owner |
-| Health | the node, its links, each door and how fast it answers; messages a link offered that the node cannot take yet, and what it dropped | an owner, the organisation |
+| What left this machine | which plan texts were read on which machines and why; questions sent whole to one participant on another machine; what was said on your behalf, after your approval in a session or by your ambassador | an owner |
+| Health | the node, its links, each door and how fast it answers; messages a link offered that the node cannot take yet, and what it dropped; a trust list edit the node refused | an owner, the organisation |
 
 Its rules:
 

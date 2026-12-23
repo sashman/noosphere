@@ -2182,10 +2182,44 @@ async fn a_changed_trust_list_takes_effect_without_a_restart() {
     until_links(&ann.node, 1).await;
     until_links(&ben.node, 1).await;
 
-    // A broken edit changes nothing.
-    std::fs::write(&ann_trust, "half a line\n").unwrap();
+    // A broken edit changes nothing, and the node says why while it
+    // lasts. A node name used twice is broken, even for two people.
+    let good = std::fs::read_to_string(&ann_trust).unwrap();
+    std::fs::write(
+        &ann_trust,
+        good.clone() + &line(&NodeKey::generate(), "ann"),
+    )
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(ann.node.links().len(), 1);
+    let problem = trust_problem(&ann.node).await.expect("reported");
+    assert!(
+        problem
+            .error
+            .contains("node name ann is listed twice (first on line 1)"),
+        "{}",
+        problem.error
+    );
+    std::fs::write(&ann_trust, "half a line\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        trust_problem(&ann.node)
+            .await
+            .unwrap()
+            .error
+            .contains("line 1")
+    );
+    std::fs::write(&ann_trust, good).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(trust_problem(&ann.node).await, None);
+    assert_eq!(ann.node.links().len(), 1);
+}
+
+async fn trust_problem(node: &Arc<Node>) -> Option<noosphere_transport::protocol::TrustProblem> {
+    match node.handle(Request::Waiting).await {
+        Response::Waiting { trust, .. } => trust,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// The key `trust` (with the changes kept next to it) trusts for `node`.
@@ -2952,7 +2986,7 @@ fn saved_cursors(path: &std::path::Path) -> serde_json::Map<String, serde_json::
 
 async fn waiting(node: &Arc<Node>) -> Vec<noosphere_transport::protocol::WaitingItem> {
     match node.handle(Request::Waiting).await {
-        Response::Waiting { items } => items,
+        Response::Waiting { items, .. } => items,
         other => panic!("{other:?}"),
     }
 }

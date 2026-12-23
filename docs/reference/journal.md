@@ -167,11 +167,13 @@ first offered. The same fields as `waiting`, with `waited_ms` instead of
 
 #### `trust`
 
-What this node trusts changed. No conversation. One of these shapes:
+What this node trusts changed, or did not change when its file did. No
+conversation. One of these shapes:
 
 | Fields | Meaning |
 |---|---|
 | `trust`, `closed` | The trust list was reloaded: a description of it, and the links closed because their key is no longer trusted. |
+| `not-reloaded` | The trust list's file changed but does not read (why, as the node logs it); the node keeps the list it had. Written once for each different reason; nothing is written when it reads again, but the next `trust` entry with `trust` shows the new list. |
 | `key-change`, `new`, `from` | A node's new key was taken: the node, its new key, and the node that passed the change on. |
 | `key-conflict`, `from` | Two different changes of one node's key arrived; the node is refused until a person decides. |
 | `renewed`, `until` | This node's own certificate was renewed: its node name, and the new expiry in seconds since the epoch. |

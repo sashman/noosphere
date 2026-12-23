@@ -50,7 +50,7 @@ Enroll your node. It is named after your machine's host name unless you give
 `--name`:
 
 ```sh
-noosphere enroll --org org.example.com:7477 --name laptop
+noosphere enroll --org org.example.com:7477 --name alice-laptop
 ```
 
 It opens your browser at the provider's sign-in page; over SSH, add
@@ -60,9 +60,9 @@ It opens your browser at the provider's sign-in page; over SSH, add
 Sign in at https://login.example.com/device
 and enter the code ABCD-EFGH if asked. Waiting…
 Saved the certificate in /home/alice/.config/noosphere/node-key.cert.
-Node laptop (belongs to alice), key ImSUwcPG/17c4TzRong9+ZOc8iZwBQVbs3lh2+Ng7v4
+Node alice-laptop (belongs to alice), key ImSUwcPG/17c4TzRong9+ZOc8iZwBQVbs3lh2+Ng7v4
 Groups: noosphere-members
-Its participants read as alice/laptop/<participant>.
+Its participants read as alice/alice-laptop/<participant>.
 Valid for 7 days more.
 Signed by an organisation key in /home/alice/.config/noosphere/org-ca.
 Run the node with --trust-source idp (restart it if it runs) to link with it.
@@ -71,7 +71,7 @@ Run the node with --trust-source idp (restart it if it runs) to link with it.
 Then run the node, linked to the org node:
 
 ```sh
-noosphere node --name laptop --peer org.example.com:7477 --trust-source idp
+noosphere node --name alice-laptop --peer org.example.com:7477 --trust-source idp
 ```
 
 The node logs `linked` with the org node's name. Your name on the mesh comes
@@ -84,15 +84,17 @@ itself, without signing in again, while it keeps running. More in
 Make your node's key and print its line:
 
 ```sh
-noosphere identity --name laptop --person alice
-# ImSUwcPG/17c4TzRong9+ZOc8iZwBQVbs3lh2+Ng7v4 alice laptop
+noosphere identity --name alice-laptop --person alice
+# ImSUwcPG/17c4TzRong9+ZOc8iZwBQVbs3lh2+Ng7v4 alice alice-laptop
 ```
 
 The key pair is in `~/.config/noosphere/node-key`; only the public half is in
 the line. Names use ASCII letters, digits, `-`, `_` and `.`: an email address
 is not a person name, so `--person alice@example.com` is refused. Without
 `--person` your login name is used, up to any `@`, and the command says if
-it had to change it. Send the line to your admin, who adds it to the org node's list.
+it had to change it. The node name must be unique across your organisation's
+whole list, so put your name in it, as in `alice-laptop`, rather than a bare
+`laptop` someone else may also use. Send the line to your admin, who adds it to the org node's list.
 
 Save the trust list your admin sent you as `~/.config/noosphere/trusted-nodes`.
 It holds every node's line, not only the org node's
@@ -102,7 +104,7 @@ what your admin says; a line lost in copying is a node you won't hear.
 Then run the node, linked to the org node:
 
 ```sh
-noosphere node --name laptop --person alice --peer org.example.com:7477
+noosphere node --name alice-laptop --person alice --peer org.example.com:7477
 ```
 
 Your node only dials out; it needs no `--listen`. If the org node does not
@@ -128,7 +130,7 @@ Description=Noosphere node
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/noosphere node --name laptop --peer org.example.com:7477 --trust-source idp
+ExecStart=%h/.local/bin/noosphere node --name alice-laptop --peer org.example.com:7477 --trust-source idp
 Restart=on-failure
 
 [Install]
@@ -217,6 +219,12 @@ journal, with no message ids and no text. The full account is in
   the org node isn't set up for sign-in yet. Ask your admin.
 - **`node name laptop belongs to bob`.** Someone else enrolled that name. Pick
   another `--name` and enroll again.
+- **`node name laptop is listed twice`.** Path B: two lines in the trust list
+  use one node name, even for different people. A node refuses to start with
+  that list, and a running node keeps the list it had until it is fixed (it
+  says so in `noosphere participants` and the console's Health view). One of
+  the two nodes needs another `--name` and a new line; `noosphere trust check
+  <file>` checks the list.
 - **The org node logs that your node needs `noosphere 0.2 or newer`.** Run
   `noosphere upgrade`; see [Upgrade](../guides/nodes/upgrade.md).
 

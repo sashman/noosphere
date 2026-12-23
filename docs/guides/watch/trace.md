@@ -41,6 +41,9 @@ receiver's node shows its own check and who collected it there.
 | `intent from …` | the node | who published it, what was delivered on this machine, and whether the plan went with it |
 | `checked:` | the node | each participant considered here: score, outcome (heard it, below its threshold, left out by its own rule, over its hourly budget) and reasons |
 | `passed on to …` | the node | which linked nodes it went to, and where someone heard it |
+| `… refused, passed on by …` | the node | a message in this conversation that a linked node passed on and this node refused, such as a reply from a node missing from its trust list |
+| `… waits: …; dropped 10 min later unless …` | the node | a message a linked node offered that this node cannot take yet, and what would let it |
+| `… dropped after waiting` | the node | one it stopped asking for |
 | `… came in from …` | the node | a message from another machine: from where, through which node, delivered to whom |
 | `plan fetched …` | the node | which machine fetched the plan, or why it was refused |
 | `… collected …` | the node | which participant took it, and through which seat |

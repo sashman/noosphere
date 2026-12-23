@@ -314,6 +314,19 @@ impl LinkArgs {
 }
 
 #[derive(Subcommand)]
+enum TrustCommand {
+    /// Reads a trust list as a node does, and exits non-zero if a node would
+    /// refuse it: a line that is not `<public key> <person> <node name>
+    /// [org]`, a name the rules refuse, or a node name listed twice. Node
+    /// names must be unique across the whole list, even for different
+    /// people. A running node keeps its old list while the file is refused.
+    Check {
+        /// The list. Defaults to ~/.config/noosphere/trusted-nodes.
+        file: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Runs the node in the foreground.
     Node {
@@ -365,6 +378,12 @@ enum Command {
     Cert {
         #[command(subcommand)]
         command: cert::Command,
+    },
+    /// Trust lists. `check` reads one as a node would, so a list can be
+    /// checked before it is deployed.
+    Trust {
+        #[command(subcommand)]
+        command: TrustCommand,
     },
     /// Checks an A2A Agent Card: whether it is signed, by which node, and
     /// whether that node is in the trust list. Takes the card's URL, a
@@ -546,15 +565,35 @@ impl Cli {
 }
 
 /// What linked nodes offered this node that it has not taken yet, for a
-/// person to act on before it is dropped. None when nothing waits, or the
-/// node is older than `waiting`.
+/// person to act on before it is dropped, and a trust list that no longer
+/// reads. None when neither, or the node is older than `waiting`.
 async fn waiting_note(
     c: &mut noosphere_transport::Client<tokio::net::UnixStream>,
 ) -> Option<String> {
-    let Ok(Response::Waiting { items }) = call(c, Request::Waiting).await else {
+    let Ok(Response::Waiting { items, trust }) = call(c, Request::Waiting).await else {
         return None;
     };
-    format_waiting(&items, noosphere_client::now_ms())
+    let now = noosphere_client::now_ms();
+    let mut out = trust
+        .map(|t| format_trust_problem(&t, now))
+        .unwrap_or_default();
+    out.push_str(&format_waiting(&items, now).unwrap_or_default());
+    (!out.is_empty()).then_some(out)
+}
+
+fn format_trust_problem(t: &noosphere_transport::protocol::TrustProblem, now: u64) -> String {
+    let mins = now.saturating_sub(t.since_ms) / 60_000;
+    let since = if mins == 0 {
+        "just now".to_owned()
+    } else {
+        format!("for {mins} min")
+    };
+    format!(
+        "Trust list not read ({since}): {}.\n\
+         The node keeps the list it had, so no line added since is taken until the file reads.\n\
+         `noosphere trust check <file>` checks it.\n",
+        t.error
+    )
 }
 
 fn format_waiting(
@@ -707,6 +746,19 @@ async fn main() -> Result<()> {
         }
         Command::Cert { command } => {
             return cert::run(command, config_dir().join("org-ca"));
+        }
+        Command::Trust {
+            command: TrustCommand::Check { file },
+        } => {
+            let path = file
+                .clone()
+                .unwrap_or_else(|| config_dir().join("trusted-nodes"));
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let list = noosphere_node::TrustList::parse(&text, path.display().to_string())
+                .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+            println!("{}: {} nodes; a node takes it.", path.display(), list.len());
+            return Ok(());
         }
         Command::Card { source, trust } => {
             let card = read_card(source).await?;
@@ -995,6 +1047,7 @@ async fn main() -> Result<()> {
         | Command::Card { .. }
         | Command::Identity { .. }
         | Command::Cert { .. }
+        | Command::Trust { .. }
         | Command::Enroll { .. }
         | Command::Upgrade(_)
         | Command::Hook { .. }

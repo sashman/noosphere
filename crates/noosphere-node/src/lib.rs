@@ -441,6 +441,7 @@ impl NodeBuilder {
             caught_up_every: self.caught_up_every,
             caught_up_last: std::sync::Mutex::new(BTreeMap::new()),
             waiting: std::sync::Mutex::new(BTreeMap::new()),
+            trust_problem: std::sync::Mutex::new(None),
             relay_timeout: self.relay_timeout,
             hold: self.hold,
             relay_log: std::sync::Mutex::new(match &self.log_file {
@@ -523,6 +524,9 @@ pub struct Node {
     caught_up_last: std::sync::Mutex<BTreeMap<String, ([usize; 3], u64)>>,
     /// What each linked node offered that this node has not taken yet.
     waiting: std::sync::Mutex<BTreeMap<String, Vec<noosphere_transport::protocol::WaitingItem>>>,
+    /// Why the trust list's file last failed to read again, while it still
+    /// does.
+    trust_problem: std::sync::Mutex<Option<noosphere_transport::protocol::TrustProblem>>,
     members_file: Option<std::path::PathBuf>,
     /// What was last written to the members file, so an unchanged join
     /// does not write it again.
@@ -941,6 +945,11 @@ impl Node {
                     .flatten()
                     .cloned()
                     .collect(),
+                trust: self
+                    .trust_problem
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone(),
             },
             Request::Participants => {
                 let now = self.clock.now_ms();

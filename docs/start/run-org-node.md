@@ -46,13 +46,17 @@ key.
 ## 3. Collect the trust list
 
 Ask each person to install Noosphere and run `noosphere identity --name
-<machine> --person <them>`, and to send you the line it prints. Put the org
-node's line and every person's line in one file:
+<them>-<machine> --person <them>`, and to send you the line it prints. Node
+names must be unique across the whole list, not only for each person: a node
+is found by its name alone, so `alice laptop` and `bob laptop` cannot both be
+in it. `--name` defaults to the machine's host name, which often repeats, so
+ask for one that is theirs. Put the org node's line and every person's line in
+one file:
 
 ```
 9mA0Fv2kQ+1nI1oQ7yJ0cX4kq0F0q0bV0e7mJbqk1jQ platform org org
-ImSUwcPG/17c4TzRong9+ZOc8iZwBQVbs3lh2+Ng7v4 alice laptop
-Q3c1H4x6sKpY2b5lZ8w0rT7uE9iN1oM4aD6fG8hJ2kL bob desk
+ImSUwcPG/17c4TzRong9+ZOc8iZwBQVbs3lh2+Ng7v4 alice alice-laptop
+Q3c1H4x6sKpY2b5lZ8w0rT7uE9iN1oM4aD6fG8hJ2kL bob bob-desk
 ```
 
 Save it as `~/.config/noosphere/trusted-nodes` on the org node's machine (or
@@ -61,9 +65,18 @@ node needs every line: a message is signed by the node it started on, and a
 node refuses one from a node it has no line for. The file holds only public
 keys.
 
+Check the file before you send it or deploy it: `noosphere trust check
+<file>` reads it as a node does and exits non-zero, saying which line is
+wrong, if a node would refuse it. Run it in CI when the list lives in a
+repository or a ConfigMap.
+
 To add someone later, add their line to every copy. To remove someone, delete
 their line; their links close at once. A running node reads its list again
-every 5 seconds, so nobody restarts.
+every 5 seconds, so nobody restarts. If an edit leaves the file unreadable (a
+node name listed twice, a broken line), the node keeps the list it had, so no
+line from that edit is taken, not even the good ones. It says so in its log,
+in `noosphere participants` and `noosphere inbox`, and in the console's
+Health view, until the file is fixed.
 
 ## 4. Start the org node
 
@@ -84,7 +97,7 @@ On a server, run it under your service manager like any daemon, with
 On alice's machine, with the trust list in place:
 
 ```sh
-noosphere node --name laptop --person alice --peer org.example.com:7477
+noosphere node --name alice-laptop --person alice --peer org.example.com:7477
 ```
 
 The org node logs `link accepted` with `alice`; hers logs `linked`. Within

@@ -48,12 +48,24 @@ four.
 A [conversation](../../concepts/conversation.md) is one intent or ask and
 everything that follows from it. An ask sent to one participant (`to` set)
 is a conversation too: its row says `to` and who, instead of how many it
-reached, and its answer shows under it. An intent goes to the whole mesh.
+reached, and its answer shows under it. Its detail shows the hop through the
+org node and says no relevance check ran, since it was sent by name; on the
+receiving node it shows when the ask arrived there. An intent goes to the whole mesh.
 
 Health lists messages a linked node offered that this node cannot take yet,
 such as a reply from a node missing from your trust list, with the minutes
 left before it is dropped. Add the sender's node line to your trust list
-before then and the next catch-up takes it. Hover over a mark, a time, a column header
+before then and the next catch-up takes it. Health also says when the trust
+list's file was edited into one the node refuses, such as a node name listed
+twice: the node keeps the list it had until the file is fixed.
+
+What left this machine counts plans and direct asks apart. A plan leaves as
+its interests, and its text only where someone matched; a question asked of
+a participant on another machine goes to it whole, through the org node.
+Said on your behalf lists what a session sent once you approved it, and what
+your ambassador answered by itself.
+
+Hover over a mark, a time, a column header
 or a status word for its full id, the exact time or what it measures;
 nothing on the page depends on hovering.
 
