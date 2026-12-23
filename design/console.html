@@ -279,7 +279,7 @@ const NODES = [
   { id: 'cy/cloud', person: 'Cy', state: 'linked', seen: 3e3, behind: 0, refused: 2 },
   { id: 'dee/notebook', person: 'Dee', state: 'away', seen: 19 * HOUR, behind: 37, refused: 0 },
   { id: 'eli/desktop', person: 'Eli', state: 'linked', seen: 4e3, behind: 0, refused: 0 },     // linked, but nobody on it has opted in
-  { id: 'fay/laptop', person: 'Fay', state: 'linked', seen: 7e3, behind: 0, refused: 0 },
+  { id: 'fay/studio', person: 'Fay', state: 'linked', seen: 7e3, behind: 0, refused: 0 },   // node names are unique across the org
 ];
 const PARTS = [
   { id: 'bob/laptop/api-client', name: 'API client', door: 'session', harness: 'Claude Code', amb: 'headless', repos: ['acme/api-client'], uses: ['acme/http-kit', 'acme/billing'], terms: ['retry', 'http client', 'pagination', 'auth', 'rate limit'], hold: 20, w: 3 },
@@ -289,6 +289,8 @@ const PARTS = [
   { id: 'bea/workstation/mobile', name: 'Mobile app', door: 'session', harness: 'opencode', amb: 'none', repos: ['acme/mobile', 'acme/api-client'], uses: [], terms: ['auth', 'pagination', 'push', 'offline'], hold: 20, w: 2.5 },
   { id: 'cy/cloud/web-agents', name: 'Web agents', door: 'hosted', harness: 'GitHub App', amb: 'adapter', repos: ['acme/web'], uses: ['acme/api-client'], terms: ['auth', 'checkout', 'invoice', 'pagination'], hold: 0, w: 4 },
   { id: 'cy/cloud/data-bridge', name: 'Data pipelines', door: 'bridge', harness: 'A2A bridge', amb: 'bridge', repos: ['acme/pipelines', 'acme/billing'], uses: [], terms: ['invoice', 'export', 'queue', 'currency'], hold: 0, share: 'never', w: 2 },
+  // Never picked to announce: it is here to answer one direct ask.
+  { id: 'fay/studio/payments', name: 'Payments', door: 'session', harness: 'Claude Code', amb: 'none', repos: ['acme/payments'], uses: [], terms: [], hold: 20, w: 0 },
   { id: 'dee/notebook/search', name: 'Search', door: 'session', harness: 'Claude Code', amb: 'headless', repos: ['acme/search', 'acme/platform'], uses: [], terms: ['index', 'pagination', 'queue'], hold: 20, w: 1.5 },
 ];
 PARTS.forEach(p => { p.node = p.id.split('/').slice(0, 2).join('/'); });
@@ -416,6 +418,14 @@ function build(at, from, work, force = {}) {
   c.status = !c.delivered ? 'unheard' : c.stopped ? 'stopped' : c.late ? 'late' : c.findings.length ? 'finding' : c.replies.some(r => r.t == null) ? 'waiting' : 'silent';
   return c;
 }
+/* An ask addressed to one participant: no relevance check, delivered by its address. */
+function directAsk(at, from, to, question, reply) {
+  const c = { id: 'm' + (at / 1000 | 0).toString(36) + (seq++).toString(36), at, from, summary: question, repo: '', paths: [], topics: [], share: 'on-match', direct: to, passed: true,
+    checks: [{ to, outcome: 'delivered', reasons: ['addressed to it'], direct: true, score: null, cls: null, at: at + 400 }], hold: null, findings: [], held: [], dropped: [], stopped: false, late: false,
+    replies: [{ from: to, t0: 0.4, fetched: false, t: reply ? reply.t : null, verdict: reply ? 'answer' : null, summary: reply ? reply.text : '' }] };
+  c.delivered = 1; c.status = reply ? 'answered' : 'waiting';
+  return c;
+}
 const DECK = {};
 function deal(repo) { if (!DECK[repo] || !DECK[repo].length) DECK[repo] = [...WORK[repo]].sort(() => R() - 0.5); return DECK[repo].pop(); }
 function weighted() { const tot = PARTS.reduce((s, p) => s + p.w, 0); let x = R() * tot; for (const p of PARTS) { x -= p.w; if (x <= 0) return p; } return PARTS[0]; }
@@ -450,12 +460,23 @@ const FEATURED = {
     'cy/cloud/data-bridge': { t: 41, verdict: 'nothing' },
   }),
   guide: build(NOW - 3 * HOUR, byId['bob/laptop/docs-site'], { repo: 'acme/docs', w: WORK['acme/docs'][0] }),
+  // Asks sent to one participant by name: one answered, one whose reply Bob's node holds back.
+  signature: directAsk(NOW - 52 * MIN, 'bob/laptop/docs-site', 'alice/desk/billing', 'Does the refund webhook still sign with X-Acme-Signature, or has it moved to the v2 header?',
+    { t: 96, text: 'Still X-Acme-Signature. The v2 header ships next month, and both are sent for one release.' }),
+  ledger: directAsk(NOW - 9 * MIN, 'bob/laptop/api-client', 'fay/studio/payments', 'Is the /v1/ledger endpoint staying through Q1? The client still pages through it.', null),
 };
 CONVS.push(...Object.values(FEATURED));
 CONVS.sort((a, b) => b.at - a.at);
 const PENDING_SEND = { at: NOW - 6 * MIN, who: 'bob/laptop/docs-site', text: 'Is anyone changing the webhook signature header? The guide is about to document X-Acme-Signature.' };
 /* Sends waiting for their person's approval. Live, only the kind of send is known: its text stays in the session. */
 const PENDING = [PENDING_SEND];
+/* What linked nodes offered that this node cannot take yet, what it dropped, a trust list edit it refused,
+   and what sessions sent once their person approved. Live, all four come from the node. */
+const WAITING = [{ id: FEATURED.ledger.id + 'r', conversation: FEATURED.ledger.id, from: 'fay/studio/payments', origin: 'studio', via: 'org',
+  reason: 'studio is not a trusted node yet', untrusted: true, since_ms: NOW - 4 * MIN, drop_at_ms: NOW + 6 * MIN }];
+const DROPPED = [], TRUST = {};
+FEATURED.ledger.held = WAITING; FEATURED.ledger.status = 'held';
+const SENT = [FEATURED.signature, FEATURED.ledger].map(c => ({ at: c.at, by: c.from, to: c.direct, category: 'ask', text: c.summary }));
 /* How a session showed its person something, as its hook or tool reported it. */
 const SHOWN_HOW = { UserPromptSubmit: ' at their next prompt', Stop: ' when the turn ended', SessionStart: ' when the session started',
   'before the plan ran': ', before the plan ran', 'intent tool': ', when the intent tool returned', 'replies tool': ', through the replies tool', 'inbox tool': ', through the inbox tool' };
@@ -723,7 +744,7 @@ const minsLeft = w => Math.max(1, Math.ceil((w.drop_at_ms - NOW) / 60000));
 const convOf = id => CONVS.find(c => c.id === id);
 function trustNeeds() {
   const held = WAITING.filter(w => w.untrusted).map(w => ({ id: 'w:' + w.id, at: w.since_ms, kind: tag('Untrusted node', 'signal'),
-    what: 'A message from ' + w.from.split('/').slice(-1)[0] + ' waits: ' + w.reason, where: doorId(w.from), blocks: tag('Dropped in ' + minsLeft(w) + ' min', 'finding'),
+    what: 'A message from ' + ((byId[w.from] || {}).name || w.from.split('/').pop()) + ' waits: ' + w.reason, where: doorId(w.from), blocks: tag('Dropped in ' + minsLeft(w) + ' min', 'finding'),
     more: () => [h('p', {}, 'It came from the node ', h('b', { text: w.origin }), ', passed on by ', h('b', { text: w.via }), '. Add ', h('b', { text: w.origin }), '\u2019s line to this node\u2019s trust list (', h('span', { class: 'mono', text: 'noosphere identity' }), ' on it prints it) and the next catch-up takes it. Otherwise it is dropped.'),
       convOf(w.conversation) ? h('p', { class: 'meta' }, linkTo('Open the conversation', convOf(w.conversation))) : null] }));
   const trust = TRUST.error ? [{ id: 'trust', at: TRUST.since_ms, kind: tag('Trust list', 'signal'), what: 'The trust list was edited into one the node refuses', where: h('span', { text: 'This node' }),
@@ -838,6 +859,8 @@ function steps(c) {
     // A direct ask reaches its receiver after the hop that carries it.
     st.push({ t: c.direct && cross && passed && viaOrg ? Math.max(r.t0, 0.15) : r.t0, a: cross ? hop : N, b: r.from, text: k && k.direct ? 'delivered: addressed to it' : k && k.score != null ? 'matched ' + k.score.toFixed(2) + ': ' + k.reasons[0] : 'matched on its own node', tone: 'signal' });
     if (r.fetched) st.push({ t: r.t0 + 0.3, a: r.from, b: N, text: 'its node fetches the plan text', tone: 'muted', dash: true });
+    const held = (c.held || []).find(w => w.from === r.from);
+    if (held) { st.push({ t: (held.since_ms - c.at) / 1e3, a: hop, b: N, text: 'its answer, refused here: ' + held.origin + ' is not in the trust list', tone: 'finding', dash: true }); continue; }
     if (r.t == null) { st.push({ t: 1e6, at: r.from, text: 'no answer yet: a person answers here', tone: 'muted' }); continue; }
     if (r.cost) st.push({ t: r.t - 0.01, at: r.from, text: 'judged in ' + secs(r.t) + ', ' + money(r.cost) });
     st.push(r.verdict === 'finding'
@@ -929,15 +952,15 @@ function detail(c) {
         org ? h('p', { class: 'meta', text: 'The text of a finding stays with the two factories. The org console shows its kind and what the person did with it.' })
             : [h('p', { text: f.summary }), h('p', { class: 'meta', text: 'Recommendation: ' + f.rec })]))) : null,
     h('section', { class: 'stack' }, h('h3', { text: c.direct ? 'Who it went to' : 'Who heard it, and why' }),
-      table(['Participant', 'Relevance check', org ? null : 'Score', org ? null : 'Reasons', 'Answer'].filter(Boolean), checks.map(k => {
+      table(['Participant', 'Relevance check', org || c.direct ? null : 'Score', org ? null : 'Reasons', 'Answer'].filter(Boolean), checks.map(k => {
         const r = c.replies.find(x => x.from === k.to), o = OUT[k.outcome];
         const th = k.threshold ?? THRESHOLD;
         const bar = k.score == null ? '' : [h('span', { class: 'score' + (k.outcome === 'below' ? ' below' : ''), 'data-tip': tipText('Score ' + k.score.toFixed(2), 'Threshold ' + th + (k.outcome === 'below' ? ': under it, so nobody was asked' : ': over it, so its ambassador was asked')) },
           h('i', { style: 'width:' + Math.min(1, k.score) * 100 + '%' }), h('b', { style: 'left:' + th * 100 + '%' })), h('span', { class: 'num', text: k.score.toFixed(2) })];
         return h('tr', {}, h('td', {}, doorId(k.to)), h('td', {}, tag(o[0], o[1])),
-          org ? null : h('td', { style: 'white-space:nowrap' }, bar),
+          org || c.direct ? null : h('td', { style: 'white-space:nowrap' }, bar),
           org ? null : h('td', { class: 'why', text: k.reasons.join('; ') || '\u2013' }),
-          h('td', {}, !r ? '\u2013' : r.t == null ? tag('No answer yet', 'quiet') : [r.verdict === 'finding' ? tag(cap(r.kind) + ' finding', 'finding') : r.verdict === 'answer' ? (org || !r.summary ? 'Answered' : r.summary) : 'Nothing to say', h('div', { class: 'sub num', text: 'after ' + secs(r.t) })]));
+          h('td', {}, !r ? '\u2013' : (c.held || []).some(w => w.from === r.from) ? tag('Held back', 'finding') : r.t == null ? tag('No answer yet', 'quiet') : [r.verdict === 'finding' ? tag(cap(r.kind) + ' finding', 'finding') : r.verdict === 'answer' ? (org || !r.summary ? 'Answered' : r.summary) : 'Nothing to say', h('div', { class: 'sub num', text: 'after ' + secs(r.t) })]));
       })),
       h('p', { class: 'meta', text: c.direct ? 'Sent to one participant by name, so no relevance check ran.'
         : org ? 'The org console shows who was reached, never why: scores and reasons stay on the node that ran the check.'
@@ -1353,6 +1376,8 @@ function viewHealth() {
   const list = CONVS.filter(c => NOW - c.at < DAY);
   const ST = { linked: ['Linked', 'quiet'], 'catching-up': ['Catching up', 'warn'], away: ['Away', 'quiet'] };
   const warns = [
+    ...WAITING.map(w => ['crit', ['A message from ', doorId(w.from), ' waits: ' + w.reason + '. It is dropped in ' + minsLeft(w) + ' min unless ', h('b', { text: w.origin }),
+      '\u2019s line goes in this node\u2019s trust list (', h('span', { class: 'mono', text: 'noosphere identity' }), ' on it prints it).'], 'me']),
     ['warn', [doorId('bob/laptop/docs-site'), ' answers through its person: no ambassador is running, so its answers take minutes and miss a 20-second hold.'], 'me'],
     ['warn', [doorId('bob/laptop/docs-site'), ' runs Codex, which has no plan hook: plans are announced only when the session calls the tool.'], 'me'],
     ['crit', [nodeSay('cy/cloud'), ' refused 2 webhook deliveries with a bad signature in the last 24 hours.'], 'org'],
@@ -1452,8 +1477,8 @@ addEventListener('claude:export', e => e.detail.setRows('#rows', convs().filter(
    the mesh; it is mapped onto the sample's shapes, so every view reads the
    same either way. A server-sent event per journal entry asks for a fresh one. */
 const TOKEN = new URLSearchParams(location.search).get('t') || '';
-const LINKS = [], JOURNAL = {}, REPORTS = [], WAITING = [], DROPPED = [], SENT = [], TRUST = {};
-let HAS_ORG = false, ORG = false;
+const LINKS = [], JOURNAL = {}, REPORTS = [];
+let HAS_ORG = true, ORG = false;   // the sample has an org node; live, the snapshot says
 function refill(target, src) {
   if (Array.isArray(target)) { target.length = 0; target.push(...src); return; }
   for (const k of Object.keys(target)) delete target[k];

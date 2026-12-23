@@ -102,6 +102,9 @@ from their own machines, through your identity provider, see
 The same page, opened on its own, shows every view with sample data: the
 [console prototype](https://sashman.github.io/noosphere/console.html), from
 [`design/console.html`](https://github.com/sashman/noosphere/blob/main/design/console.html).
+Its sample includes two direct asks, one answered and one whose reply Bob's
+node holds back because Fay's node is not in his trust list, so Needs you,
+Conversations, What left this machine and Health each show that case.
 
 <strong class="st">Not built.</strong> Answering a finding from the console,
 and telling a sender who did not match on other machines. See
